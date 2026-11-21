@@ -1,13 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #
-# openwrt.sh — установщик LaLune для OpenWRT (ARM64 и ramips/mt7621).
+# openwrt.sh — установщик LaLune для OpenWRT (aarch64, x86_64, i386, mips/mipsel, arm).
 # Оба backend-бинарника уже содержат CSQTT, CSQTTR и CSQTT 2.1.9.
 
 set -e
 
-BACKEND_URL="https://github.com/Endlad2/LaLune/releases/latest/download/lalune-openwrt-backend"
-RAMIPS_BACKEND_URL="https://github.com/Endlad2/LaLune/releases/latest/download/lalune-openwrt-backend-ramips"
+BACKEND_BASE="https://github.com/Endlad2/LaLune/releases/latest/download"
+BACKEND_URL=""
+LUCI_APP_URL="$BACKEND_BASE/luci-app-lalune.tar.gz"
+LUCI_APP_ARCHIVE="/tmp/luci-app-lalune.tar.gz"
 BACKEND_NAME="lalune-openwrt-backend"
 
 APP_DIR="${HOME}/.la-lune"
@@ -31,17 +33,22 @@ warn() { printf "[openwrt][WARN] %s\n" "$*" >&2; }
 fail() { printf "[openwrt][ERROR] %s\n" "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-install_package() {
-    pkg="$1"
+PKG_UPDATED=0
+install_packages() {
     if have apk; then
-        apk add "$pkg"
+        apk add "$@"
     elif have opkg; then
-        opkg update >/dev/null 2>&1 || true
-        opkg install "$pkg"
+        if [ "$PKG_UPDATED" -eq 0 ]; then
+            opkg update >/dev/null 2>&1 || true
+            PKG_UPDATED=1
+        fi
+        opkg install "$@"
     else
         return 1
     fi
 }
+
+install_package() { install_packages "$1"; }
 
 download() {
     url="$1"; dest="$2"; tmp="${dest}.part"
@@ -96,24 +103,53 @@ case "$MODE" in
         exit 0 ;;
 esac
 
-arch="$(uname -m)"
-case "$arch" in
-    aarch64|arm64) ;;
-    mips|mipsel)
-        unset DISTRIB_TARGET DISTRIB_ARCH
-        [ -r /etc/openwrt_release ] && . /etc/openwrt_release
-        [ "${DISTRIB_TARGET:-}" = ramips/mt7621 ] && [ "${DISTRIB_ARCH:-}" = mipsel_24kc ] \
-            || fail "Нужен OpenWrt ramips/mt7621 (mipsel_24kc), обнаружено: ${DISTRIB_TARGET:-?} (${DISTRIB_ARCH:-?})"
-        BACKEND_URL="$RAMIPS_BACKEND_URL"
-        ;;
-    *) fail "Неподдерживаемая архитектура: $arch (ARM64 или ramips/mt7621)" ;;
+# Выбор сборки backend по архитектуре пакетов OpenWrt (DISTRIB_ARCH).
+# Статический musl-бинарник один на архитектуру (не на SoC): mt7621, mt76x8,
+# ath79 и т.д. используют одну и ту же сборку. Функция проверяется в CI.
+lalune_abi() {
+    case "${1:-}" in
+        aarch64_*) echo aarch64 ;;
+        x86_64) echo x86_64 ;;
+        # i386 build needs SSE2 (pentium4 class); pentium-mmx is not supported.
+        i386_pentium-mmx) return 1 ;;
+        i386_*) echo i386 ;;
+        # mips32r1 (Broadcom bmips) не поддерживается: сборки под mips32r2.
+        mipsel_mips32|mips_mips32) return 1 ;;
+        mipsel_*) echo ramips ;;
+        mips_*) echo mips ;;
+        arm_cortex-a5*|arm_cortex-a7*|arm_cortex-a8*|arm_cortex-a9*|arm_cortex-a15*|arm_cortex-a17*|arm_cortex-a53*|arm_cortex-a72*|arm_neoverse*) echo armv7 ;;
+        arm_*) echo armv5 ;;
+        *) return 1 ;;
+    esac
+}
+
+unset DISTRIB_TARGET DISTRIB_ARCH
+[ -r /etc/openwrt_release ] && . /etc/openwrt_release
+arch="$(uname -m 2>/dev/null || true)"
+abi=""
+[ -n "${DISTRIB_ARCH:-}" ] && abi="$(lalune_abi "$DISTRIB_ARCH" || true)"
+if [ -z "$abi" ]; then
+    # Нет /etc/openwrt_release: определяем по uname (mips по uname не различить).
+    case "$arch" in
+        aarch64|arm64) abi=aarch64 ;;
+        x86_64) abi=x86_64 ;;
+        i386|i486|i586|i686) abi=i386 ;;
+        armv7*|armv8l) abi=armv7 ;;
+        armv5*|armv6*) abi=armv5 ;;
+    esac
+fi
+[ -n "$abi" ] || fail "Неподдерживаемая архитектура: uname=$arch, OpenWrt=${DISTRIB_TARGET:-?} (${DISTRIB_ARCH:-?}). Поддерживаются: aarch64, x86_64, i386 (SSE2), mips/mipsel, arm."
+case "$abi" in
+    aarch64) BACKEND_URL="$BACKEND_BASE/lalune-openwrt-backend" ;;
+    *) BACKEND_URL="$BACKEND_BASE/lalune-openwrt-backend-$abi" ;;
 esac
+log "router: ${DISTRIB_TARGET:-?} (${DISTRIB_ARCH:-$arch}) -> build $abi"
 
 log "app dir: $APP_DIR"
 mkdir -p "$APP_DIR"
 
-# Runtime requirements are now identical on ARM64 and ramips: the backend
-# creates lalune0 and routes router/LAN traffic with iptables fwmark rules.
+# Runtime requirements: the backend creates lalune0 and installs policy routing
+# plus native nftables NAT for router/LAN traffic.
 if ! ip -N -4 rule show >/dev/null 2>&1; then
     install_package ip-full || true
 fi
@@ -125,10 +161,46 @@ if [ ! -c /dev/net/tun ]; then
 fi
 [ -c /dev/net/tun ] || fail "установите kmod-tun для TUN"
 
-if ! have iptables && ! have iptables-nft; then
-    install_package iptables-nft || install_package iptables || true
+# OpenWrt 22.03+ is firewall4/nftables. Install the native nft CLI and the
+# kernel NAT modules instead of relying on the incomplete iptables-nft
+# MASQUERADE compatibility extension (the source of LALUNE_NAT RULE_APPEND).
+install_packages firewall4 nftables kmod-nf-nat kmod-nft-nat rpcd luci-light luci-base uhttpd uhttpd-mod-ubus uhttpd-mod-ucode uclient-fetch jsonfilter \
+    || fail "не удалось установить nftables/NAT/LuCI зависимости; проверьте feeds и совпадение kmod с ядром"
+/etc/init.d/firewall enable >/dev/null 2>&1 || true
+/etc/init.d/firewall reload >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
+have nft || fail "пакет nftables установлен, но команда nft не найдена"
+nft list tables >/dev/null 2>&1 || fail "nft не может обращаться к netfilter; проверьте kmod-nft-core/kmod-nft-nat"
+
+# Probe the actual kernel masquerade target before starting the VPN.
+nft delete table ip lalune_probe >/dev/null 2>&1 || true
+if ! nft -f - <<'NFT'
+table ip lalune_probe {
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        oifname "lo" masquerade
+    }
+}
+NFT
+then
+    nft delete table ip lalune_probe >/dev/null 2>&1 || true
+    fail "ядро не поддерживает nft masquerade; установите kmod-nf-nat и kmod-nft-nat именно для текущего kernel"
 fi
-(have iptables || have iptables-nft) || fail "установите iptables-nft (нужны mangle/MARK и nat/MASQUERADE)"
+nft delete table ip lalune_probe >/dev/null 2>&1 || true
+
+install_luci_panel() {
+    log "installing LuCI panel and authenticated rpcd API bridge"
+    if [ ! -s "$LUCI_APP_ARCHIVE" ]; then
+        download "$LUCI_APP_URL" "$LUCI_APP_ARCHIVE"
+    fi
+    tar -tzf "$LUCI_APP_ARCHIVE" >/dev/null 2>&1 || fail "архив luci-app-lalune повреждён"
+    tar -xzf "$LUCI_APP_ARCHIVE" -C /
+    chmod 755 /usr/libexec/rpcd/lalune
+    /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+    /etc/init.d/uhttpd enable >/dev/null 2>&1 || true
+    /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+    log "LuCI panel installed: Services -> LaLune VPN"
+}
+install_luci_panel
 
 if ! have nohup; then
     install_package coreutils-nohup || true
@@ -158,6 +230,7 @@ sleep 1
 
 if kill -0 "$new_pid" 2>/dev/null; then
     log "backend запущен (PID=$new_pid)"
+    rm -f "$LUCI_APP_ARCHIVE"
     log "  api: http://0.0.0.0:1062/ping"
     log "  cores: CSQTT / CSQTTR / CSQTT 2.1.9 встроены в backend"
 else

@@ -16,12 +16,19 @@
 package com.lalune.lalune
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
-import java.util.concurrent.TimeUnit
+import java.net.URLDecoder
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import android.os.SystemClock
 
 object CsqttLink {
     private const val TAG = "LaLune-CsqttLink"
@@ -74,33 +81,122 @@ object CsqttLink {
     }
 
     /**
-     * Парсит ссылку через csqtt-link. Возвращает JSONObject или null.
+     * Парсит ссылку штатным бинарником или встроенным AES-GCM-декодером.
      *
      * Запускает: `<nativePath> --json <link>`
      * Парсит stdout как JSON.
      */
     fun parse(context: Context, link: String): JSONObject? {
-        val path = ensureAvailable(context) ?: return null
+        val path = ensureAvailable(context)
+        if (path != null) {
+            try {
+                val result = runNative(path, listOf("--json", link), timeoutMs = 10_000)
+                if (result != null && result.exitCode == 0) {
+                    val json = JSONObject(result.stdout)
+                    if (json.optBoolean("ok", false)) return json
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "native parse failed; using built-in decoder: ${e.javaClass.simpleName}")
+            }
+        }
+        return parseBuiltin(link)
+    }
+
+    /** AES-GCM fallback works on every supported Android ABI without an NDK binary. */
+    private fun parseBuiltin(rawLink: String): JSONObject? {
         return try {
-            val result = runNative(path, listOf("--json", link), timeoutMs = 10_000)
-            if (result == null) {
-                Log.w(TAG, "native process returned null")
-                return null
+            val trimmed = rawLink.trim()
+            val link = when {
+                trimmed.startsWith("csqttr://", ignoreCase = true) ->
+                    "csqtt://" + trimmed.substringAfter("://")
+                trimmed.startsWith("csqtt://", ignoreCase = true) ->
+                    "csqtt://" + trimmed.substringAfter("://")
+                else -> return null
             }
-            if (result.exitCode != 0) {
-                Log.w(TAG, "native exit=${result.exitCode} stderr=${result.stderr.take(200)}")
-                return null
+            val body = link.substringAfter("://")
+            val plaintext = if (body.startsWith("connect?", ignoreCase = true)) {
+                body
+            } else {
+                decryptPayload(body) ?: return null
+            }.trim()
+
+            val query = when {
+                plaintext.startsWith("csqtt://connect?", ignoreCase = true) ->
+                    plaintext.substringAfter('?')
+                plaintext.startsWith("connect?", ignoreCase = true) ->
+                    plaintext.substringAfter('?')
+                plaintext.startsWith("csqtt://", ignoreCase = true) -> {
+                    plaintext.substringAfter("://").removePrefix("connect?").substringAfter('?', "")
+                }
+                else -> return null
             }
-            val json = JSONObject(result.stdout)
-            if (json.optBoolean("ok", false)) json else {
-                Log.w(TAG, "native returned ok=false: ${json.optString("error", "")}")
-                null
+            val params = linkedMapOf<String, String>()
+            for (part in query.split('&', ';')) {
+                if (part.isBlank()) continue
+                val separator = part.indexOf('=')
+                if (separator <= 0) continue
+                val key = decodeQueryPart(part.substring(0, separator))
+                if (key.isEmpty() || params.containsKey(key)) return null
+                params[key] = part.substring(separator + 1)
+            }
+
+            if (decodeQueryPart(params["v"] ?: "") != "2") return null
+            val host = decodeQueryPart(params["host"] ?: "").trim()
+            val port = decodeQueryPart(params["peer"] ?: "").toIntOrNull() ?: return null
+            if (host.isEmpty() || port !in 1..65535 || host == "0.0.0.0" ||
+                host == "127.0.0.1" || host == "::1" || host.equals("localhost", true)
+            ) return null
+
+            val password = decodeQueryPart(params["password"] ?: "").trim()
+            if (password.any(Char::isWhitespace)) return null
+            val hashes = params["hashes"]?.split('+')?.map(::decodeQueryPart) ?: emptyList()
+            if (hashes.size > 6 || hashes.any { it.length < 16 || it.any(Char::isWhitespace) } ||
+                hashes.distinct().size != hashes.size
+            ) return null
+            val token = decodeQueryPart(params["token"] ?: "").trim()
+            if (token.length > 4096 || token.any(Char::isWhitespace) ||
+                (hashes.isNotEmpty() && token.isNotEmpty())
+            ) return null
+
+            JSONObject().apply {
+                put("ok", true)
+                put("host", host)
+                put("port", port)
+                put("password", password)
+                put("hashes", JSONArray(hashes))
+                put("vk_access_token", token)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "parse failed: ${e.message}", e)
+            Log.w(TAG, "built-in parse failed: ${e.javaClass.simpleName}")
             null
         }
     }
+
+    private fun decryptPayload(payload: String): String? {
+        val compact = payload.filterNot(Char::isWhitespace)
+        if (compact.isEmpty()) return null
+        val standardBase64 = compact.replace('-', '+').replace('_', '/')
+        val padded = standardBase64 + "=".repeat((4 - standardBase64.length % 4) % 4)
+        val encrypted = try {
+            Base64.decode(padded, Base64.DEFAULT)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (encrypted.size < 28) return null
+
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest("csqtt-chiper-key".toByteArray(Charsets.UTF_8))
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            SecretKeySpec(key, "AES"),
+            GCMParameterSpec(128, encrypted, 0, 12),
+        )
+        return cipher.doFinal(encrypted, 12, encrypted.size - 12).toString(Charsets.UTF_8)
+    }
+
+    private fun decodeQueryPart(value: String): String =
+        URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
 
     data class ProcessResult(
         val exitCode: Int,
@@ -146,9 +242,21 @@ object CsqttLink {
             tOut.start()
             tErr.start()
 
-            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            // Process.waitFor(timeout, TimeUnit) is unavailable on Android 7.
+            // Poll exitValue using a monotonic clock so minSdk 24 remains valid.
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            var finished = false
+            while (SystemClock.elapsedRealtime() < deadline) {
+                try {
+                    proc.exitValue()
+                    finished = true
+                    break
+                } catch (_: IllegalThreadStateException) {
+                    Thread.sleep(20)
+                }
+            }
             if (!finished) {
-                proc.destroyForcibly()
+                proc.destroy()
                 Log.w(TAG, "native process timeout after ${timeoutMs}ms")
                 return null
             }
@@ -162,7 +270,7 @@ object CsqttLink {
                 stderr = stderr.toString().trim(),
             )
         } catch (e: Exception) {
-            Log.w(TAG, "runNative failed: ${e.message}", e)
+            Log.w(TAG, "runNative failed: ${e.javaClass.simpleName}")
             null
         }
     }

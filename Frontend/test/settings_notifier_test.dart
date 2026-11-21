@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -11,11 +12,20 @@ import 'package:lalune/state/providers.dart';
 import 'package:lalune/state/settings_notifier.dart';
 
 void main() {
+  setUp(() {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+  });
+  tearDown(() {
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   final desired = Settings(
     desktopSocks5Mode: true,
     ipRoutingMode: 'blacklist',
     ipRoutingIps: '192.0.2.8\n198.51.100.0/24',
     showCoreLogs: true,
+    authMode: 'externalHashes',
+    externalHashesUrl: 'https://disk.yandex.ru/d/TestPublicArchive',
   );
 
   ProviderContainer containerWith(MockClient client) {
@@ -58,6 +68,8 @@ void main() {
     'desktopSocks5Mode',
     'ipRoutingIps',
     'showCoreLogs',
+    'authMode',
+    'externalHashesUrl',
   ]) {
     test('reports failure when backend acknowledges PUT but drops $key',
         () async {

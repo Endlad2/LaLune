@@ -21,6 +21,7 @@ class Settings {
   final String fingerprint;
   final String clientIds;
   final String authMode;
+  final String externalHashesUrl;
   final String turnTransport;
   final String turnHost;
   final String turnPort;
@@ -29,29 +30,29 @@ class Settings {
   final bool allowHashRedistribution;
   final bool validateVkHashes;
 
-  // PaperFlux
-  final String pfTransport;
-  final String pfUrl;
-  final String pfUrls;
-  final String pfVolgaUrl;
-  final String pfMode;
-  final String pfSocks5;
-  final String pfTcpRecovery;
-  final bool pfSession;
-  final String pfClientIp;
-  final String pfAuthService;
-  final String pfIpcSocket;
-  final String pfTunFdSock;
-  final String pfPacketSock;
-  final String pfExitProfiles;
-  final String pfExitStats;
-  final String pfExitCookies;
-  final String pfRelayUrl;
-  final String pfRelayToken;
-  final int pfRelayUser;
-  final String pfRelaySession;
-  final String pfMaxToken;
-  final String pfMaxUid;
+  // ToTS
+  final int totsWorkers;
+  final int totsMtu;
+  final bool totsRelayOnly;
+  final bool totsVkEnabled;
+  final bool totsJazzEnabled;
+  final bool totsYaDocsEnabled;
+  final bool totsMailDocsEnabled;
+  final bool totsCupsEnabled;
+  final int totsVkPercent;
+  final int totsJazzPercent;
+  final int totsYaDocsPercent;
+  final int totsMailDocsPercent;
+  final int totsCupsPercent;
+  final String totsVkAuthMode;
+  final String totsVkCallLinks;
+  final String totsJazzRoomName;
+  final bool totsJazzRandomName;
+  final String totsJazzData;
+  final String totsYaDocsData;
+  final String totsMailDocsData;
+  final String totsCupsData;
+
 
   // Экспериментальное
   final bool enableSmartTunnel;
@@ -77,6 +78,7 @@ class Settings {
     this.fingerprint = 'firefox',
     this.clientIds = '8202606,6287487',
     this.authMode = 'manual',
+    this.externalHashesUrl = '',
     this.turnTransport = 'udp',
     this.turnHost = '',
     this.turnPort = '',
@@ -84,28 +86,27 @@ class Settings {
     this.vkAuthMode = 'vkcalls',
     this.allowHashRedistribution = false,
     this.validateVkHashes = false,
-    this.pfTransport = 'yandex',
-    this.pfUrl = '',
-    this.pfUrls = '',
-    this.pfVolgaUrl = '',
-    this.pfMode = 'proxy',
-    this.pfSocks5 = '127.0.0.1:1080',
-    this.pfTcpRecovery = 'auto',
-    this.pfSession = false,
-    this.pfClientIp = '10.10.10.2',
-    this.pfAuthService = '',
-    this.pfIpcSocket = '',
-    this.pfTunFdSock = '',
-    this.pfPacketSock = '',
-    this.pfExitProfiles = '',
-    this.pfExitStats = '',
-    this.pfExitCookies = '',
-    this.pfRelayUrl = '',
-    this.pfRelayToken = '',
-    this.pfRelayUser = 0,
-    this.pfRelaySession = '',
-    this.pfMaxToken = '',
-    this.pfMaxUid = '',
+    this.totsWorkers = 1,
+    this.totsMtu = 1200,
+    this.totsRelayOnly = false,
+    this.totsVkEnabled = true,
+    this.totsJazzEnabled = true,
+    this.totsYaDocsEnabled = true,
+    this.totsMailDocsEnabled = true,
+    this.totsCupsEnabled = true,
+    this.totsVkPercent = 100,
+    this.totsJazzPercent = 0,
+    this.totsYaDocsPercent = 0,
+    this.totsMailDocsPercent = 0,
+    this.totsCupsPercent = 0,
+    this.totsVkAuthMode = 'manual',
+    this.totsVkCallLinks = '',
+    this.totsJazzRoomName = '',
+    this.totsJazzRandomName = true,
+    this.totsJazzData = '',
+    this.totsYaDocsData = '',
+    this.totsMailDocsData = '',
+    this.totsCupsData = '',
     this.enableSmartTunnel = false,
     this.showCoreLogs = false,
     this.shareVpn = false,
@@ -137,6 +138,7 @@ class Settings {
       fingerprint: (j['fingerprint'] ?? 'firefox') as String,
       clientIds: (j['clientIds'] ?? '8202606,6287487') as String,
       authMode: (j['authMode'] ?? 'manual') as String,
+      externalHashesUrl: (j['externalHashesUrl'] ?? '') as String,
       turnTransport: (j['turnTransport'] ?? 'udp') as String,
       turnHost: (j['turnHost'] ?? '') as String,
       turnPort: (j['turnPort'] ?? '') as String,
@@ -144,28 +146,27 @@ class Settings {
       vkAuthMode: (j['vkAuthMode'] ?? 'vkcalls') as String,
       allowHashRedistribution: (j['allowHashRedistribution'] ?? false) as bool,
       validateVkHashes: (j['validateVkHashes'] ?? false) as bool,
-      pfTransport: (j['pfTransport'] ?? 'yandex') as String,
-      pfUrl: (j['pfUrl'] ?? '') as String,
-      pfUrls: (j['pfUrls'] ?? '') as String,
-      pfVolgaUrl: (j['pfVolgaUrl'] ?? '') as String,
-      pfMode: (j['pfMode'] ?? 'proxy') as String,
-      pfSocks5: (j['pfSocks5'] ?? '127.0.0.1:1080') as String,
-      pfTcpRecovery: (j['pfTcpRecovery'] ?? 'auto') as String,
-      pfSession: (j['pfSession'] ?? false) as bool,
-      pfClientIp: (j['pfClientIp'] ?? '10.10.10.2') as String,
-      pfAuthService: (j['pfAuthService'] ?? '') as String,
-      pfIpcSocket: (j['pfIpcSocket'] ?? '') as String,
-      pfTunFdSock: (j['pfTunFdSock'] ?? '') as String,
-      pfPacketSock: (j['pfPacketSock'] ?? '') as String,
-      pfExitProfiles: (j['pfExitProfiles'] ?? '') as String,
-      pfExitStats: (j['pfExitStats'] ?? '') as String,
-      pfExitCookies: (j['pfExitCookies'] ?? '') as String,
-      pfRelayUrl: (j['pfRelayUrl'] ?? '') as String,
-      pfRelayToken: (j['pfRelayToken'] ?? '') as String,
-      pfRelayUser: ((j['pfRelayUser'] ?? 0) as num).toInt(),
-      pfRelaySession: (j['pfRelaySession'] ?? '') as String,
-      pfMaxToken: (j['pfMaxToken'] ?? '') as String,
-      pfMaxUid: (j['pfMaxUid'] ?? '') as String,
+      totsWorkers: ((j['totsWorkers'] ?? 1) as num).toInt().clamp(1, 256).toInt(),
+      totsMtu: ((j['totsMtu'] ?? 1200) as num).toInt().clamp(576, 1400).toInt(),
+      totsRelayOnly: (j['totsRelayOnly'] ?? false) as bool,
+      totsVkEnabled: (j['totsVkEnabled'] ?? true) as bool,
+      totsJazzEnabled: (j['totsJazzEnabled'] ?? true) as bool,
+      totsYaDocsEnabled: (j['totsYaDocsEnabled'] ?? true) as bool,
+      totsMailDocsEnabled: (j['totsMailDocsEnabled'] ?? true) as bool,
+      totsCupsEnabled: (j['totsCupsEnabled'] ?? true) as bool,
+      totsVkPercent: ((j['totsVkPercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
+      totsJazzPercent: ((j['totsJazzPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
+      totsYaDocsPercent: ((j['totsYaDocsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
+      totsMailDocsPercent: ((j['totsMailDocsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
+      totsCupsPercent: ((j['totsCupsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
+      totsVkAuthMode: (j['totsVkAuthMode'] ?? 'manual') as String,
+      totsVkCallLinks: (j['totsVkCallLinks'] ?? '') as String,
+      totsJazzRoomName: (j['totsJazzRoomName'] ?? '') as String,
+      totsJazzRandomName: (j['totsJazzRandomName'] ?? true) as bool,
+      totsJazzData: (j['totsJazzData'] ?? '') as String,
+      totsYaDocsData: (j['totsYaDocsData'] ?? '') as String,
+      totsMailDocsData: (j['totsMailDocsData'] ?? '') as String,
+      totsCupsData: (j['totsCupsData'] ?? '') as String,
       enableSmartTunnel: (j['enableSmartTunnel'] ?? false) as bool,
       showCoreLogs: (j['showCoreLogs'] ?? false) as bool,
       shareVpn: (j['shareVpn'] ?? false) as bool,
@@ -189,6 +190,7 @@ class Settings {
         'fingerprint': fingerprint,
         'clientIds': clientIds,
         'authMode': authMode,
+        'externalHashesUrl': externalHashesUrl,
         'turnTransport': turnTransport,
         'turnHost': turnHost,
         'turnPort': turnPort,
@@ -196,28 +198,27 @@ class Settings {
         'vkAuthMode': vkAuthMode,
         'allowHashRedistribution': allowHashRedistribution,
         'validateVkHashes': validateVkHashes,
-        'pfTransport': pfTransport,
-        'pfUrl': pfUrl,
-        'pfUrls': pfUrls,
-        'pfVolgaUrl': pfVolgaUrl,
-        'pfMode': pfMode,
-        'pfSocks5': pfSocks5,
-        'pfTcpRecovery': pfTcpRecovery,
-        'pfSession': pfSession,
-        'pfClientIp': pfClientIp,
-        'pfAuthService': pfAuthService,
-        'pfIpcSocket': pfIpcSocket,
-        'pfTunFdSock': pfTunFdSock,
-        'pfPacketSock': pfPacketSock,
-        'pfExitProfiles': pfExitProfiles,
-        'pfExitStats': pfExitStats,
-        'pfExitCookies': pfExitCookies,
-        'pfRelayUrl': pfRelayUrl,
-        'pfRelayToken': pfRelayToken,
-        'pfRelayUser': pfRelayUser,
-        'pfRelaySession': pfRelaySession,
-        'pfMaxToken': pfMaxToken,
-        'pfMaxUid': pfMaxUid,
+        'totsWorkers': totsWorkers,
+        'totsMtu': totsMtu,
+        'totsRelayOnly': totsRelayOnly,
+        'totsVkEnabled': totsVkEnabled,
+        'totsJazzEnabled': totsJazzEnabled,
+        'totsYaDocsEnabled': totsYaDocsEnabled,
+        'totsMailDocsEnabled': totsMailDocsEnabled,
+        'totsCupsEnabled': totsCupsEnabled,
+        'totsVkPercent': totsVkPercent,
+        'totsJazzPercent': totsJazzPercent,
+        'totsYaDocsPercent': totsYaDocsPercent,
+        'totsMailDocsPercent': totsMailDocsPercent,
+        'totsCupsPercent': totsCupsPercent,
+        'totsVkAuthMode': totsVkAuthMode,
+        'totsVkCallLinks': totsVkCallLinks,
+        'totsJazzRoomName': totsJazzRoomName,
+        'totsJazzRandomName': totsJazzRandomName,
+        'totsJazzData': totsJazzData,
+        'totsYaDocsData': totsYaDocsData,
+        'totsMailDocsData': totsMailDocsData,
+        'totsCupsData': totsCupsData,
         'enableSmartTunnel': enableSmartTunnel,
         'showCoreLogs': showCoreLogs,
         'shareVpn': shareVpn,
@@ -240,6 +241,7 @@ class Settings {
     String? fingerprint,
     String? clientIds,
     String? authMode,
+    String? externalHashesUrl,
     String? turnTransport,
     String? turnHost,
     String? turnPort,
@@ -247,28 +249,27 @@ class Settings {
     String? vkAuthMode,
     bool? allowHashRedistribution,
     bool? validateVkHashes,
-    String? pfTransport,
-    String? pfUrl,
-    String? pfUrls,
-    String? pfVolgaUrl,
-    String? pfMode,
-    String? pfSocks5,
-    String? pfTcpRecovery,
-    bool? pfSession,
-    String? pfClientIp,
-    String? pfAuthService,
-    String? pfIpcSocket,
-    String? pfTunFdSock,
-    String? pfPacketSock,
-    String? pfExitProfiles,
-    String? pfExitStats,
-    String? pfExitCookies,
-    String? pfRelayUrl,
-    String? pfRelayToken,
-    int? pfRelayUser,
-    String? pfRelaySession,
-    String? pfMaxToken,
-    String? pfMaxUid,
+    int? totsWorkers,
+    int? totsMtu,
+    bool? totsRelayOnly,
+    bool? totsVkEnabled,
+    bool? totsJazzEnabled,
+    bool? totsYaDocsEnabled,
+    bool? totsMailDocsEnabled,
+    bool? totsCupsEnabled,
+    int? totsVkPercent,
+    int? totsJazzPercent,
+    int? totsYaDocsPercent,
+    int? totsMailDocsPercent,
+    int? totsCupsPercent,
+    String? totsVkAuthMode,
+    String? totsVkCallLinks,
+    String? totsJazzRoomName,
+    bool? totsJazzRandomName,
+    String? totsJazzData,
+    String? totsYaDocsData,
+    String? totsMailDocsData,
+    String? totsCupsData,
     bool? enableSmartTunnel,
     bool? showCoreLogs,
     bool? shareVpn,
@@ -290,6 +291,7 @@ class Settings {
         fingerprint: fingerprint ?? this.fingerprint,
         clientIds: clientIds ?? this.clientIds,
         authMode: authMode ?? this.authMode,
+        externalHashesUrl: externalHashesUrl ?? this.externalHashesUrl,
         turnTransport: turnTransport ?? this.turnTransport,
         turnHost: turnHost ?? this.turnHost,
         turnPort: turnPort ?? this.turnPort,
@@ -298,28 +300,27 @@ class Settings {
         allowHashRedistribution:
             allowHashRedistribution ?? this.allowHashRedistribution,
         validateVkHashes: validateVkHashes ?? this.validateVkHashes,
-        pfTransport: pfTransport ?? this.pfTransport,
-        pfUrl: pfUrl ?? this.pfUrl,
-        pfUrls: pfUrls ?? this.pfUrls,
-        pfVolgaUrl: pfVolgaUrl ?? this.pfVolgaUrl,
-        pfMode: pfMode ?? this.pfMode,
-        pfSocks5: pfSocks5 ?? this.pfSocks5,
-        pfTcpRecovery: pfTcpRecovery ?? this.pfTcpRecovery,
-        pfSession: pfSession ?? this.pfSession,
-        pfClientIp: pfClientIp ?? this.pfClientIp,
-        pfAuthService: pfAuthService ?? this.pfAuthService,
-        pfIpcSocket: pfIpcSocket ?? this.pfIpcSocket,
-        pfTunFdSock: pfTunFdSock ?? this.pfTunFdSock,
-        pfPacketSock: pfPacketSock ?? this.pfPacketSock,
-        pfExitProfiles: pfExitProfiles ?? this.pfExitProfiles,
-        pfExitStats: pfExitStats ?? this.pfExitStats,
-        pfExitCookies: pfExitCookies ?? this.pfExitCookies,
-        pfRelayUrl: pfRelayUrl ?? this.pfRelayUrl,
-        pfRelayToken: pfRelayToken ?? this.pfRelayToken,
-        pfRelayUser: pfRelayUser ?? this.pfRelayUser,
-        pfRelaySession: pfRelaySession ?? this.pfRelaySession,
-        pfMaxToken: pfMaxToken ?? this.pfMaxToken,
-        pfMaxUid: pfMaxUid ?? this.pfMaxUid,
+        totsWorkers: totsWorkers ?? this.totsWorkers,
+        totsMtu: totsMtu ?? this.totsMtu,
+        totsRelayOnly: totsRelayOnly ?? this.totsRelayOnly,
+        totsVkEnabled: totsVkEnabled ?? this.totsVkEnabled,
+        totsJazzEnabled: totsJazzEnabled ?? this.totsJazzEnabled,
+        totsYaDocsEnabled: totsYaDocsEnabled ?? this.totsYaDocsEnabled,
+        totsMailDocsEnabled: totsMailDocsEnabled ?? this.totsMailDocsEnabled,
+        totsCupsEnabled: totsCupsEnabled ?? this.totsCupsEnabled,
+        totsVkPercent: totsVkPercent ?? this.totsVkPercent,
+        totsJazzPercent: totsJazzPercent ?? this.totsJazzPercent,
+        totsYaDocsPercent: totsYaDocsPercent ?? this.totsYaDocsPercent,
+        totsMailDocsPercent: totsMailDocsPercent ?? this.totsMailDocsPercent,
+        totsCupsPercent: totsCupsPercent ?? this.totsCupsPercent,
+        totsVkAuthMode: totsVkAuthMode ?? this.totsVkAuthMode,
+        totsVkCallLinks: totsVkCallLinks ?? this.totsVkCallLinks,
+        totsJazzRoomName: totsJazzRoomName ?? this.totsJazzRoomName,
+        totsJazzRandomName: totsJazzRandomName ?? this.totsJazzRandomName,
+        totsJazzData: totsJazzData ?? this.totsJazzData,
+        totsYaDocsData: totsYaDocsData ?? this.totsYaDocsData,
+        totsMailDocsData: totsMailDocsData ?? this.totsMailDocsData,
+        totsCupsData: totsCupsData ?? this.totsCupsData,
         enableSmartTunnel: enableSmartTunnel ?? this.enableSmartTunnel,
         showCoreLogs: showCoreLogs ?? this.showCoreLogs,
         shareVpn: shareVpn ?? this.shareVpn,

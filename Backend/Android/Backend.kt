@@ -18,10 +18,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -32,10 +36,12 @@ import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
+import java.security.MessageDigest
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 
 class Backend(private val context: Context) {
@@ -43,8 +49,19 @@ class Backend(private val context: Context) {
     companion object {
         const val TAG = "LaLune-Backend"
         const val PORT = 1062
+        const val TEST_PORT = 1063
+        // com.lalune.lalune.test ("LaLune Test") has its own port so it can run
+        // next to the original app (1062) without a bind conflict.
+        const val LALUNE_TEST_PORT = 1064
         const val HOST = "127.0.0.1"
-        const val VERSION = "0.9.12"
+        const val VERSION = "0.9.13"
+
+        /** Single source of truth for the loopback API port of a package. */
+        fun portFor(packageName: String): Int = when {
+            packageName.endsWith(".codextest") -> TEST_PORT
+            packageName.endsWith(".test") -> LALUNE_TEST_PORT
+            else -> PORT
+        }
 
         const val DEFAULT_WORKERS = 9
         const val MIN_WORKERS = 1
@@ -63,9 +80,10 @@ class Backend(private val context: Context) {
         const val PROTO_CSQTT = "CSQTT"
         const val PROTO_CSQTT_219 = "CSQTT 2.1.9"
         const val PROTO_CSQTT_251 = "CSQTT 2.5.1"
-        const val PROTO_PAPERFLUX = "PaperFlux"
+        const val PROTO_TOTS = "ToTS"
     }
 
+    private val apiPort = portFor(context.packageName)
     private val appDir = File(context.filesDir, "la-lune").apply { mkdirs() }
     private val configsJson = File(appDir, "configs.json")
     private val settingsFile = File(appDir, "settings.json")
@@ -73,11 +91,16 @@ class Backend(private val context: Context) {
     private val logsFile = File(appDir, "logs.log")
     private val tokenFile = File(appDir, "token.json")
     private val selectedConfigFile = File(appDir, "selected_config.json")
+    private val totsRuntimeFile = File(appDir, "tots_runtime.json")
 
     private val eventSubscribers = CopyOnWriteArrayList<EventStream>()
     private val logs = CopyOnWriteArrayList<String>()
     private val activeCallIds = CopyOnWriteArrayList<String>()
     private var httpServer: ServerSocket? = null
+
+    @Volatile private var lastStatsAt = 0L
+    @Volatile private var lastRx = 0L
+    @Volatile private var lastTx = 0L
 
     @Volatile private var running = false
     @Volatile private var vpnConnected = false
@@ -103,6 +126,14 @@ class Backend(private val context: Context) {
 
     private val vpnStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == LaLuneVpnService.ACTION_LOG) {
+                val line = intent.getStringExtra(LaLuneVpnService.EXTRA_LOG_LINE).orEmpty()
+                if (line.isNotBlank()) {
+                    if (intent.getBooleanExtra(LaLuneVpnService.EXTRA_LOG_CORE, false)) addCoreLog(line)
+                    else addLog(line)
+                }
+                return
+            }
             val connected = intent?.getBooleanExtra(
                 LaLuneVpnService.EXTRA_CONNECTED, false
             ) ?: false
@@ -128,6 +159,16 @@ class Backend(private val context: Context) {
         if (running) { Log.w(TAG, "Backend already running"); return }
         running = true
         coreManager = CoreManager(context)
+        // A restarted backend must not forget an already running tunnel.
+        if (LaLuneVpnService.snapshotConnected) {
+            vpnConnected = true
+            vpnState = LaLuneVpnService.snapshotState
+            vpnMessage = LaLuneVpnService.snapshotMessage
+        } else {
+            // No tunnel: any core process of this app is an orphan (it would hold
+            // port 52230 and server-side streams). Clean up before serving.
+            CoreManager.killStaleCores(context)
+        }
 
         ensureDefaults()
         registerVpnReceiver()
@@ -136,7 +177,7 @@ class Backend(private val context: Context) {
         CsqttLink.ensureAvailable(context)
 
         startHttpServer()
-        addLog("[BACKEND] LaLune Android backend started on http://$HOST:$PORT")
+        addLog("[BACKEND] LaLune Android backend started on http://$HOST:$apiPort")
     }
 
     fun stop() {
@@ -173,7 +214,10 @@ class Backend(private val context: Context) {
     }
 
     private fun registerVpnReceiver() {
-        val filter = IntentFilter(LaLuneVpnService.ACTION_STATUS)
+        val filter = IntentFilter().apply {
+            addAction(LaLuneVpnService.ACTION_STATUS)
+            addAction(LaLuneVpnService.ACTION_LOG)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(vpnStatusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -190,33 +234,68 @@ class Backend(private val context: Context) {
     //  HTTP
     // ============================================================
 
+    /** True once the HTTP socket is bound and accepting connections. */
+    @Volatile var httpReady = false
+        private set
+    /** Non-empty when the HTTP server gave up binding the port. */
+    @Volatile var httpError: String = ""
+        private set
+
     private fun startHttpServer() {
+        httpReady = false
+        httpError = ""
         thread(name = "lalune-http", isDaemon = true) {
-            try {
-                val server = ServerSocket(PORT, 50, InetAddress.getByName(HOST))
-                httpServer = server
-                Log.i(TAG, "HTTP listening on $HOST:$PORT")
-                while (running) {
-                    try {
-                        val client = server.accept()
-                        thread(isDaemon = true) { handleClient(client) }
-                    } catch (e: Exception) {
-                        if (running) Log.e(TAG, "accept: ${e.message}")
+            // A previous instance may still be releasing the port after a
+            // restart; retry briefly instead of failing silently.
+            var server: ServerSocket? = null
+            var lastErr = ""
+            for (attempt in 1..20) {
+                if (!running) return@thread
+                try {
+                    server = ServerSocket(apiPort, 50, InetAddress.getByName(HOST))
+                    break
+                } catch (e: Exception) {
+                    lastErr = e.message ?: e.javaClass.simpleName
+                    if (attempt == 1 || attempt % 5 == 0) {
+                        Log.w(TAG, "HTTP bind $HOST:$apiPort attempt $attempt/20 failed: $lastErr")
                     }
+                    try { Thread.sleep(250) } catch (_: InterruptedException) { return@thread }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "HTTP server failed: ${e.message}", e)
             }
+            if (server == null) {
+                httpError = lastErr
+                Log.e(TAG, "HTTP server failed on $HOST:$apiPort: $lastErr")
+                return@thread
+            }
+            if (!running) {
+                try { server.close() } catch (_: Exception) {}
+                return@thread
+            }
+            httpServer = server
+            httpReady = true
+            Log.i(TAG, "HTTP listening on $HOST:$apiPort (pkg=${context.packageName})")
+            while (running) {
+                try {
+                    val client = server.accept()
+                    thread(isDaemon = true) { handleClient(client) }
+                } catch (e: Exception) {
+                    if (running) Log.e(TAG, "accept: ${e.message}")
+                }
+            }
+            httpReady = false
         }
     }
 
     private fun handleClient(socket: Socket) {
         try {
             socket.use { s ->
-                val input = BufferedReader(InputStreamReader(s.getInputStream()))
+                // Content-Length is a byte count. Read headers and body from
+                // one byte stream so UTF-8 text in settings cannot leave the
+                // server waiting for phantom characters after the body ends.
+                val input = BufferedInputStream(s.getInputStream())
                 val output = OutputStreamWriter(s.getOutputStream())
 
-                val requestLine = input.readLine() ?: return
+                val requestLine = readHttpLine(input) ?: return
                 val parts = requestLine.split(" ")
                 if (parts.size < 2) return
                 val method = parts[0]
@@ -224,7 +303,7 @@ class Backend(private val context: Context) {
 
                 val headers = mutableMapOf<String, String>()
                 while (true) {
-                    val line = input.readLine() ?: break
+                    val line = readHttpLine(input) ?: break
                     if (line.isEmpty()) break
                     val idx = line.indexOf(':')
                     if (idx > 0) headers[line.substring(0, idx).trim().lowercase()] =
@@ -233,14 +312,15 @@ class Backend(private val context: Context) {
 
                 val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
                 val body = if (contentLength > 0) {
-                    val buf = CharArray(contentLength)
+                    val buf = ByteArray(contentLength)
                     var read = 0
                     while (read < contentLength) {
                         val n = input.read(buf, read, contentLength - read)
                         if (n < 0) break
                         read += n
                     }
-                    String(buf, 0, read)
+                    if (read != contentLength) return
+                    String(buf, 0, read, Charsets.UTF_8)
                 } else ""
 
                 if (pathAndQuery.startsWith("/events")) { handleSse(s, output); return }
@@ -260,6 +340,20 @@ class Backend(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "handleClient: ${e.message}")
+        }
+    }
+
+    private fun readHttpLine(input: InputStream): String? {
+        val line = ByteArrayOutputStream()
+        var receivedByte = false
+        while (true) {
+            val value = input.read()
+            if (value < 0) {
+                return if (receivedByte) String(line.toByteArray(), Charsets.ISO_8859_1) else null
+            }
+            receivedByte = true
+            if (value == '\n'.code) return String(line.toByteArray(), Charsets.ISO_8859_1)
+            if (value != '\r'.code) line.write(value)
         }
     }
 
@@ -287,6 +381,7 @@ class Backend(private val context: Context) {
                     "arch" to android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
                     "hostname" to android.os.Build.MODEL,
                     "platform" to "android",
+                    "package" to context.packageName,
                     "uptime" to 0,
                     "socks5Port" to socks5Port
                 )
@@ -303,7 +398,7 @@ class Backend(private val context: Context) {
                     val protocol = b.optString("protocol", PROTO_CSQTT)
                     Log.i(TAG, "[API] POST /configs/parse link_len=${link.length} protocol=$protocol")
                     val parsed = parseLink(link, protocol)
-                    Log.i(TAG, "[API] /configs/parse OK: peer=${parsed.optString("peer")}")
+                    Log.i(TAG, "[API] /configs/parse OK: peer=${LogRedactor.safePeer(parsed.optString("peer"))}")
                     200 to parsed.toString()
                 }
                 path == "/configs/selected" && method == "GET" -> {
@@ -399,17 +494,32 @@ class Backend(private val context: Context) {
                 path == "/vpn/status" && method == "GET" -> 200 to jsonOk(
                     "state" to vpnState,
                     "connected" to vpnConnected, "uptimeSec" to 0,
-                    "configId" to 0, "message" to vpnMessage, "since" to "",
+                    "configId" to LaLuneVpnService.snapshotConfigId, "message" to vpnMessage, "since" to "",
                     "socks5Port" to socks5Port
                 )
                 path == "/vpn/reconnect" && method == "POST" -> {
                     vpnDisconnect(); Thread.sleep(300); vpnConnect("{}")
                 }
-                path == "/vpn/stats" && method == "GET" -> 200 to jsonOk(
-                    "rxBytes" to 0, "txBytes" to 0, "rxRate" to 0, "txRate" to 0,
-                    "activeSessions" to if (vpnConnected) 1 else 0,
-                    "socks5Port" to socks5Port
-                )
+                path == "/vpn/stats" && method == "GET" -> {
+                    // Real counters from the TUN bridge, rates from the delta
+                    // between two consecutive calls.
+                    val sessionBefore = LaLuneVpnService.snapshotSessionId
+                    val rx = LaLuneVpnService.tunRxBytes.get()
+                    val tx = LaLuneVpnService.tunTxBytes.get()
+                    val sessionAfter = LaLuneVpnService.snapshotSessionId
+                    val now = System.currentTimeMillis()
+                    val dt = (now - lastStatsAt).coerceAtLeast(1)
+                    val rxRate = if (lastStatsAt > 0 && rx >= lastRx) (rx - lastRx) * 1000 / dt else 0L
+                    val txRate = if (lastStatsAt > 0 && tx >= lastTx) (tx - lastTx) * 1000 / dt else 0L
+                    lastStatsAt = now; lastRx = rx; lastTx = tx
+                    200 to jsonOk(
+                        "rxBytes" to rx, "txBytes" to tx,
+                        "sessionId" to if (sessionBefore == sessionAfter) sessionBefore else "",
+                        "rxRate" to rxRate, "txRate" to txRate,
+                        "activeSessions" to if (vpnConnected) LaLuneVpnService.snapshotActiveSessions else 0,
+                        "socks5Port" to socks5Port
+                    )
+                }
                 path == "/vpn/tunconf" && method == "GET" -> 200 to "{}"
 
                 path == "/logs" && method == "GET" ->
@@ -421,7 +531,13 @@ class Backend(private val context: Context) {
                     val tail = if (start < filtered.size) filtered.subList(start, filtered.size) else emptyList()
                     200 to JSONArray(tail).toString()
                 }
-                path == "/logs" && method == "DELETE" -> { logs.clear(); 200 to jsonOk("ok" to true) }
+                path == "/logs" && method == "DELETE" -> {
+                    // Also truncate the core log file: otherwise the history is
+                    // read back from logs.log on the next refresh.
+                    logs.clear()
+                    try { logsFile.writeText("") } catch (_: Exception) {}
+                    200 to jsonOk("ok" to true)
+                }
                 path == "/logs/export" && method == "GET" ->
                     200 to filterLogs(logs.toList(), queryParam(query, "source")).joinToString("\n")
 
@@ -558,9 +674,13 @@ class Backend(private val context: Context) {
 
                 else -> 404 to jsonErr("route not found: $method $path")
             }
+        } catch (e: org.json.JSONException) {
+            // org.json messages embed the whole request body (may hold links/tokens).
+            Log.w(TAG, "$method $path: malformed JSON (${body.length} bytes)")
+            return 400 to jsonErr("bad json")
         } catch (e: Exception) {
-            Log.e(TAG, "route error: ${e.message}", e)
-            return 500 to jsonErr(e.message ?: "internal error")
+            Log.e(TAG, "route error: ${e.javaClass.simpleName} on $method $path")
+            return 500 to jsonErr("internal error")
         }
     }
 
@@ -590,12 +710,12 @@ class Backend(private val context: Context) {
             put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_CSQTTR) ?: "")
         })
         put(JSONObject().apply {
-            put("id", PROTO_PAPERFLUX)
-            put("displayName", "PaperFlux (Docs)")
-            put("repo", "Endlad2/PaperFlux-core")
+            put("id", PROTO_TOTS)
+            put("displayName", "ToTS")
+            put("repo", "Endlad2/ToTS")
             put("realtime", true)
-            put("description", "Пробрасывает трафик через облачные документы")
-            put("coreAsset", "libopenflux.so")
+            put("description", "Multi-provider ToTS tunnel")
+            put("coreAsset", coreManager?.getCoreName(PROTO_TOTS) ?: "")
         })
     }
 
@@ -693,7 +813,7 @@ class Backend(private val context: Context) {
                 })
                 val keys = JSONArray(listOf(
                     "peer", "vkHashes", "password", "workers", "autoApiWorkers",
-                    "authMode", "obfs", "fingerprint", "clientIds",
+                    "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds",
                     "captchaMode", "vkAuthMode", "turnTransport",
                     "allowHashRedistribution", "validateVkHashes",
                     "shareVpn", "showCoreLogs"
@@ -703,18 +823,27 @@ class Backend(private val context: Context) {
                 put("linkPlaceholder",
                     "csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2")
             }
+        } else if (upper == PROTO_TOTS.uppercase()) {
+            JSONObject().apply {
+                put("protocol", PROTO_TOTS)
+                put("keys", JSONArray(listOf(
+                    "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
+                    "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
+                    "totsMailDocsEnabled", "totsCupsEnabled",
+                    "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
+                    "totsMailDocsPercent", "totsCupsPercent",
+                    "totsVkAuthMode", "totsVkCallLinks",
+                    "totsJazzRoomName", "totsJazzRandomName",
+                    "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
+                    "shareVpn", "showCoreLogs"
+                )))
+                put("linkPlaceholder", "tots://eyJ2ZXJzaW9uIjoxLC4uLn0")
+            }
         } else {
             JSONObject().apply {
-                put("protocol", PROTO_PAPERFLUX)
-                put("keys", JSONArray(listOf(
-                    "pfTransport", "pfUrl", "pfUrls", "pfVolgaUrl",
-                    "pfMode", "pfSocks5", "pfTcpRecovery",
-                    "pfRelayUrl", "pfRelayToken", "pfRelayUser", "pfRelaySession",
-                    "pfMaxToken", "pfMaxUid",
-                    "workers", "shareVpn", "showCoreLogs"
-                )))
-                put("linkPlaceholder",
-                    "paperflux://config?v=1&id=...&name=...&server=...&ip=...&transport=...&doc=...&token=...&volga=...")
+                put("protocol", proto)
+                put("keys", JSONArray())
+                put("linkPlaceholder", "")
             }
         }
     }
@@ -765,7 +894,8 @@ class Backend(private val context: Context) {
         eventSubscribers.forEach { it.send(event) }
     }
 
-    private fun addLog(line: String) {
+    private fun addLog(raw: String) {
+        val line = LogRedactor.redact(raw)
         Log.d(TAG, line)
         logs.add(line)
         if (logs.size > 2000) logs.removeAt(0)
@@ -774,7 +904,8 @@ class Backend(private val context: Context) {
         luaRuntime?.onLog(line)
     }
 
-    private fun addCoreLog(line: String) {
+    private fun addCoreLog(raw: String) {
+        val line = LogRedactor.redact(raw)
         Log.d(TAG, "[core] $line")
         val tagged = CORE_PREFIX + line
         logs.add(tagged)
@@ -844,6 +975,7 @@ class Backend(private val context: Context) {
         put("fingerprint", "firefox")
         put("clientIds", "8202606,6287487")
         put("authMode", "manual")
+        put("externalHashesUrl", "")
         put("turnTransport", "udp")
         put("turnHost", "")
         put("turnPort", "")
@@ -851,14 +983,6 @@ class Backend(private val context: Context) {
         put("vkAuthMode", "vkcalls")
         put("allowHashRedistribution", false)
         put("validateVkHashes", false)
-        put("pfTransport", "yandex")
-        put("pfUrl", "")
-        put("pfUrls", "")
-        put("pfVolgaUrl", "")
-        put("pfMode", "proxy")
-        put("pfSocks5", "127.0.0.1:1080")
-        put("pfTcpRecovery", "auto")
-        put("pfSession", false)
         put("pfClientIp", "10.10.10.2")
         put("pfAuthService", "")
         put("pfIpcSocket", "")
@@ -873,6 +997,27 @@ class Backend(private val context: Context) {
         put("pfRelaySession", "")
         put("pfMaxToken", "")
         put("pfMaxUid", "")
+        put("totsWorkers", 1)
+        put("totsMtu", 1200)
+        put("totsRelayOnly", false)
+        put("totsVkEnabled", true)
+        put("totsJazzEnabled", true)
+        put("totsYaDocsEnabled", true)
+        put("totsMailDocsEnabled", true)
+        put("totsCupsEnabled", true)
+        put("totsVkPercent", 100)
+        put("totsJazzPercent", 0)
+        put("totsYaDocsPercent", 0)
+        put("totsMailDocsPercent", 0)
+        put("totsCupsPercent", 0)
+        put("totsVkAuthMode", "manual")
+        put("totsVkCallLinks", "")
+        put("totsJazzRoomName", "")
+        put("totsJazzRandomName", true)
+        put("totsJazzData", "")
+        put("totsYaDocsData", "")
+        put("totsMailDocsData", "")
+        put("totsCupsData", "")
         put("enableSmartTunnel", false)
         put("showCoreLogs", false)
         put("shareVpn", false)
@@ -890,6 +1035,17 @@ class Backend(private val context: Context) {
             .coerceIn(MIN_AUTO_API_WORKERS, MAX_AUTO_API_WORKERS)
         s.put("workers", w)
         s.put("autoApiWorkers", aw)
+        s.put("totsWorkers", s.optInt("totsWorkers", 1).coerceIn(1, 256))
+        s.put("totsMtu", s.optInt("totsMtu", 1200).coerceIn(576, 1400))
+        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent").forEach { key ->
+            s.put(key, s.optInt(key, if (key == "totsVkPercent") 100 else 0).coerceIn(0, 100))
+        }
+        if (s.optString("totsVkAuthMode", "manual") != "autoApi") s.put("totsVkAuthMode", "manual")
+        val authMode = s.optString("authMode", "manual")
+        if (authMode !in setOf("manual", "autoApi", "autoVk", "externalHashes")) {
+            s.put("authMode", "manual")
+        }
+        s.put("externalHashesUrl", s.optString("externalHashesUrl", "").trim())
         s.put("deviceId", ensureDeviceId())
         try { settingsFile.writeText(s.toString()) } catch (_: Exception) {}
     }
@@ -951,38 +1107,46 @@ class Backend(private val context: Context) {
         return null
     }
 
-    private fun createConfig(body: String): Pair<Int, String> = try {
-        val b = JSONObject(body)
-        val link = b.optString("link", "")
-        val protocol = b.optString("protocol", PROTO_CSQTT)
-        Log.i(TAG, "[API] POST /configs link_len=${link.length} protocol=$protocol")
-        val parsed = if (link.isNotEmpty()) parseLink(link, protocol) else JSONObject().apply {
-            put("protocol", protocol)
-            put("peer", b.optString("peer", ""))
-            put("password", b.optString("password", ""))
-            put("hashes", b.optString("hashes", ""))
-            put("name", b.optString("name", ""))
-            put("profileId", b.optString("profileId", ""))
-            put("profileToken", b.optString("profileToken", ""))
-            put("clientIp", b.optString("clientIp", ""))
-            put("transport", b.optString("transport", ""))
-            put("url", b.optString("url", ""))
-            put("urls", b.optString("urls", ""))
-            put("volgaUrl", b.optString("volgaUrl", ""))
-            put("relayUrl", b.optString("relayUrl", ""))
-            put("relayToken", b.optString("relayToken", ""))
-            put("maxToken", b.optString("maxToken", ""))
-            put("maxUid", b.optString("maxUid", ""))
-            put("server", b.optString("server", ""))
+    private fun createConfig(body: String): Pair<Int, String> {
+        return try {
+            val b = JSONObject(body)
+            val link = b.optString("link", "")
+            val protocol = b.optString("protocol", PROTO_CSQTT)
+            Log.i(TAG, "[API] POST /configs link_len=${link.length} protocol=$protocol")
+            val parsed = if (link.isNotEmpty()) parseLink(link, protocol) else JSONObject().apply {
+                put("protocol", protocol)
+                put("peer", b.optString("peer", ""))
+                put("password", b.optString("password", ""))
+                put("hashes", b.optString("hashes", ""))
+                put("name", b.optString("name", ""))
+                put("profileId", b.optString("profileId", ""))
+                put("profileToken", b.optString("profileToken", ""))
+                put("clientIp", b.optString("clientIp", ""))
+                put("transport", b.optString("transport", ""))
+                put("url", b.optString("url", ""))
+                put("urls", b.optString("urls", ""))
+                put("volgaUrl", b.optString("volgaUrl", ""))
+                put("relayUrl", b.optString("relayUrl", ""))
+                put("relayToken", b.optString("relayToken", ""))
+                put("maxToken", b.optString("maxToken", ""))
+                put("maxUid", b.optString("maxUid", ""))
+                put("server", b.optString("server", ""))
+            }
+
+            if (link.isNotEmpty() && parsed.optString("peer").isBlank()) {
+                400 to jsonErr("Ссылка не содержит рабочего адреса сервера")
+            } else {
+                val id = System.currentTimeMillis()
+                parsed.put("id", id); parsed.put("rawLink", link)
+                val arr = loadConfigs(); arr.put(parsed); saveConfigs(arr)
+                Log.i(TAG, "[API] /configs INSERTED id=$id peer=${LogRedactor.safePeer(parsed.optString("peer"))}")
+                200 to jsonOk("id" to id)
+            }
+        } catch (e: Exception) {
+            // Do not log/echo e.message: org.json embeds the full request body.
+            Log.e(TAG, "[API] /configs insert failed: ${e.javaClass.simpleName}")
+            400 to jsonErr(if (e is org.json.JSONException) "bad json" else (e.message ?: "bad json"))
         }
-        val id = System.currentTimeMillis()
-        parsed.put("id", id); parsed.put("rawLink", link)
-        val arr = loadConfigs(); arr.put(parsed); saveConfigs(arr)
-        Log.i(TAG, "[API] /configs INSERTED id=$id peer=${parsed.optString("peer")}")
-        200 to jsonOk("id" to id)
-    } catch (e: Exception) {
-        Log.e(TAG, "[API] /configs insert failed: ${e.message}", e)
-        400 to jsonErr(e.message ?: "bad json")
     }
 
     private fun updateConfig(id: Long, body: String): Pair<Int, String> = try {
@@ -1024,15 +1188,82 @@ class Backend(private val context: Context) {
     //  parseLink — csqtt-link (ProcessBuilder) → Lua → нативный
     // ============================================================
 
-    private fun parseLink(link: String, protocol: String = PROTO_CSQTT): JSONObject {
-        val lower = link.trim().lowercase()
-        if (lower.startsWith("paperflux://") || lower.startsWith("openflux://")) {
-            return parsePaperFlux(link)
+    private fun normalizeConfigLink(rawLink: String, selectedProtocol: String): Pair<String, String> {
+        val trimmed = rawLink.trim()
+        val schemes = listOf("csqtt://", "csqttr://", "tots://")
+        val match = schemes.mapNotNull { scheme ->
+            val index = trimmed.indexOf(scheme, ignoreCase = true)
+            if (index >= 0) index to scheme else null
+        }.minByOrNull { it.first } ?: return trimmed to selectedProtocol
+
+        val (index, scheme) = match
+        val label = trimmed.substring(0, index)
+            .trim().trimEnd(':').trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        val explicitProtocol = when (label) {
+            "csqtt 2.1.9" -> PROTO_CSQTT_219
+            "csqtt 2.5.1" -> PROTO_CSQTT_251
+            "csqttr" -> CoreManager.PROTO_CSQTTR
+            "tots" -> PROTO_TOTS
+            else -> null
         }
-        return parseCsqtt(link, protocol).apply {
-            if (protocol.equals("CSQTT 2.5.1", ignoreCase = true)) {
-                put("protocol", "CSQTT 2.5.1")
+
+        val uri = trimmed.substring(index).trim().lineSequence().firstOrNull().orEmpty()
+        val normalizedScheme = scheme.lowercase(Locale.ROOT)
+        val isOpaqueCsqtt = normalizedScheme == "csqtt://" &&
+            !uri.substringAfter("://").startsWith("connect?", ignoreCase = true)
+        val effectiveProtocol = explicitProtocol ?: when {
+            normalizedScheme == "csqttr://" -> CoreManager.PROTO_CSQTTR
+            normalizedScheme == "tots://" -> PROTO_TOTS
+            isOpaqueCsqtt && selectedProtocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> PROTO_CSQTT_251
+            else -> selectedProtocol
+        }
+        val canonicalUri = if (normalizedScheme == "csqttr://") {
+            "csqtt://" + uri.substringAfter("://")
+        } else {
+            uri
+        }
+        return canonicalUri to effectiveProtocol
+    }
+
+    private fun parseLink(link: String, protocol: String = PROTO_CSQTT): JSONObject {
+        val (normalizedLink, effectiveProtocol) = normalizeConfigLink(link, protocol)
+        val lower = normalizedLink.trim().lowercase(Locale.ROOT)
+        if (lower.startsWith("tots://")) {
+            return parseTots(normalizedLink)
+        }
+        return parseCsqtt(normalizedLink, effectiveProtocol).apply {
+            when {
+                effectiveProtocol.equals(PROTO_CSQTT_251, ignoreCase = true) ->
+                    put("protocol", PROTO_CSQTT_251)
+                effectiveProtocol.equals(CoreManager.PROTO_CSQTTR, ignoreCase = true) ->
+                    put("protocol", CoreManager.PROTO_CSQTTR)
             }
+        }
+    }
+
+    private fun parseTots(link: String): JSONObject {
+        require(link.startsWith("tots://", ignoreCase = true)) { "invalid ToTS URI" }
+        val encoded = link.substringAfter("://").trim()
+        require(encoded.isNotEmpty()) { "empty ToTS payload" }
+        val decoded = try {
+            String(Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("invalid ToTS base64")
+        }
+        val cfg = try { JSONObject(decoded) } catch (_: Exception) {
+            throw IllegalArgumentException("invalid ToTS JSON")
+        }
+        val peer = cfg.optString("peer", "").trim()
+        require(peer.isNotEmpty()) { "ToTS config has no peer" }
+        val version = cfg.optInt("version", 0)
+        require(version == 1) { "unsupported ToTS config version: $version" }
+        return JSONObject().apply {
+            put("protocol", PROTO_TOTS)
+            put("peer", peer)
+            put("password", cfg.optString("password", ""))
+            put("name", "ToTS · $peer")
+            put("rawLink", link)
+            put("totsConfig", cfg)
         }
     }
 
@@ -1063,7 +1294,7 @@ class Backend(private val context: Context) {
                             hashesStr.append(hashesArr.getString(i))
                         }
                     }
-                    Log.i(TAG, "[PARSE][CSQTT] csqtt-link OK: host=$host port=$port hashes=${hashesStr.length}")
+                    Log.i(TAG, "[PARSE][CSQTT] csqtt-link OK")
                     return JSONObject().apply {
                         put("protocol", "CSQTT")
                         put("peer", peer)
@@ -1088,7 +1319,7 @@ class Backend(private val context: Context) {
             Log.i(TAG, "[PARSE][CSQTT] trying Lua (csqtt_decode.lua)...")
             val decoded = lua.decodeCsqttLink(link)
             if (decoded != null) {
-                Log.i(TAG, "[PARSE][CSQTT] Lua OK: peer=${decoded.peer}")
+                Log.i(TAG, "[PARSE][CSQTT] Lua OK: peer=${LogRedactor.safePeer(decoded.peer)}")
                 return JSONObject().apply {
                     put("protocol", "CSQTT")
                     put("peer", decoded.peer)
@@ -1140,62 +1371,22 @@ class Backend(private val context: Context) {
         return out
     }
 
-    private fun parsePaperFlux(link: String): JSONObject {
-        val out = JSONObject().apply {
-            put("protocol", PROTO_PAPERFLUX)
-            put("profileId", ""); put("profileToken", "")
-            put("clientIp", ""); put("transport", "")
-            put("url", ""); put("urls", ""); put("volgaUrl", "")
-            put("relayUrl", ""); put("relayToken", "")
-            put("maxToken", ""); put("maxUid", "")
-            put("server", ""); put("peer", ""); put("name", "")
-        }
-        val idx = link.indexOf("://")
-        if (idx < 0) return out
-        var rest = link.substring(idx + 3)
-        if (rest.startsWith("config?")) rest = rest.removePrefix("config?")
-        else if (rest.startsWith("config&")) rest = rest.removePrefix("config&")
-        else if (rest.startsWith("config")) rest = rest.removePrefix("config")
-
-        var name = ""; var server = ""
-        rest.split("&").forEach { kv ->
-            val eq = kv.indexOf('=')
-            if (eq <= 0) return@forEach
-            val k = kv.substring(0, eq)
-            val v = urlDecode(kv.substring(eq + 1))
-            when (k) {
-                "id" -> out.put("profileId", v)
-                "name" -> name = v
-                "server" -> server = v
-                "ip" -> out.put("clientIp", v)
-                "transport" -> out.put("transport", v)
-                "doc", "url" -> out.put("url", v)
-                "urls" -> out.put("urls", v)
-                "token" -> out.put("profileToken", v)
-                "volga", "volga_url", "volga-url" -> out.put("volgaUrl", v)
-                "relay_url", "relayUrl" -> out.put("relayUrl", v)
-                "relay_token", "relayToken" -> out.put("relayToken", v)
-                "maxToken" -> out.put("maxToken", v)
-                "maxUid" -> out.put("maxUid", v)
-            }
-        }
-        val display = if (name.isEmpty()) "PaperFlux" else name
-        out.put("name", display)
-        out.put("server", server)
-        out.put("peer", server)
-        return out
-    }
-
-    private fun urlDecode(s: String): String {
-        return try {
-            URLDecoder.decode(s, "UTF-8")
-        } catch (_: Exception) { s }
-    }
-
     private fun vpnConnect(body: String): Pair<Int, String> {
+        // A new connection attempt starts with an empty log (the file itself is
+        // truncated when the core starts).
+        logs.clear()
         val settings = loadSettings()
-        val sel = readSelectedConfig()
-        val protocol = sel?.optString("protocol", PROTO_CSQTT) ?: PROTO_CSQTT
+        val requestedId = try { JSONObject(body).optLong("configId", 0) } catch (_: Exception) { 0 }
+        val sel = (if (requestedId != 0L) {
+            findConfig(requestedId)?.also { writeSelectedConfig(it) }
+                ?: return 404 to jsonErr("config not found")
+        } else {
+            readSelectedConfig()
+        }) ?: return 400 to jsonErr("no config selected")
+        val selectedId = sel.optLong("id", 0)
+        if (selectedId == 0L) return 400 to jsonErr("no config selected")
+        val protocol = sel.optString("protocol", PROTO_CSQTT)
+        addLog("[VPN] connect requested: configId=$selectedId protocol=$protocol")
         val cm = coreManager ?: return 500 to jsonErr("coreManager not ready")
 
         if (cm.getCorePath(protocol) == null) {
@@ -1203,20 +1394,16 @@ class Backend(private val context: Context) {
             if (!cm.downloadCore(protocol)) return 500 to jsonErr("core download failed")
         }
 
-        if (protocol.equals(PROTO_PAPERFLUX, ignoreCase = true)) {
-            val peer = sel?.optString("server", "") ?: ""
-            if (peer.isEmpty()) return 400 to jsonErr("no server in PaperFlux config")
+        if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
+            val raw = sel.optString("rawLink", "")
+            if (raw.isBlank()) return 400 to jsonErr("no ToTS config link")
+            val runtime = try { buildTotsRuntime(raw, settings) }
+            catch (e: Exception) { return 400 to jsonErr(e.message ?: "invalid ToTS config") }
+            try { totsRuntimeFile.writeText(runtime.toString()) }
+            catch (_: Exception) { return 500 to jsonErr("cannot prepare ToTS runtime") }
+            addLog("[VPN] ToTS runtime prepared; requesting Android VPN service")
 
-            val args = buildPaperFluxArgs(sel, settings)
-            addLog("[VPN] PaperFlux core args: ${args.joinToString(" ")}")
-
-            val started = cm.startCore(
-                protocol = protocol,
-                args = args,
-                onLog = { line -> addCoreLog(line) }
-            )
-            if (!started) return 500 to jsonErr("paperflux core start failed")
-
+            LaLuneVpnService.snapshotConfigId = selectedId
             markVpnConnecting()
             mainHandler.post {
                 val act = activity
@@ -1227,17 +1414,34 @@ class Backend(private val context: Context) {
             }
             luaRuntime?.onConnect()
             return 200 to jsonOk("ok" to true, "status" to "connecting")
+        } else {
+            try { totsRuntimeFile.delete() } catch (_: Exception) {}
         }
 
-        val peer = sel?.optString("peer", "") ?: settings.optString("peer", "")
+        val peer = sel.optString("peer", settings.optString("peer", ""))
         if (peer.isNullOrEmpty()) return 400 to jsonErr("no config selected")
 
-        val password = sel?.optString("password", "") ?: settings.optString("password", "")
+        val password = sel.optString("password", settings.optString("password", ""))
 
         // Fallback: если в конфиге хешей нет — берём из settings.vkHashes.
-        val cfgHashes = sel?.optString("hashes", "") ?: ""
-        val hashes = if (cfgHashes.isNotEmpty()) cfgHashes
-                     else settings.optString("vkHashes", "")
+        // В режиме externalHashes хеши всегда скачиваются заново прямо перед
+        // запуском ядра и не сохраняются на диск как постоянное значение.
+        val cfgHashes = sel.optString("hashes", "")
+        val authMode = settings.optString("authMode", "manual")
+        val hashes = if (authMode.equals("externalHashes", ignoreCase = true)) {
+            val publicUrl = settings.optString("externalHashesUrl", "").trim()
+            if (publicUrl.isEmpty()) return 400 to jsonErr("external hashes URL is empty")
+            try {
+                addLog("[VPN] downloading external hashes from Yandex Disk")
+                downloadExternalHashes(publicUrl).also {
+                    addLog("[VPN] external hashes loaded (${it.split(',').size})")
+                }
+            } catch (e: Exception) {
+                addLog("[VPN] external hashes failed: ${e.message.orEmpty()}")
+                return 502 to jsonErr(e.message ?: "cannot download external hashes")
+            }
+        } else if (cfgHashes.isNotEmpty()) cfgHashes
+        else settings.optString("vkHashes", "")
 
         val started = cm.startCore(
             protocol = protocol,
@@ -1250,6 +1454,7 @@ class Backend(private val context: Context) {
 
         if (settings.optBoolean("shareVpn", false)) startSocks5()
 
+        LaLuneVpnService.snapshotConfigId = selectedId
         markVpnConnecting()
         mainHandler.post {
             val act = activity
@@ -1262,61 +1467,289 @@ class Backend(private val context: Context) {
         return 200 to jsonOk("ok" to true, "status" to "connecting")
     }
 
-    private fun buildPaperFluxArgs(
-        cfg: JSONObject?,
-        settings: JSONObject,
-    ): List<String> {
-        val args = mutableListOf<String>()
-        args += "--client"
-
-        fun fromCfgOrSettings(cfgKey: String, settingsKey: String, fallback: String = ""): String {
-            val fromCfg = cfg?.optString(cfgKey, "") ?: ""
-            if (fromCfg.isNotEmpty()) return fromCfg
-            val fromSettings = settings.optString(settingsKey, "")
-            return if (fromSettings.isNotEmpty()) fromSettings else fallback
+    private fun buildTotsRuntime(rawLink: String, settings: JSONObject): JSONObject {
+        // Keep the native Android core responsible for decoding/validating the
+        // effective tots:// config. This tracks upstream ToTS more closely than
+        // expanding the URI into a long set of legacy CLI flags ourselves.
+        val parsed = parseTots(rawLink)
+        val cfg = JSONObject(parsed.getJSONObject("totsConfig").toString())
+        val providerNames = listOf("vk", "jazz", "ya-docs", "mail-docs", "cups")
+        val primaryFromConfig = cfg.optString("provider", "vk").trim().ifEmpty { "vk" }
+        val rawProviderData = JSONObject((cfg.optJSONObject("provider_data") ?: JSONObject()).toString())
+        val isKeyedProviderData = providerNames.any { rawProviderData.has(it) }
+        val providerData = if (isKeyedProviderData) {
+            rawProviderData
+        } else {
+            // ToTS still accepts old single-provider configs. Normalize them to
+            // the new keyed provider_data shape before applying LaLune overrides.
+            JSONObject().apply { put(primaryFromConfig, rawProviderData) }
         }
 
-        val profileId = fromCfgOrSettings("profileId", "pfProfileId")
-        if (profileId.isNotEmpty()) { args += "--profile-id"; args += profileId }
+        data class ProviderSetting(
+            val name: String,
+            val enabledKey: String,
+            val percentKey: String,
+            val defaultPercent: Int,
+        )
+        val providers = listOf(
+            ProviderSetting("vk", "totsVkEnabled", "totsVkPercent", 100),
+            ProviderSetting("jazz", "totsJazzEnabled", "totsJazzPercent", 0),
+            ProviderSetting("ya-docs", "totsYaDocsEnabled", "totsYaDocsPercent", 0),
+            ProviderSetting("mail-docs", "totsMailDocsEnabled", "totsMailDocsPercent", 0),
+            ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
+        )
+        fun overrideProvider(name: String, key: String) {
+            val text = settings.optString(key, "").trim()
+            if (text.isNotEmpty()) {
+                val value = try { JSONObject(text) } catch (_: Exception) {
+                    throw IllegalArgumentException("$name provider data is not valid JSON")
+                }
+                providerData.put(name, value)
+            }
+        }
+        overrideProvider("jazz", "totsJazzData")
+        overrideProvider("ya-docs", "totsYaDocsData")
+        overrideProvider("mail-docs", "totsMailDocsData")
+        overrideProvider("cups", "totsCupsData")
 
-        val profileToken = fromCfgOrSettings("profileToken", "pfProfileToken")
-        if (profileToken.isNotEmpty()) { args += "--profile-token"; args += profileToken }
+        // ToTS treats every configured provider as a possible fallback. Remove
+        // disabled providers *after* applying overrides so a stale override
+        // cannot silently re-enable a provider that the user switched off.
+        providers.filter { !settings.optBoolean(it.enabledKey, true) }
+            .forEach { providerData.remove(it.name) }
 
-        val clientIp = fromCfgOrSettings("clientIp", "pfClientIp", "10.10.10.2")
-        args += "--client-ip"; args += clientIp
+        if (settings.optBoolean("totsVkEnabled", true)) {
+            var links = settings.optString("totsVkCallLinks", "")
+                .split(Regex("[\\s,+;]+"))
+                .map { it.trim() }.filter { it.isNotEmpty() }
+                .map { value ->
+                    if (value.startsWith("https://") || value.startsWith("http://")) value
+                    else "https://vk.ru/call/join/$value"
+                }
+            if (settings.optString("totsVkAuthMode", "manual") == "autoApi") {
+                val token = readVkToken() ?: throw IllegalArgumentException("Auto API requires VK token")
+                val workers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
+                val count = callCountForWorkers(
+                    workers,
+                    settings.optInt("autoApiWorkers", DEFAULT_AUTO_API_WORKERS),
+                )
+                val generated = mutableListOf<String>()
+                for (slot in 0 until count) {
+                    if (slot > 0) Thread.sleep(if (count <= 4) 80L else 202L)
+                    val (callId, hash, errCode) = startVkCall(token)
+                    if (hash.isNotEmpty()) {
+                        activeCallIds.add(callId)
+                        generated += "https://vk.ru/call/join/$hash"
+                    } else if (errCode in listOf(4, 5, 27, 28)) {
+                        throw IllegalArgumentException("VK token invalid")
+                    }
+                }
+                if (generated.isEmpty()) throw IllegalArgumentException("Auto API could not create any VK calls")
+                links = generated
+            }
+            if (links.isNotEmpty()) {
+                val vk = JSONObject((providerData.optJSONObject("vk") ?: JSONObject()).toString())
+                vk.put("vk_call_links", JSONArray(links))
+                providerData.put("vk", vk)
+            }
+        }
 
-        val transport = fromCfgOrSettings("transport", "pfTransport", "yandex")
-        args += "--transport"; args += transport
+        if (settings.optBoolean("totsJazzEnabled", true) && providerData.has("jazz")) {
+            val jazz = JSONObject((providerData.optJSONObject("jazz") ?: JSONObject()).toString())
+            val roomName = if (settings.optBoolean("totsJazzRandomName", true)) {
+                val names = listOf(
+                    "Иван", "Владимир", "Алексей", "Михаил", "Александр", "Дмитрий",
+                    "Николай", "Сергей", "Андрей", "Павел", "Мария", "Анна",
+                    "Елена", "Ольга", "Наталья", "Ирина", "Дарья", "София",
+                )
+                names[(System.nanoTime().ushr(4) % names.size).toInt()]
+            } else settings.optString("totsJazzRoomName", "").trim()
+            if (roomName.isNotEmpty()) jazz.put("room_name", roomName)
+            providerData.put("jazz", jazz)
+        }
 
-        if (settings.optBoolean("pfSession", false)) args += "--session"
-        val tcpRecovery = settings.optString("pfTcpRecovery", "")
-        if (tcpRecovery.isNotEmpty()) { args += "--tcp-recovery"; args += tcpRecovery }
+        val available = providers.filter {
+            settings.optBoolean(it.enabledKey, true) && providerData.has(it.name)
+        }
+        require(available.isNotEmpty()) { "ToTS: no enabled provider data" }
+        var primary = primaryFromConfig
+        if (available.none { it.name == primary }) primary = available.first().name
 
-        val url = fromCfgOrSettings("url", "pfUrl")
-        if (url.isNotEmpty()) { args += "--url"; args += url }
-        val urls = fromCfgOrSettings("urls", "pfUrls")
-        if (urls.isNotEmpty()) { args += "--urls"; args += urls }
-        val volga = fromCfgOrSettings("volgaUrl", "pfVolgaUrl")
-        if (volga.isNotEmpty()) { args += "--volga-url"; args += volga }
+        val rawWeights = available.associate {
+            it.name to settings.optInt(it.percentKey, it.defaultPercent).coerceIn(0, 100)
+        }
+        val positiveSum = rawWeights.values.sum()
+        val weights = linkedMapOf<String, Int>()
+        if (positiveSum <= 0) {
+            available.forEachIndexed { index, p -> weights[p.name] = if (index == 0) 100 else 0 }
+        } else {
+            var used = 0
+            available.forEachIndexed { index, p ->
+                val value = if (index == available.lastIndex) {
+                    100 - used
+                } else {
+                    ((rawWeights[p.name] ?: 0) * 100 / positiveSum).coerceIn(0, 100 - used)
+                }
+                weights[p.name] = value
+                used += value
+            }
+        }
 
-        args += "--mode"; args += "proxy"
-        args += "--socks5"; args += "127.0.0.1:1080"
+        val peer = cfg.optString("peer", "").trim()
+        val webrtcPort = cfg.optInt("webrtc_port", 0)
+        val turnPort = cfg.optInt("turn_port", 0)
+        val password = cfg.optString("password", "")
+        val deviceId = cfg.optString("device_id", "").trim()
+        require(peer.isNotEmpty() && webrtcPort > 0 && turnPort > 0 && password.length >= 8 && deviceId.isNotEmpty()) {
+            "ToTS config is missing or has invalid connection fields"
+        }
+        try { java.util.UUID.fromString(deviceId) } catch (_: Exception) {
+            throw IllegalArgumentException("ToTS config has invalid device_id")
+        }
 
-        val relayUrl = fromCfgOrSettings("relayUrl", "pfRelayUrl")
-        if (relayUrl.isNotEmpty()) { args += "--relay-url"; args += relayUrl }
-        val relayToken = fromCfgOrSettings("relayToken", "pfRelayToken")
-        if (relayToken.isNotEmpty()) { args += "--relay-token"; args += relayToken }
-        val relayUser = settings.optInt("pfRelayUser", 0)
-        if (relayUser > 0) { args += "--relay-user"; args += relayUser.toString() }
-        val relaySession = settings.optString("pfRelaySession", "")
-        if (relaySession.isNotEmpty()) { args += "--relay-session"; args += relaySession }
+        val mtu = settings.optInt("totsMtu", cfg.optInt("mtu", 1200)).coerceIn(576, 1400)
+        val virtualIp = totsVirtualIpFromConfig(cfg) ?: totsVirtualIp(deviceId)
+        cfg.put("provider", primary)
+        cfg.put("provider_data", providerData)
+        cfg.put("mtu", mtu)
+        val effectiveLink = "tots://" + Base64.encodeToString(
+            cfg.toString().toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+        )
 
-        val maxToken = fromCfgOrSettings("maxToken", "pfMaxToken")
-        if (maxToken.isNotEmpty()) { args += "--maxToken"; args += maxToken }
-        val maxUid = fromCfgOrSettings("maxUid", "pfMaxUid")
-        if (maxUid.isNotEmpty()) { args += "--maxUid"; args += maxUid }
+        val args = JSONArray().apply {
+            put("--config"); put(effectiveLink)
+            put("--n"); put(settings.optInt("totsWorkers", 1).coerceIn(1, 256).toString())
+            put("--workers_percent")
+            put(JSONObject().apply { weights.forEach { (k, v) -> put(k, v) } }.toString())
+            if (settings.optBoolean("totsRelayOnly", false)) put("--relay-only")
+        }
 
-        return args
+        return JSONObject().apply {
+            put("protocol", PROTO_TOTS)
+            // Current ToTS Android requires VpnService to configure the same
+            // virtual IPv4 address carried by the server-issued tots:// config.
+            // Older links did not expose it, so retain the legacy deterministic
+            // 10.77/16 derivation only as a compatibility fallback.
+            put("virtualIp", virtualIp)
+            put("mtu", mtu)
+            put("args", args)
+        }
+    }
+
+    private fun totsVirtualIpFromConfig(cfg: JSONObject): String? {
+        val keys = listOf(
+            "virtual_ip", "virtualIp", "virtual_ipv4", "virtualIpv4",
+            "tun_ip", "tunIp", "vpn_ip", "vpnIp", "client_ip", "clientIp",
+        )
+        for (key in keys) {
+            val raw = cfg.optString(key, "").trim().substringBefore('/').trim()
+            val parts = raw.split('.')
+            if (parts.size == 4 && parts.all { part ->
+                    part.isNotEmpty() && part.all { ch -> ch.isDigit() } &&
+                        part.toIntOrNull()?.let { it in 0..255 } == true
+                }) {
+                return raw
+            }
+        }
+        return null
+    }
+
+    private fun totsVirtualIp(deviceId: String): String {
+        val uuid = java.util.UUID.fromString(deviceId)
+        val raw = java.nio.ByteBuffer.allocate(16)
+            .putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw)
+        val a = 1 + ((digest[0].toInt() and 0xff) % 253)
+        val b = 1 + ((digest[1].toInt() and 0xff) % 253)
+        return "10.77.$a.$b"
+    }
+
+    private fun downloadExternalHashes(publicUrl: String): String {
+        val key = publicUrl.trim()
+        val lower = key.lowercase(Locale.US)
+        require(lower.startsWith("https://disk.yandex.ru/") || lower.startsWith("https://disk.yandex.com/")) {
+            "external hashes must use a public https://disk.yandex.ru/d/... link"
+        }
+
+        fun open(url: String, readTimeout: Int): HttpURLConnection {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 15_000
+            conn.readTimeout = readTimeout
+            conn.setRequestProperty("User-Agent", CoreManager.UA_BROWSER)
+            conn.setRequestProperty("Accept", "application/json, application/zip, */*")
+            return conn
+        }
+
+        val apiUrl = "https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=" +
+            URLEncoder.encode(key, "UTF-8")
+        val directUrl = open(apiUrl, 20_000).let { conn ->
+            try {
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) throw IllegalArgumentException("Yandex Disk API HTTP $code")
+                JSONObject(text).optString("href", "").trim().also { href ->
+                    require(href.startsWith("https://", ignoreCase = true)) {
+                        "Yandex Disk did not return a secure download URL"
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        val tmp = File(appDir, "external-hashes.zip.tmp")
+        try {
+            val conn = open(directUrl, 60_000)
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) throw IllegalArgumentException("hash archive HTTP $code")
+                val declared = conn.contentLengthLong
+                val maxArchive = 32L * 1024L * 1024L
+                if (declared > maxArchive) throw IllegalArgumentException("hash archive is too large")
+                conn.inputStream.use { input ->
+                    tmp.outputStream().use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxArchive) throw IllegalArgumentException("hash archive is too large")
+                            output.write(buffer, 0, n)
+                        }
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+
+            val text = ZipFile(tmp).use { zip ->
+                val entry = zip.entries().asSequence().firstOrNull { entry ->
+                    !entry.isDirectory && entry.name.replace('\\', '/').substringAfterLast('/').equals("hashes.txt", ignoreCase = true)
+                } ?: throw IllegalArgumentException("hashes.txt not found in ZIP")
+                if (entry.size > 1024L * 1024L) throw IllegalArgumentException("hashes.txt is too large")
+                zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { reader ->
+                    val value = reader.readText()
+                    if (value.length > 1024 * 1024) throw IllegalArgumentException("hashes.txt is too large")
+                    value
+                }
+            }
+
+            val hashes = text
+                .replace('\r', ',').replace('\n', ',').replace('\t', ',').replace(' ', ',').replace('+', ',')
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(6)
+            require(hashes.isNotEmpty()) { "hashes.txt does not contain hashes" }
+            return hashes.joinToString(",")
+        } finally {
+            try { tmp.delete() } catch (_: Exception) {}
+        }
     }
 
     private fun markVpnConnecting() {
@@ -1347,10 +1780,22 @@ class Backend(private val context: Context) {
 
     private fun startVpnService() {
         val i = Intent(context, LaLuneVpnService::class.java).apply { action = "START" }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(i)
-        } else {
-            context.startService(i)
+        addLog("[VPN] starting LaLuneVpnService")
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(i)
+            } else {
+                context.startService(i)
+            }
+        } catch (e: Exception) {
+            addLog("[VPN] failed to start service: ${e.javaClass.simpleName}: ${e.message.orEmpty()}")
+            vpnConnected = false
+            vpnState = "error"
+            vpnMessage = "Не удалось запустить VPN-сервис"
+            emit(
+                "status",
+                JSONObject().put("connected", false).put("state", vpnState).put("message", vpnMessage)
+            )
         }
     }
 
@@ -1358,6 +1803,7 @@ class Backend(private val context: Context) {
         val i = Intent(context, LaLuneVpnService::class.java).apply { action = "STOP" }
         try { context.startService(i) } catch (_: Exception) {}
         coreManager?.stopCore()
+        try { totsRuntimeFile.delete() } catch (_: Exception) {}
         stopSocks5()
         vpnConnected = false
         vpnState = "disconnected"

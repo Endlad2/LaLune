@@ -2,13 +2,17 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
+import '../widgets/glass_dialog.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/update_info.dart';
 import '../state/providers.dart';
 import '../theme/assets.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/toast.dart';
 
 class InfoPage extends ConsumerStatefulWidget {
   const InfoPage({super.key});
@@ -101,14 +105,14 @@ class _InfoPageState extends ConsumerState<InfoPage> {
 
     await showDialog<void>(
       context: context,
-      barrierColor: Colors.black.withOpacity(0.65),
-      builder: (ctx) => Dialog(
+      barrierColor: Colors.transparent,
+      builder: (ctx) => GlassDialog(
         backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(20),
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF0F1540),
+            color: Colors.white.withOpacity(0.035),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: Colors.white.withOpacity(0.12)),
           ),
@@ -193,7 +197,7 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                   style: TextStyle(
                       fontSize: 26,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFFF7E84E))),
+                      color: Color(0xFFE5484D))),
               const SizedBox(height: 4),
               Text('Client v$_laluneVersion',
                   style: TextStyle(color: Colors.white.withOpacity(0.5))),
@@ -234,6 +238,8 @@ class _InfoPageState extends ConsumerState<InfoPage> {
               _block('Авторы', [
                 _kv('CSQTT', 'amurcanov'),
                 _kv('LaLune', '@Endlad7373'),
+                _linkRow('Telegram-канал проекта', 't.me/endlad_new', _channelUrl,
+                    icon: Icons.telegram),
               ]),
               const SizedBox(height: 18),
 
@@ -290,6 +296,52 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                     color: Colors.white.withOpacity(0.4))),
             const SizedBox(height: 8),
             ...children,
+          ],
+        ),
+      ),
+    );
+  }
+
+  static const String _channelUrl = 'https://t.me/endlad_new';
+
+  Future<void> _openUrl(String url) async {
+    try {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        await const MethodChannel('com.lalune/native')
+            .invokeMethod('openUrl', {'url': url});
+        return;
+      }
+      await ref.read(apiClientProvider).postJson('/platform/open-url', {'url': url});
+    } catch (_) {
+      // Не удалось открыть — копируем ссылку, чтобы её можно было вставить.
+      await Clipboard.setData(ClipboardData(text: url));
+      if (mounted) Toast.show(context, 'Ссылка скопирована: $url');
+    }
+  }
+
+  Widget _linkRow(String k, String label, String url, {IconData? icon}) {
+    return InkWell(
+      onTap: () => _openUrl(url),
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+              if (icon != null) ...[
+                Icon(icon, size: 19, color: const Color(0xFF2FBF71)),
+                const SizedBox(width: 8),
+              ],
+            Expanded(
+              child: Text(k,
+                  style: TextStyle(color: Colors.white.withOpacity(0.65))),
+            ),
+            Text(label,
+                style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF2FBF71),
+                    decoration: TextDecoration.underline)),
+            const SizedBox(width: 4),
+            const Icon(Icons.open_in_new, size: 14, color: Color(0xFF2FBF71)),
           ],
         ),
       ),
@@ -359,7 +411,7 @@ class _InfoPageState extends ConsumerState<InfoPage> {
       child: ElevatedButton(
         onPressed: onTap,
         style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFFF7E84E),
+          backgroundColor: const Color(0xFFE5484D),
           foregroundColor: Colors.black,
           padding: const EdgeInsets.symmetric(vertical: 12),
           shape: RoundedRectangleBorder(

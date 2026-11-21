@@ -3,10 +3,15 @@
 // Установка LaLune backend на OpenWRT по SSH.
 
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 import '../api/api_client.dart';
+import '../utils/keep_awake.dart';
+import '../utils/log_exporter.dart';
 
 class OpenWrtInstallResult {
   final bool ok;
@@ -21,10 +26,131 @@ class OpenWrtInstallResult {
 }
 
 class OpenWrtInstaller {
-  static const backendUrl =
-      'https://github.com/Endlad2/LaLune/releases/latest/download/lalune-openwrt-backend';
-  static const ramipsBackendUrl =
-      'https://github.com/Endlad2/LaLune/releases/latest/download/lalune-openwrt-backend-ramips';
+  /// Каталог релиза; конкретный файл (`lalune-openwrt-backend[-<abi>]`)
+  /// скрипт выбирает на роутере по DISTRIB_ARCH.
+  static const backendBaseUrl =
+      'https://github.com/Endlad2/LaLune/releases/latest/download';
+
+  /// Dropbear отвергает слишком длинную exec-команду ("String too long"), а скрипт установки
+  /// больше этого лимита. Поэтому сначала кладём его на роутер файлом, потом запускаем коротко.
+  static Future<SSHRunResult> _runScript(
+    SSHClient client,
+    String script, {
+    bool preuploaded = false,
+  }) async {
+    final upload = await client.execute('cat > /tmp/lalune-install.sh');
+    upload.stdin.add(Uint8List.fromList(utf8.encode(script)));
+    await upload.stdin.close();
+    await upload.done;
+    // Убеждаемся, что скрипт дошёл целиком (иначе sh выполнит обрезанный файл молча).
+    final expected = utf8.encode(script).length;
+    final got = utf8
+        .decode(await client.run('wc -c < /tmp/lalune-install.sh'),
+            allowMalformed: true)
+        .trim();
+    if (got != '$expected') {
+      throw StateError('скрипт передан не полностью ($got из $expected байт)');
+    }
+    final prefix = preuploaded ? 'LALUNE_PREUPLOADED=1 ' : '';
+    return client.runWithResult('${prefix}sh /tmp/lalune-install.sh');
+  }
+
+  static Future<Uint8List?> _loadAsset(String path) async {
+    try {
+      final data = await rootBundle.load(path);
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Загружает файл на роутер порциями (`cat >>`) с sync и сбросом кэша: роутеры с 64 МБ ОЗУ
+  /// не переживают один длинный поток. Если файл нужного размера уже лежит — пропускает.
+  /// Возвращает текст ошибки или null при успехе.
+  static Future<String?> _pushFile(
+    SSHClient client,
+    Uint8List bytes,
+    String target,
+    String label,
+    void Function(String message)? onProgress,
+    void Function(String stage) setStage,
+  ) async {
+    final existing = utf8
+        .decode(await client.run('wc -c < "$target" 2>/dev/null || echo 0'),
+            allowMalformed: true)
+        .trim();
+    if (existing == '${bytes.length}') {
+      onProgress?.call('$label на роутере уже актуально, загрузка не нужна');
+      await client.run('chmod 755 "$target"');
+      return null;
+    }
+    await client.run('rm -f "$target.part"');
+    const chunk = 128 * 1024;
+    var chunkIndex = 0;
+    for (var offset = 0; offset < bytes.length; offset += chunk) {
+      final end = offset + chunk < bytes.length ? offset + chunk : bytes.length;
+      final session = await client.execute('cat >> "$target.part"');
+      session.stdin.add(Uint8List.sublistView(bytes, offset, end));
+      await session.stdin.close();
+      await session.done;
+      chunkIndex++;
+      final percent = end * 100 ~/ bytes.length;
+      setStage('передача: $label ($percent%)');
+      if (chunkIndex % 8 == 0) {
+        await client.run('sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true');
+        onProgress?.call('Передача на роутер: $label, $percent%');
+      }
+    }
+    await client.run('sync');
+    final size = utf8
+        .decode(await client.run('wc -c < "$target.part"'), allowMalformed: true)
+        .trim();
+    if (size != '${bytes.length}') {
+      return 'Файл ($label) передан не полностью ($size из ${bytes.length} байт). '
+          'Проверьте свободное место на роутере (df -h /overlay) и повторите.';
+    }
+    await client.run('chmod 755 "$target.part"; mv -f "$target.part" "$target"');
+    return null;
+  }
+  /// Код выхода скрипта: роутер не смог скачать backend, нужна загрузка с телефона.
+  static const needUploadExitCode = 28;
+
+  /// Backend для [abi]: сначала скачиваем на телефоне, иначе берём встроенную копию.
+  static Future<Uint8List?> _obtainBackend(
+    String abi,
+    void Function(String message)? onProgress,
+  ) async {
+    final name =
+        abi == 'aarch64' ? 'lalune-openwrt-backend' : 'lalune-openwrt-backend-$abi';
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+      try {
+        final request = await client.getUrl(Uri.parse('$backendBaseUrl/$name'));
+        final response = await request.close().timeout(const Duration(seconds: 60));
+        if (response.statusCode == 200) {
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in response.timeout(const Duration(seconds: 60))) {
+            builder.add(chunk);
+          }
+          final data = builder.takeBytes();
+          if (data.length > 1000000) return data;
+        }
+      } finally {
+        client.close(force: true);
+      }
+    } catch (_) {}
+    try {
+      onProgress?.call('GitHub недоступен с телефона, беру встроенную копию...');
+      final data = await rootBundle.load('assets/openwrt/$name');
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Готовый скрипт установки (используется и в тестах).
+  static String installScript() =>
+      _installScript.replaceAll('__BACKEND_BASE__', backendBaseUrl);
 
   static const _algorithms = SSHAlgorithms(
     kex: [
@@ -60,7 +186,36 @@ class OpenWrtInstaller {
       SSHCipherType.aes128cbc,
     ],
   );
+  static Future<String> _collectRouterDiagnostics(SSHClient client) async {
+    final buf = StringBuffer();
+    buf.writeln('=== ROUTER DIAGNOSTICS ===');
+    final cmds = <(String, String)>[
+      ('uname & release', 'uname -a; cat /etc/openwrt_release 2>/dev/null'),
+      ('memory & disk', 'free -m 2>/dev/null || free 2>/dev/null; df -h 2>/dev/null'),
+      ('lalune files', r'ls -la "$HOME/la-lune" "$HOME/.la-lune" /usr/lib/lalune-run /etc/init.d/lalune 2>&1'),
+      ('processes', 'ps w 2>/dev/null || ps 2>/dev/null'),
+      ('listening sockets', 'netstat -tulnp 2>/dev/null || ss -tulnp 2>/dev/null || true'),
+      ('tun & network', 'ls -la /dev/net/tun 2>&1; ip -4 addr show 2>&1; ip -4 route show 2>&1; ip -4 rule show 2>&1'),
+      ('firewall & dns', 'iptables --version 2>&1 || true; nft --version 2>&1 || true; nft list tables 2>&1 | head -n 12; nft list table ip lalune_nat 2>&1 | head -n 20; nft list table ip lalune_mangle 2>&1 | head -n 30; cat /etc/resolv.conf 2>&1 || true'),
+      ('pkg log', 'tail -n 120 /tmp/lalune-pkg.log 2>/dev/null || true'),
+      ('manager log', r'tail -n 200 "$HOME/.la-lune/LaLuneManager.log" 2>/dev/null || true'),
+      ('logread', "logread 2>/dev/null | grep -iE 'lalune|csqtt|oom|kill|tun|dropbear|procd' | tail -n 80 || true"),
+      ('dmesg', "dmesg 2>/dev/null | grep -iE 'killed process|out of memory|oom|tun|segfault' | tail -n 30 || true"),
+    ];
+    for (final (label, cmd) in cmds) {
+      buf.writeln('--- [$label] ---');
+      try {
+        final out = await client.run(cmd).timeout(const Duration(seconds: 8));
+        final text = utf8.decode(out, allowMalformed: true).trim();
+        buf.writeln(text.isEmpty ? '(empty)' : text);
+      } catch (e) {
+        buf.writeln('(command failed: $e)');
+      }
+    }
+    return buf.toString();
+  }
 
+  
   static Future<OpenWrtInstallResult> install({
     required String host,
     required String username,
@@ -68,6 +223,36 @@ class OpenWrtInstaller {
     void Function(String message)? onProgress,
   }) async {
     SSHClient? client;
+    var stage = 'подключение к SSH';
+    final trace = StringBuffer();
+    void logTrace(String msg) {
+      trace.writeln('[${DateTime.now().toIso8601String()}] $msg');
+    }
+    logTrace('=== LaLune OpenWRT Install ===');
+    logTrace('Host: $host, User: $username, Client OS: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})');
+    logTrace('Backend URL: $backendBaseUrl');
+
+    Future<String> buildAndSaveLog({
+      String stdout = '',
+      String stderr = '',
+      String diag = '',
+    }) async {
+      final full = StringBuffer();
+      full.writeln(trace.toString().trimRight());
+      if (stdout.trim().isNotEmpty) {
+        full.writeln('\n=== SCRIPT STDOUT ===\n${stdout.trimRight()}');
+      }
+      if (stderr.trim().isNotEmpty) {
+        full.writeln('\n=== SCRIPT STDERR ===\n${stderr.trimRight()}');
+      }
+      if (diag.trim().isNotEmpty) {
+        full.writeln('\n$diag');
+      }
+      final resultStr = full.toString();
+      await OpenWrtDiagnosticStore.save(resultStr);
+      return resultStr;
+    }
+    await setKeepScreenOn(true);
     try {
       onProgress?.call('Подключение к SSH $host:22...');
       final socket = await SSHSocket.connect(
@@ -84,22 +269,173 @@ class OpenWrtInstaller {
         authTimeout: const Duration(seconds: 12),
       );
       await client.authenticated;
+      logTrace('SSH connected & authenticated');
 
+      // Bundle the architecture-independent LuCI panel with the app so the
+      // router does not need direct GitHub access to install the web UI.
+      final luciPanel = await _loadAsset('assets/openwrt/luci-app-lalune.tar.gz');
+      if (luciPanel != null) {
+        stage = 'загрузка LuCI панели';
+        onProgress?.call('Передаю LuCI-панель на роутер...');
+        await client.run('rm -f /tmp/luci-app-lalune.tar.gz /tmp/luci-app-lalune.tar.gz.part');
+        void setPanelStage(String value) { stage = value; }
+        final panelError = await _pushFile(
+          client, luciPanel, '/tmp/luci-app-lalune.tar.gz',
+          'LuCI-панель', onProgress, setPanelStage,
+        );
+        if (panelError != null) {
+          final diag = await _collectRouterDiagnostics(client);
+          final fullLog = await buildAndSaveLog(diag: '$panelError\n$diag');
+          return OpenWrtInstallResult(ok: false, message: panelError, log: fullLog);
+        }
+        logTrace('LuCI panel archive uploaded (${luciPanel.length} bytes)');
+      } else {
+        logTrace('LuCI panel asset missing in this app build; router will try the release download');
+      }
+
+      // Освобождаем ОЗУ до запуска скрипта: запущенный старый backend с ядром (до 30 воркеров)
+      // съедает почти всю память, и OOM-killer убивает уже сам скрипт установки.
+      stage = 'остановка старого backend';
+      onProgress?.call('Освобождаю память на роутере...');
+      try {
+        await client.run('/etc/init.d/lalune stop >/dev/null 2>&1; '
+            'killall lalune-openwrt-backend >/dev/null 2>&1; '
+            'killall csqtt-client csqttr-client >/dev/null 2>&1; sleep 2; '
+            'echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true');
+      } catch (_) {}
+      logTrace('Old backend stopped & caches dropped');
+
+      stage = 'выполнение скрипта установки';
       onProgress?.call('Установка backend и зависимостей...');
-      final script = _installScript
-          .replaceAll('__BACKEND_URL__', backendUrl)
-          .replaceAll('__RAMIPS_BACKEND_URL__', ramipsBackendUrl);
-      final result = await client.runWithResult(script);
-      final stdout = utf8.decode(result.stdout, allowMalformed: true);
-      final stderr = utf8.decode(result.stderr, allowMalformed: true);
-      final combined =
+      final script = installScript();
+      var result = await _runScript(client, script);
+      var stdout = utf8.decode(result.stdout, allowMalformed: true);
+      var stderr = utf8.decode(result.stderr, allowMalformed: true);
+      var combined =
           [stdout.trim(), stderr.trim()].where((s) => s.isNotEmpty).join('\n');
+      logTrace('Install script finished: exitCode=${result.exitCode}, stdoutLen=${stdout.length}, stderrLen=${stderr.length}');
+
+      // Роутер не смог скачать backend (GitHub недоступен) или у него мало памяти: тогда
+      // загружаем файлы с телефона (из приложения) по SSH.
+      if (result.exitCode == needUploadExitCode) {
+        final abi = RegExp(r'LALUNE_NEED_UPLOAD abi=(\S+)')
+            .firstMatch(stderr)
+            ?.group(1);
+        final lean = stderr.contains('lean=1');
+        logTrace('Upload fallback requested: abi=$abi, lean=$lean');
+        if (abi == null) {
+          logTrace('ABI detection failed');
+          final diag = await _collectRouterDiagnostics(client);
+          final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
+          return OpenWrtInstallResult(
+            ok: false,
+            message: 'Роутер не скачал backend, архитектура не определена',
+            log: fullLog, // ombined,
+          );
+        }
+        stage = 'подготовка роутера к загрузке';
+        final home = utf8
+            .decode((await client.run(r'echo "$HOME"')), allowMalformed: true)
+            .trim();
+        final dir = (home.isEmpty ? '/root' : home) + '/la-lune';
+        await client.run('mkdir -p "$dir"');
+        final target = '$dir/lalune-openwrt-backend';
+        void setStage(String s) => stage = s;
+
+        if (lean) {
+          // Лёгкая сборка для роутеров с малой памятью/флешем: backend без вшитых ядер
+          // (~6,5 МБ) + одно ядро (~10,6 МБ) отдельным файлом. Вместе с вшитыми ядрами
+          // (19,5 МБ) такой роутер не вмещает ни backend, ни распакованное ядро.
+          onProgress?.call('Роутер с малой памятью: загружаю лёгкую сборку...');
+          final leanBackend =
+              await _loadAsset('assets/openwrt/lalune-openwrt-backend-$abi-lean');
+          final leanCore = await _loadAsset('assets/openwrt/csqttr-client-$abi');
+          if (leanBackend == null || leanCore == null) {
+            logTrace('Lean assets missing for abi=$abi');
+            final diag = await _collectRouterDiagnostics(client);
+            final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
+            return OpenWrtInstallResult(
+              ok: false,
+              message: 'Роутеру ($abi) не хватает памяти для полной сборки, а лёгкой '
+                  'сборки для него в приложении нет.',
+              log: fullLog,
+            );
+          }
+          // Освобождаем флеш: старый полный backend занимает ~20 МБ из 23.
+          await client.run('rm -f "$target" "$target.part" '
+              '/usr/lib/lalune-run/*.part 2>/dev/null; '
+              'mkdir -p /usr/lib/lalune-run && chmod 755 /usr/lib/lalune-run; sync');
+          final coreError = await _pushFile(client, leanCore,
+              '/usr/lib/lalune-run/csqttr-client', 'ядро', onProgress, setStage);
+          if (coreError != null) {
+logTrace('Lean core upload failed: $coreError');
+            final diag = await _collectRouterDiagnostics(client);
+final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
+            return OpenWrtInstallResult(
+                ok: false, message: coreError, log: fullLog);
+          }
+          final backendError = await _pushFile(
+              client, leanBackend, target, 'backend', onProgress, setStage);
+          if (backendError != null) {
+logTrace('Lean backend upload failed: $backendError');
+final diag = await _collectRouterDiagnostics(client);
+final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
+            return OpenWrtInstallResult(
+                ok: false, message: backendError, log: fullLog);
+          }
+        } else {
+          onProgress?.call('Роутер не достучался до GitHub. Загружаю backend с телефона...');
+          final bytes = await _obtainBackend(abi, onProgress);
+          if (bytes == null) {
+logTrace('Full backend asset missing for abi=$abi');
+final diag = await _collectRouterDiagnostics(client);
+final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
+            return OpenWrtInstallResult(
+              ok: false,
+              message:
+                  'Роутер не может скачать backend, а телефон не смог получить файл для $abi. '
+                  'Подключите телефон к сети, где доступен GitHub (VPN/другая сеть), и повторите.',
+              log: fullLog,
+            );
+          }
+          final error = await _pushFile(
+              client, bytes, target, 'backend', onProgress, setStage);
+          if (error != null) {
+logTrace('Full backend upload failed: $error');
+final diag = await _collectRouterDiagnostics(client);
+final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
+            return OpenWrtInstallResult(ok: false, message: error, log: fullLog);
+          }
+        }        stage = 'запуск backend после загрузки';
+        onProgress?.call('Установка backend и зависимостей...');
+        result = await _runScript(client, script, preuploaded: true);
+        stdout = utf8.decode(result.stdout, allowMalformed: true);
+        stderr = utf8.decode(result.stderr, allowMalformed: true);
+        combined = [combined, stdout.trim(), stderr.trim()]
+            .where((s) => s.isNotEmpty)
+            .join('\n');
+        logTrace('Re-run script finished: exitCode=${result.exitCode}, stdoutLen=${stdout.length}, stderrLen=${stderr.length}');
+      }
 
       if (result.exitCode != 0 || !stdout.contains('LALUNE_INSTALL_OK')) {
+        // Диагностика: код выхода и последние сообщения ядра (OOM-killer и т. п.).
+        var extra = 'код выхода: ${result.exitCode}';
+        try {
+          final k = utf8
+              .decode(
+                  await client.run(
+                      'dmesg 2>/dev/null | grep -iE "killed process|out of memory" | tail -n 3; '
+                      'free 2>/dev/null | sed -n 2p'),
+                  allowMalformed: true)
+              .trim();
+          if (k.isNotEmpty) extra += '\n$k';
+        } catch (_) {}
+        final diag = await _collectRouterDiagnostics(client);
+        final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: '$extra\n$diag');
         return OpenWrtInstallResult(
           ok: false,
           message: 'Установка по SSH завершилась с ошибкой',
-          log: combined,
+          log:fullLog, //  [combined, extra].where((s) => s.isNotEmpty).join('\n'),
         );
       }
 
@@ -112,27 +448,45 @@ class OpenWrtInstaller {
         if (ping != null &&
             ping['ok'] == true &&
             (ping['platform'] ?? '').toString().toLowerCase() == 'openwrt') {
+        logTrace('Ping #$attempt OK: $ping');
+        final diag = await _collectRouterDiagnostics(client);
+        final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
           return OpenWrtInstallResult(
             ok: true,
             message: 'Установлено. Теперь выполните соединение с роутером.',
-            log: combined,
+            log: fullLog,
           );
         }
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
-
+      logTrace('API did not respond on $host:1062 after ping attempts');
+      final diag = await _collectRouterDiagnostics(client);
+      final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
+      
       return OpenWrtInstallResult(
         ok: false,
         message:
             'Файлы установлены, но API на $host:1062 не ответил. Проверьте лог backend.',
-        log: combined,
+        log: fullLog,
       );
-    } catch (e) {
+    } catch (e, st) {
+      logTrace('Exception at stage "$stage": $e\n$st');
+      var diag = '';
+      if (client != null) {
+        try {
+          diag = await _collectRouterDiagnostics(client);
+        } catch (diagErr) {
+          diag = 'diagnostics failed: $diagErr';
+        }
+      }
+      final fullLog = await buildAndSaveLog(diag: diag);
       return OpenWrtInstallResult(
         ok: false,
-        message: 'Не удалось установить OpenWRT backend: $e',
+        message: 'Не удалось установить OpenWRT backend на шаге «$stage»: $e',
+        log: fullLog,
       );
     } finally {
+      await setKeepScreenOn(false);
       if (client != null) {
         try {
           await client.close();
@@ -144,8 +498,10 @@ class OpenWrtInstaller {
   static const _installScript = r'''
 set -eu
 
-BACKEND_URL="__BACKEND_URL__"
-RAMIPS_BACKEND_URL="__RAMIPS_BACKEND_URL__"
+BACKEND_BASE="__BACKEND_BASE__"
+BACKEND_URL=""
+LUCI_APP_URL="$BACKEND_BASE/luci-app-lalune.tar.gz"
+LUCI_APP_ARCHIVE="/tmp/luci-app-lalune.tar.gz"
 INSTALL_DIR="$HOME/la-lune"
 DATA_DIR="$HOME/.la-lune"
 BACKEND_PATH="$INSTALL_DIR/lalune-openwrt-backend"
@@ -155,23 +511,46 @@ LOG_FILE="$DATA_DIR/LaLuneManager.log"
 log() { printf '[lalune-install] %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Сборка backend выбирается по архитектуре пакетов OpenWrt (DISTRIB_ARCH):
+# один статический musl-бинарник на архитектуру, а не на SoC.
+lalune_abi() {
+  case "${1:-}" in
+    aarch64_*) echo aarch64 ;;
+    x86_64) echo x86_64 ;;
+    i386_pentium-mmx) return 1 ;;
+    i386_*) echo i386 ;;
+    mipsel_mips32|mips_mips32) return 1 ;;
+    mipsel_*) echo ramips ;;
+    mips_*) echo mips ;;
+    arm_cortex-a5*|arm_cortex-a7*|arm_cortex-a8*|arm_cortex-a9*|arm_cortex-a15*|arm_cortex-a17*|arm_cortex-a53*|arm_cortex-a72*|arm_neoverse*) echo armv7 ;;
+    arm_*) echo armv5 ;;
+    *) return 1 ;;
+  esac
+}
+
+unset DISTRIB_TARGET DISTRIB_ARCH
+[ -r /etc/openwrt_release ] && . /etc/openwrt_release
 arch="$(uname -m 2>/dev/null || true)"
-case "$arch" in
-  aarch64|arm64) ;;
-  mips|mipsel)
-    unset DISTRIB_TARGET DISTRIB_ARCH
-    [ -r /etc/openwrt_release ] && . /etc/openwrt_release
-    if [ "${DISTRIB_TARGET:-}" != ramips/mt7621 ] || [ "${DISTRIB_ARCH:-}" != mipsel_24kc ]; then
-      echo "Need OpenWrt ramips/mt7621 (mipsel_24kc), found: ${DISTRIB_TARGET:-?} (${DISTRIB_ARCH:-?})" >&2
-      exit 21
-    fi
-    BACKEND_URL="$RAMIPS_BACKEND_URL"
-    ;;
-  *)
-    echo "Unsupported router architecture: $arch (need ARM64 or ramips/mt7621)" >&2
-    exit 21
-    ;;
+abi=""
+[ -n "${DISTRIB_ARCH:-}" ] && abi="$(lalune_abi "$DISTRIB_ARCH" || true)"
+if [ -z "$abi" ]; then
+  case "$arch" in
+    aarch64|arm64) abi=aarch64 ;;
+    x86_64) abi=x86_64 ;;
+    i386|i486|i586|i686) abi=i386 ;;
+    armv7*|armv8l) abi=armv7 ;;
+    armv5*|armv6*) abi=armv5 ;;
+  esac
+fi
+if [ -z "$abi" ]; then
+  echo "Unsupported router architecture: uname=$arch, OpenWrt=${DISTRIB_TARGET:-?} (${DISTRIB_ARCH:-?}). Supported: aarch64, x86_64, i386 (SSE2), mips/mipsel, arm." >&2
+  exit 21
+fi
+case "$abi" in
+  aarch64) BACKEND_URL="$BACKEND_BASE/lalune-openwrt-backend" ;;
+  *) BACKEND_URL="$BACKEND_BASE/lalune-openwrt-backend-$abi" ;;
 esac
+log "router: ${DISTRIB_TARGET:-?} (${DISTRIB_ARCH:-$arch}) -> build $abi"
 
 if have id && [ "$(id -u 2>/dev/null || echo 1)" != "0" ]; then
   echo 'OpenWRT backend must be installed as root' >&2
@@ -180,15 +559,27 @@ fi
 
 mkdir -p "$INSTALL_DIR" "$DATA_DIR"
 
+PKG_LOG="${TMPDIR:-/tmp}/lalune-pkg.log"
+PKG_UPDATED=0
+
+# Ставит пакеты и сохраняет вывод менеджера в $PKG_LOG, чтобы при ошибке было видно причину
+# (нет интернета/DNS, пакета нет в фиде, конфликт ip-tiny и т.д.).
 install_packages() {
   if have apk; then
-    apk add "$@" >/dev/null 2>&1
+    if [ "$PKG_UPDATED" = 0 ]; then apk update >"$PKG_LOG" 2>&1 || true; PKG_UPDATED=1; fi
+    apk add "$@" >>"$PKG_LOG" 2>&1
   elif have opkg; then
-    opkg update >/dev/null 2>&1 || true
-    opkg install "$@" >/dev/null 2>&1
+    if [ "$PKG_UPDATED" = 0 ]; then opkg update >"$PKG_LOG" 2>&1 || true; PKG_UPDATED=1; fi
+    opkg install "$@" >>"$PKG_LOG" 2>&1
   else
+    echo 'no package manager (apk/opkg)' >"$PKG_LOG"
     return 1
   fi
+}
+
+pkg_error_tail() {
+  [ -s "$PKG_LOG" ] && tail -n 6 "$PKG_LOG" | sed 's/^/  pkg: /' >&2
+  return 0
 }
 
 ensure_downloader() {
@@ -229,28 +620,77 @@ ensure_downloader || {
   exit 22
 }
 
-# Для iptables/fwmark policy routing нужен полный iproute2 на обеих архитектурах.
+# Для policy routing нужен полный iproute2 на обеих архитектурах.
 have_route_ip() {
-  have ip && ip -N -4 rule show >/dev/null 2>&1
+  have ip && { ip -N -4 rule show >/dev/null 2>&1 || ip -4 rule show >/dev/null 2>&1; }
 }
 
 if ! have_route_ip; then
   log 'ip utility missing; trying to install ip-full'
-  install_packages ip-full || true
+  if ! install_packages ip-full; then
+    # ip-tiny/busybox-ip конфликтуют с ip-full: убираем и пробуем снова.
+    if have opkg && opkg list-installed 2>/dev/null | grep -q '^ip-tiny '; then
+      log 'removing ip-tiny (conflicts with ip-full)'
+      opkg remove ip-tiny >>"$PKG_LOG" 2>&1 || true
+    fi
+    install_packages ip-full || true
+  fi
 fi
 if ! have_route_ip; then
-  echo 'A compatible ip utility is required for VPN routes (ip-full)' >&2
+  {
+    echo 'A compatible ip utility is required for VPN routes (ip-full)'
+    echo 'Не удалось установить ip-full: проверьте, что роутер выходит в интернет и DNS работает'
+    echo '(на роутере: opkg update && opkg install ip-full), затем повторите установку.'
+  } >&2
+  {
+    echo "ip: $(command -v ip 2>/dev/null || echo 'не найден')"
+    ip -4 rule show 2>&1 | head -n 2 | sed 's/^/  ip: /'
+  } >&2
+  pkg_error_tail
   exit 24
 fi
 
-if ! have iptables && ! have iptables-nft; then
-  log 'iptables missing; trying to install iptables-nft'
-  install_packages iptables-nft || install_packages iptables || true
-fi
-if ! have iptables && ! have iptables-nft; then
-  echo 'iptables-nft is required for VPN mangle/MARK and NAT/MASQUERADE' >&2
+# firewall4 uses native nftables. Install the nft CLI and kernel NAT modules;
+# iptables-nft alone does not guarantee that xt_MASQUERADE is available.
+install_packages firewall4 nftables kmod-nf-nat kmod-nft-nat rpcd luci-light luci-base uhttpd uhttpd-mod-ubus uhttpd-mod-ucode uclient-fetch jsonfilter || {
+  echo 'Could not install nftables/NAT/LuCI dependencies; check package feeds and kernel-matched kmods' >&2
+  pkg_error_tail
+  exit 27
+}
+/etc/init.d/firewall enable >/dev/null 2>&1 || true
+/etc/init.d/firewall reload >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
+have nft || { echo 'nftables package installed but nft command is missing' >&2; exit 27; }
+nft list tables >/dev/null 2>&1 || { echo 'nft cannot access netfilter; check kmod-nft-core/kmod-nft-nat' >&2; exit 27; }
+
+# Probe the running kernel's masquerade support before any VPN route is enabled.
+nft delete table ip lalune_probe >/dev/null 2>&1 || true
+if ! nft -f - <<'NFT'
+table ip lalune_probe {
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    oifname "lo" masquerade
+  }
+}
+NFT
+then
+  nft delete table ip lalune_probe >/dev/null 2>&1 || true
+  echo 'Kernel nft masquerade is unavailable; install kmod-nf-nat and kmod-nft-nat matching the running kernel' >&2
   exit 27
 fi
+nft delete table ip lalune_probe >/dev/null 2>&1 || true
+
+# Install LuCI files as another authenticated frontend to the existing API.
+# Android and desktop clients continue using the same TCP/1062 API unchanged.
+if [ ! -s "$LUCI_APP_ARCHIVE" ]; then
+  download "$LUCI_APP_URL" "$LUCI_APP_ARCHIVE"
+fi
+tar -tzf "$LUCI_APP_ARCHIVE" >/dev/null 2>&1 || { echo 'luci-app-lalune archive is invalid' >&2; exit 27; }
+tar -xzf "$LUCI_APP_ARCHIVE" -C /
+chmod 755 /usr/libexec/rpcd/lalune
+/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/uhttpd enable >/dev/null 2>&1 || true
+/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+log 'LuCI panel installed: Services -> LaLune VPN'
 
 if [ ! -c /dev/net/tun ]; then
   log '/dev/net/tun missing; trying to install/load kmod-tun'
@@ -292,8 +732,25 @@ if [ ! -e /etc/ssl/certs/ca-certificates.crt ] && [ ! -e /etc/ssl/cert.pem ]; th
   install_packages ca-bundle ca-certificates || true
 fi
 
-log 'downloading LaLune OpenWRT backend'
-download "$BACKEND_URL" "$BACKEND_PATH"
+# Роутеры с малой памятью (< 192 МБ): полная сборка (с вшитыми ядрами, ~20 МБ) не поместится,
+# ставим лёгкую — файлы заливает приложение с телефона.
+mem_kb="$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+LEAN=0
+[ "${mem_kb:-0}" -gt 0 ] && [ "${mem_kb:-0}" -lt 196608 ] && LEAN=1
+if [ "${LALUNE_PREUPLOADED:-0}" != 1 ] && [ "$LEAN" = 1 ]; then
+  log 'low-memory router: need lean build uploaded from the phone'
+  echo "LALUNE_NEED_UPLOAD abi=$abi lean=1" >&2
+  exit 28
+fi
+if [ "${LALUNE_PREUPLOADED:-0}" = 1 ] && [ -s "$BACKEND_PATH" ]; then
+  log 'using backend uploaded from the phone'
+else
+  log 'downloading LaLune OpenWRT backend'
+  if ! download "$BACKEND_URL" "$BACKEND_PATH"; then
+    echo "LALUNE_NEED_UPLOAD abi=$abi" >&2
+    exit 28
+  fi
+fi
 chmod +x "$BACKEND_PATH"
 
 log 'backend contains bundled CSQTT / CSQTTR / CSQTT 2.1.9 cores'
@@ -313,10 +770,43 @@ if have killall; then
   sleep 1
 fi
 
+# Автозапуск после перезагрузки роутера: служба procd (respawn при падении).
+if [ -f /etc/rc.common ] && [ -d /etc/init.d ]; then
+  log 'installing autostart service /etc/init.d/lalune'
+  cat > /etc/init.d/lalune <<LALUNE_INITD
+#!/bin/sh /etc/rc.common
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+  mkdir -p "$DATA_DIR"
+  procd_open_instance
+  procd_set_param command "$BACKEND_PATH"
+  procd_set_param env HOME="$HOME" PATH="$COMPAT_BIN:/usr/sbin:/usr/bin:/sbin:/bin"
+  procd_set_param cwd "$INSTALL_DIR"
+  procd_set_param respawn 3600 5 0
+  procd_set_param stdout 1
+  procd_set_param stderr 1
+  procd_close_instance
+}
+LALUNE_INITD
+  chmod +x /etc/init.d/lalune
+  /etc/init.d/lalune enable >/dev/null 2>&1 || true
+  USE_PROCD_START=1
+fi
+
 log 'starting backend in background'
 cd "$INSTALL_DIR"
-PATH="$COMPAT_BIN:$PATH" nohup "$BACKEND_PATH" >>"$LOG_FILE" 2>&1 </dev/null &
-pid=$!
+if [ "${USE_PROCD_START:-0}" = 1 ]; then
+  /etc/init.d/lalune restart >/dev/null 2>&1 || /etc/init.d/lalune start >/dev/null 2>&1 || true
+  sleep 2
+  pid="$(pidof lalune-openwrt-backend 2>/dev/null | awk '{print $1}')"
+  [ -n "$pid" ] || pid=0
+else
+  PATH="$COMPAT_BIN:$PATH" nohup "$BACKEND_PATH" >>"$LOG_FILE" 2>&1 </dev/null &
+  pid=$!
+fi
 echo "$pid" > "$PID_FILE"
 sleep 1
 
@@ -326,6 +816,7 @@ if ! kill -0 "$pid" 2>/dev/null; then
   exit 23
 fi
 
+rm -f "$LUCI_APP_ARCHIVE"
 printf 'LALUNE_INSTALL_OK pid=%s\n' "$pid"
 ''';
 }

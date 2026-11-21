@@ -18,7 +18,7 @@ permissions:
 env:
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
-  FLUTTER_VERSION: "3.29.0"
+  FLUTTER_VERSION: "3.47.5"
   RUST_VERSION: "stable"
   LALUNE_VERSION: ${{ inputs.stable_version }}
 
@@ -123,7 +123,7 @@ jobs:
             clang cmake ninja-build pkg-config \
             libgtk-3-dev liblzma-dev \
             libstdc++-12-dev
-      - name: Install Pillow (для make_icons.py)
+      - name: Install Pillow (РґР»СЏ make_icons.py)
         run: python -m pip install --upgrade pip Pillow
 
       - name: Generate icons
@@ -138,6 +138,74 @@ jobs:
           path: Output/*.zip
           if-no-files-found: error
 
+  # ============================================================
+  #  Desktop macOS (СѓРЅРёРІРµСЂСЃР°Р»СЊРЅС‹Р№ Р±СЌРєРµРЅРґ + Flutter .app)
+  #  РќРµ Р±Р»РѕРєРёСЂСѓРµС‚ СЂРµР»РёР·: СЃРѕР±РёСЂР°РµС‚СЃСЏ СЃ continue-on-error.
+  # ============================================================
+  build-desktop-macos:
+    name: Desktop macOS
+    needs: prepare-version
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-version.outputs.build_ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Build universal backend
+        working-directory: Backend/Desktop
+        run: |
+          set -euo pipefail
+          cargo build --release --target x86_64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
+          mkdir -p ../../dist-macos
+          lipo -create -output ../../dist-macos/lalune-backend \
+            target/x86_64-apple-darwin/release/lalune-backend \
+            target/aarch64-apple-darwin/release/lalune-backend
+
+      - name: Copy shared assets
+        run: |
+          set -euo pipefail
+          rm -rf Frontend/assets
+          mkdir -p Frontend/assets
+          cp -R Assets/. Frontend/assets/
+
+      - name: Build Flutter app
+        working-directory: Frontend
+        run: |
+          set -euo pipefail
+          flutter config --enable-macos-desktop
+          flutter pub get
+          flutter build macos --release
+
+      - name: Bundle backend into the app and zip
+        run: |
+          set -euo pipefail
+          APP="Frontend/build/macos/Build/Products/Release/lalune.app"
+          cp dist-macos/lalune-backend "$APP/Contents/Resources/lalune-backend"
+          chmod +x "$APP/Contents/Resources/lalune-backend"
+          codesign --force --deep --sign - "$APP"
+          mkdir -p Output
+          ditto -c -k --keepParent "$APP" Output/LaLune-macOS.zip
+          hdiutil create -volname LaLune -srcfolder "$APP" -ov -format UDZO Output/LaLune-macOS.dmg
+          cp dist-macos/lalune-backend Output/lalune-backend-macos
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Output-macOS
+          path: Output/*
+          if-no-files-found: error
   # ============================================================
   #  Desktop Windows
   # ============================================================
@@ -200,10 +268,10 @@ jobs:
           Write-Host "WindowsSDKVersion: $env:WindowsSDKVersion"
           where.exe cl.exe
           where.exe link.exe
-      - name: Install Pillow (для make_icons.py)
+      - name: Install Pillow (РґР»СЏ make_icons.py)
         run: python -m pip install --upgrade pip Pillow
 
-      - name: Generate icons (PNG→ICO + foreground)
+      - name: Generate icons (PNGв†’ICO + foreground)
         run: python make_icons.py
 
       - name: Flutter doctor (diagnostics)
@@ -294,7 +362,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends curl zstd zip unzip cmake jq qemu-user
 
-      - name: Build ramips/mt7621 backend and bundled cores
+      - name: Build ramips (mipsel_24kc) backend and bundled cores
         working-directory: Backend/OpenWRT
         run: bash build-ramips.sh
 
@@ -327,7 +395,92 @@ jobs:
           name: Output-OpenWRT-Ramips
           path: |
             Backend/OpenWRT/output/lalune-openwrt-backend-ramips
+            Backend/OpenWRT/output/lalune-openwrt-backend-ramips-lean
             Backend/OpenWRT/output/lalune-openwrt-cores-ramips.zip
+            Backend/OpenWRT/output/csqtt-client-ramips
+            Backend/OpenWRT/output/csqttr-client-ramips
+            Backend/OpenWRT/output/csqtt-219-ramips
+          if-no-files-found: error
+          compression-level: 0
+
+  # ============================================================
+  #  OpenWRT installer: architecture detection
+  # ============================================================
+  check-openwrt-installer:
+    name: OpenWRT installer checks
+    needs: prepare-version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-version.outputs.build_ref }}
+      - name: Syntax (POSIX sh), LuCI RPC bridge and architecture mapping
+        run: |
+          set -euo pipefail
+          sh -n Installer/openwrt.sh
+          sh -n Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune
+          sh Installer/test-abi.sh Installer/openwrt.sh
+          node --check Installer/luci-app-lalune/root/www/luci-static/resources/view/lalune/status.js
+          Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune list | jq -e '.status and .connect and .create and .delete'
+          python3 - <<'PYARCHIVE'
+          import tarfile
+          from pathlib import Path
+          archive = Path('Assets/openwrt/luci-app-lalune.tar.gz')
+          with tarfile.open(archive, 'r:gz') as tf:
+              names = set(tf.getnames())
+          required = {
+              'usr/libexec/rpcd/lalune',
+              'usr/share/rpcd/acl.d/luci-app-lalune.json',
+              'usr/share/luci/menu.d/luci-app-lalune.json',
+              'www/luci-static/resources/view/lalune/status.js',
+          }
+          missing = required - names
+          if missing:
+              raise SystemExit(f'LuCI archive is missing: {sorted(missing)}')
+          print(f'LuCI archive verified: {archive.stat().st_size} bytes')
+          PYARCHIVE
+      - name: Syntax under BusyBox ash (what routers run)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends busybox-static
+          busybox ash -n Installer/openwrt.sh
+          busybox ash -n Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune
+          busybox ash Installer/test-abi.sh Installer/openwrt.sh
+
+  # ============================================================
+  #  OpenWRT backend: x86_64, i386, armv7, armv5, mips
+  #  (zig cc + Rust static musl; aarch64/mipsel use the SDK jobs above)
+  # ============================================================
+  build-openwrt-multiarch:
+    name: OpenWRT Backend (${{ matrix.abi }})
+    needs: prepare-version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [x86_64, i386, armv7, armv5, mips]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-version.outputs.build_ref }}
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl xz-utils zip unzip python3 qemu-user binutils
+
+      - name: Build ${{ matrix.abi }} backend and bundled cores (+ smoke test)
+        working-directory: Backend/OpenWRT
+        run: bash build-multiarch.sh ${{ matrix.abi }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Output-OpenWRT-Multi-${{ matrix.abi }}
+          path: |
+            Backend/OpenWRT/output/lalune-openwrt-backend-${{ matrix.abi }}
+            Backend/OpenWRT/output/lalune-openwrt-cores-${{ matrix.abi }}.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -335,7 +488,10 @@ jobs:
   #  Android APK
   # ============================================================
   build-android:
-    name: Android APK (universal)
+    name: Android APK (universal, release-signed)
+    # GitHub does not expose repository secrets to pull requests from forks.
+    # All publishable builds (push/manual dispatch) and same-repository PRs are signed.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     needs: prepare-version
     runs-on: ubuntu-latest
     steps:
@@ -357,6 +513,61 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Prepare Android release signing (Base64 secret only)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          KEYSTORE_PATH="Assets/apk-key/my-release-key.jks"
+          KEY_ALIAS="my-key"
+
+          # The signing key MUST come from GitHub Actions Secrets.
+          # Never use a keystore checked into the repository or a runner cache.
+          : "${ANDROID_KEYSTORE_BASE64:?Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64.}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing GitHub Actions secret ANDROID_KEYSTORE_PASSWORD.}"
+          : "${ANDROID_KEY_PASSWORD:?Missing GitHub Actions secret ANDROID_KEY_PASSWORD.}"
+
+          mkdir -p "$(dirname "$KEYSTORE_PATH")"
+          rm -f "$KEYSTORE_PATH"
+
+          # Decode only the secret into the expected path. Fail on invalid/empty data.
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH" || {
+            echo "::error::ANDROID_KEYSTORE_BASE64 decoded to an empty keystore."
+            exit 1
+          }
+          chmod 600 "$KEYSTORE_PATH"
+
+          # Verify the store password and required alias before invoking Gradle.
+          keytool -list -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null
+
+          mkdir -p Frontend/android
+          {
+            printf 'storeFile=../../Assets/apk-key/my-release-key.jks\n'
+            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
+          } > Frontend/android/key.properties
+          chmod 600 Frontend/android/key.properties
+
+          echo "Android release keystore restored from GitHub Actions Secrets and validated (alias: $KEY_ALIAS)."
+
+      - name: Fix Flutter included-build Maven repositories
+        shell: bash
+        run: |
+          set -euo pipefail
+          FLUTTER_BIN="$(command -v flutter)"
+          FLUTTER_ROOT="$(cd "$(dirname "$FLUTTER_BIN")/.." && pwd)"
+          python .github/scripts/patch_flutter_gradle_repositories.py \
+            --github-env "$GITHUB_ENV" \
+            "$FLUTTER_ROOT"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -399,8 +610,8 @@ jobs:
           echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
       # ============================================================
-      #  csqtt-link: собрать как бинарник для Android (все ABI)
-      #  и положить в jniLibs/<abi>/libcsqtt-link.so
+      #  csqtt-link: СЃРѕР±СЂР°С‚СЊ РєР°Рє Р±РёРЅР°СЂРЅРёРє РґР»СЏ Android (РІСЃРµ ABI)
+      #  Рё РїРѕР»РѕР¶РёС‚СЊ РІ jniLibs/<abi>/libcsqtt-link.so
       # ============================================================
       - name: Build csqtt-link for Android (all ABIs)
         shell: bash
@@ -511,22 +722,24 @@ jobs:
           file "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so"
           file "$DEST/x86_64/libcsqttr-android-x86_64.so"
 
-      - name: Download PaperFlux cores (jniLibs)
+      - name: Refresh ToTS core binaries (jniLibs)
         shell: bash
         run: |
           set -euo pipefail
-          TMP_PF=$(mktemp -d)
-          curl -L --fail --retry 3 -o "$TMP_PF/paperflux-android.zip" \
-            https://github.com/Endlad2/PaperFlux-core/releases/latest/download/paperflux-android.zip
-          unzip -o "$TMP_PF/paperflux-android.zip" -d "$TMP_PF/extracted"
-          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-            mkdir -p "Frontend/android/app/src/main/jniLibs/$abi"
-            SRC="$TMP_PF/extracted/$abi/libopenflux.so"
-            if [ -f "$SRC" ]; then
-              cp "$SRC" "Frontend/android/app/src/main/jniLibs/$abi/libopenflux.so"
-            fi
-          done
-          rm -rf "$TMP_PF"
+          TMP_TOTS=$(mktemp -d)
+          URL=https://github.com/Endlad2/ToTS/releases/latest/download/tots-android-multiabi.zip
+          if curl -L --fail --retry 3 -o "$TMP_TOTS/tots-android-multiabi.zip" "$URL"; then
+            unzip -o "$TMP_TOTS/tots-android-multiabi.zip" -d "$TMP_TOTS/extracted"
+            for abi in arm64-v8a armeabi-v7a x86_64; do
+              src="$TMP_TOTS/extracted/jniLibs/$abi/libtots.so"
+              [ -f "$src" ] || { echo "Missing ToTS ABI in release: $abi" >&2; exit 1; }
+              mkdir -p "Frontend/android/app/src/main/jniLibs/$abi"
+              cp "$src" "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+            done
+          else
+            echo "ToTS multi-ABI release asset is unavailable; using the binaries bundled in the repository."
+          fi
+          rm -rf "$TMP_TOTS"
 
       - name: Copy Lua scripts to assets
         shell: bash
@@ -535,7 +748,7 @@ jobs:
           cp Core/SmartTunnel.lua   Frontend/android/app/src/main/assets/SmartTunnel.lua
           cp Core/csqtt_decode.lua  Frontend/android/app/src/main/assets/csqtt_decode.lua
 
-      - name: Install Pillow (для make_icons.py)
+      - name: Install Pillow (РґР»СЏ make_icons.py)
         run: python -m pip install --upgrade pip Pillow
 
       - name: Generate icons (foreground + ico)
@@ -549,28 +762,32 @@ jobs:
         working-directory: Frontend
         run: flutter pub run flutter_launcher_icons
 
-      - name: Build Android APK (debug)
+      - name: Build Android APK (release, signed)
         working-directory: Frontend
-        run: flutter build apk --debug
+        run: flutter build apk --release
 
-      - name: Verify csqtt-link in APK
+      - name: Verify release APK contents and signature
         shell: bash
         run: |
           set -euo pipefail
-          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-debug.apk" -type f | head -n 1)
+          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
+          [ -n "$APK" ] || { echo "::error::Flutter did not produce app-release.apk"; exit 1; }
           echo "APK: $APK"
-          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|libopenflux' || true
+          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|libtots' || true
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
 
-      - name: Locate & rename APK
+      - name: Locate & rename signed APK
         id: find_apk
         shell: bash
         run: |
           set -euo pipefail
-          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-debug.apk" -type f | head -n 1)
-          [ -z "$APK" ] && exit 1
+          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
+          [ -n "$APK" ] || exit 1
           mkdir -p Output
           cp "$APK" Output/LaLune-Android.apk
-          ls -la Output/LaLune-Android.apk
+          ls -lh Output/LaLune-Android.apk
           echo "apk=Output/LaLune-Android.apk" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
@@ -578,6 +795,13 @@ jobs:
           name: Output-Android
           path: Output/LaLune-Android.apk
           if-no-files-found: error
+
+      - name: Remove temporary Android signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -f Frontend/android/key.properties
+          rm -f Assets/apk-key/my-release-key.jks
 
   # ============================================================
   #  LaLuneTokenFetcher
@@ -662,8 +886,11 @@ jobs:
       - prepare-version
       - build-desktop-linux
       - build-desktop-windows
+      - build-desktop-macos
       - build-desktop-openwrt
       - build-openwrt-ramips
+      - build-openwrt-multiarch
+      - check-openwrt-installer
       - build-android
       - build-token-fetcher
     runs-on: ubuntu-latest
@@ -686,6 +913,12 @@ jobs:
           path: release/linux
 
       - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: Output-macOS
+          path: release/macos
+
+      - uses: actions/download-artifact@v4
         with:
           name: Output-Android
           path: release/android
@@ -702,6 +935,12 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: Output-OpenWRT-Multi-*
+          merge-multiple: true
+          path: release/openwrt-multi
+
+      - uses: actions/download-artifact@v4
+        with:
           name: LaLuneTokenFetcher-Windows
           path: release/token-fetcher-windows
 
@@ -715,6 +954,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release/assets
+          tar -czf release/assets/luci-app-lalune.tar.gz -C Installer/luci-app-lalune/root .
           cp release/windows/LaLune-Windows.zip release/assets/
           cp release/windows/Backend-Windows.zip release/assets/
           cp release/windows/Installer-Windows.zip release/assets/
@@ -724,7 +964,15 @@ jobs:
           cp release/openwrt/lalune-openwrt-cores-aarch64.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
           cp release/openwrt-ramips/lalune-openwrt-cores-ramips.zip release/assets/
+          cp release/openwrt-ramips/lalune-openwrt-backend-ramips-lean release/assets/
+          for core in csqtt-client csqttr-client csqtt-219; do cp "release/openwrt-ramips/$core-ramips" release/assets/; done
+          for abi in x86_64 i386 armv7 armv5 mips; do
+            cp "release/openwrt-multi/lalune-openwrt-backend-$abi" release/assets/
+            cp "release/openwrt-multi/lalune-openwrt-cores-$abi.zip" release/assets/
+          done
           cp release/android/LaLune-Android.apk release/assets/
+          if [ -f release/macos/LaLune-macOS.zip ]; then cp release/macos/LaLune-macOS.zip release/assets/; fi
+          if [ -f release/macos/LaLune-macOS.dmg ]; then cp release/macos/LaLune-macOS.dmg release/assets/; fi
           cp release/token-fetcher-windows/LaLuneTokenFetcher_Windows.zip release/assets/
           cp release/token-fetcher-linux/LaLuneTokenFetcher_Linux.zip release/assets/
 
@@ -767,7 +1015,9 @@ jobs:
             fi
             SHORT_SHA="$(git rev-parse --short=7 HEAD)"
             VERSION="${STABLE}-${SHORT_SHA}"
-            PRERELEASE=true
+            # РќРµ prerelease: СѓСЃС‚Р°РЅРѕРІС‰РёРєРё Р±РµСЂСѓС‚ С„Р°Р№Р»С‹ РїРѕ /releases/latest/download/,
+            # Р° GitHub РЅРµ СЃС‡РёС‚Р°РµС‚ prerelease "latest" вЂ” Р°РІС‚РѕСѓСЃС‚Р°РЅРѕРІРєР° С‚РѕРіРґР° РїРѕР»СѓС‡Р°Р»Р° Р±С‹ 404.
+            PRERELEASE=false
           fi
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
@@ -777,6 +1027,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: LaLune ${{ steps.version.outputs.tag }}
+          make_latest: true
           files: |
             release/assets/LaLune-Windows.zip
             release/assets/Backend-Windows.zip
@@ -787,6 +1038,21 @@ jobs:
             release/assets/lalune-openwrt-cores-aarch64.zip
             release/assets/lalune-openwrt-backend-ramips
             release/assets/lalune-openwrt-cores-ramips.zip
+            release/assets/lalune-openwrt-backend-ramips-lean
+            release/assets/csqtt-client-ramips
+            release/assets/csqttr-client-ramips
+            release/assets/csqtt-219-ramips
+            release/assets/lalune-openwrt-backend-x86_64
+            release/assets/lalune-openwrt-cores-x86_64.zip
+            release/assets/lalune-openwrt-backend-i386
+            release/assets/lalune-openwrt-cores-i386.zip
+            release/assets/lalune-openwrt-backend-armv7
+            release/assets/lalune-openwrt-cores-armv7.zip
+            release/assets/lalune-openwrt-backend-armv5
+            release/assets/lalune-openwrt-cores-armv5.zip
+            release/assets/lalune-openwrt-backend-mips
+            release/assets/lalune-openwrt-cores-mips.zip
+            release/assets/luci-app-lalune.tar.gz
             release/assets/LaLune-Android.apk
             release/assets/LaLuneTokenFetcher_Windows.zip
             release/assets/LaLuneTokenFetcher_Linux.zip
@@ -796,4 +1062,75 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attach macOS build (optional)
+        if: hashFiles('release/assets/LaLune-macOS.zip') != '' || hashFiles('release/assets/LaLune-macOS.dmg') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for asset in release/assets/LaLune-macOS.zip release/assets/LaLune-macOS.dmg; do
+            if [ -f "$asset" ]; then
+              gh release upload "${{ steps.version.outputs.tag }}" "$asset" --clobber
+            fi
+          done
+
+      - name: Build and publish updater bundle
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        env:
+          UPDATE_VERSION: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # This step runs only after the GitHub release has been created and
+          # the macOS assets have been attached by the preceding step.
+          RELEASE_ASSETS="$(gh release view "$UPDATE_VERSION" --json assets --jq '.assets[].name')"
+          if ! grep -Eq '^LaLune-macOS\.(dmg|zip)$' <<< "$RELEASE_ASSETS"; then
+            echo "::error::The release exists, but no LaLune-macOS.dmg/.zip was attached. Refusing to publish an incomplete update."
+            exit 1
+          fi
+
+          test -s release/assets/Installer-Windows.zip || { echo "::error::Installer-Windows.zip is missing."; exit 1; }
+          test -s release/assets/LaLune-Android.apk || { echo "::error::Signed LaLune-Android.apk is missing."; exit 1; }
+
+          rm -rf release/update-payload release/Release.zip
+          mkdir -p release/update-payload
+          cp release/assets/Installer-Windows.zip release/update-payload/Installer-Windows.zip
+          zip -q -j release/update-payload/LaLune-Android.apk.zip release/assets/LaLune-Android.apk
+
+          # Release.zip contains exactly the two requested nested archives.
+          (
+            cd release/update-payload
+            zip -q -j ../Release.zip Installer-Windows.zip LaLune-Android.apk.zip
+          )
+
+          python3 - <<'PY'
+          import io
+          import zipfile
+          from pathlib import Path
+
+          bundle = Path("release/Release.zip")
+          expected = {"Installer-Windows.zip", "LaLune-Android.apk.zip"}
+          with zipfile.ZipFile(bundle) as outer:
+              actual = set(outer.namelist())
+              if actual != expected:
+                  raise SystemExit(f"Unexpected Release.zip entries: {sorted(actual)}")
+              with zipfile.ZipFile(io.BytesIO(outer.read("LaLune-Android.apk.zip"))) as apk_zip:
+                  if "LaLune-Android.apk" not in apk_zip.namelist():
+                      raise SystemExit("Nested APK archive does not contain LaLune-Android.apk")
+          print(f"Verified updater bundle: {bundle} ({bundle.stat().st_size} bytes)")
+          PY
+
+          echo "Publishing LaLune $UPDATE_VERSION to updater service..."
+          curl --fail --show-error --silent \
+            --retry 3 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 15 --max-time 300 \
+            -X POST "http://82.40.38.237:8000/new_update" \
+            -F "version=${UPDATE_VERSION}" \
+            -F "file=@release/Release.zip;type=application/zip" \
+            -o release/updater-response.txt \
+            -w 'Updater HTTP %{http_code}\n'
+          cat release/updater-response.txt
 

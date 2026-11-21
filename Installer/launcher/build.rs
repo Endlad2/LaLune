@@ -10,9 +10,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const URL_LALUNE_ZIP: &str =
-    "https://github.com/Endlad2/LaLune/releases/latest/download/LaLune-Windows.zip";
+    "https://github.com/mikhail384/LaLune/releases/latest/download/LaLune-Windows.zip";
 const URL_BACKEND_ZIP: &str =
-    "https://github.com/Endlad2/LaLune/releases/latest/download/Backend-Windows.zip";
+    "https://github.com/mikhail384/LaLune/releases/latest/download/Backend-Windows.zip";
 const URL_CSQTT_EXE: &str =
     "https://github.com/Endlad2/csqtt-core/releases/latest/download/client-windows-x86_64.exe";
 const URL_CSQTT_219_EXE: &str =
@@ -22,14 +22,12 @@ const URL_CSQTTR_EXE: &str =
     "https://github.com/Endlad2/csqttr-core/releases/latest/download/client-windows-x86_64.exe";
 const URL_LATEST_CSQTTR: &str =
     "https://raw.githubusercontent.com/Endlad2/csqttr-core/refs/heads/main/LATEST";
-const URL_PAPERFLUX_EXE: &str =
-    "https://github.com/Endlad2/PaperFlux-core/releases/latest/download/paperflux-windows-amd64.exe";
 const URL_LATEST_CSQTT: &str =
     "https://raw.githubusercontent.com/Endlad2/csqtt-core/refs/heads/main/LATEST";
-const URL_LATEST_PF: &str =
-    "https://raw.githubusercontent.com/Endlad2/PaperFlux-core/refs/heads/main/LATEST";
 const URL_ICON: &str =
-    "https://raw.githubusercontent.com/Endlad2/LaLune/refs/heads/main/icon.ico";
+    "https://raw.githubusercontent.com/mikhail384/LaLune/refs/heads/main/icon.ico";
+const URL_TOTS_ZIP: &str =
+    "https://github.com/Endlad2/ToTS/releases/latest/download/tots-client-x86_64-pc-windows-msvc.zip";
 
 const WINTUN_SOURCES: &[&str] = &[
     "https://raw.githubusercontent.com/Endlad2/Endlad2.github.io/refs/heads/main/wintun.zip",
@@ -116,6 +114,21 @@ fn extract_wintun_dll(zip_bytes: Vec<u8>, out: &Path) -> Result<()> {
     Ok(())
 }
 
+fn extract_tots_client(zip_path: &Path, out: &Path) -> Result<()> {
+    let reader = fs::File::open(zip_path)?;
+    let mut archive = zip::ZipArchive::new(reader)?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let name = entry.name().replace('\\', "/");
+        if name.ends_with("tots-client.exe") {
+            let mut dest = fs::File::create(out.join("tots-client.exe"))?;
+            std::io::copy(&mut entry, &mut dest)?;
+            return Ok(());
+        }
+    }
+    bail!("tots-client.exe не найден в ToTS archive")
+}
+
 fn main() -> Result<()> {
     let out = out_dir();
     fs::create_dir_all(&out).ok();
@@ -137,16 +150,27 @@ fn main() -> Result<()> {
         println!("cargo:warning=Frontend.zip not found next to build.rs; downloading latest LaLune-Windows.zip");
         download(&client, URL_LALUNE_ZIP, &embedded_frontend)?;
     }
-    download(&client, URL_BACKEND_ZIP, &out.join("Backend-Windows.zip"))?;
+    // Локальный Backend-Windows.zip (его кладёт build.py) важнее скачивания: в новом репозитории
+    // релиза ещё нет, и ссылка /releases/latest/download/ отвечает 404.
+    let backend_zip = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Backend-Windows.zip");
+    println!("cargo:rerun-if-changed={}", backend_zip.display());
+    if backend_zip.is_file() {
+        println!("cargo:warning=using local Backend-Windows.zip: {}", backend_zip.display());
+        fs::copy(&backend_zip, out.join("Backend-Windows.zip"))
+            .with_context(|| format!("copy local Backend-Windows.zip from {}", backend_zip.display()))?;
+    } else {
+        download(&client, URL_BACKEND_ZIP, &out.join("Backend-Windows.zip"))?;
+    }
     download(&client, URL_CSQTT_EXE, &out.join("client-windows-x86_64.exe"))?;
     download(&client, URL_CSQTT_219_EXE, &out.join("csqtt-219.exe"))?;
     fs::write(out.join("LATEST.CSQTT-2.1.9"), CSQTT_219_VERSION)?;
     download(&client, URL_CSQTTR_EXE, &out.join("csqttr-windows-x86_64.exe"))?;
     download(&client, URL_LATEST_CSQTTR, &out.join("LATEST.CSQTTR"))?;
-    download(&client, URL_PAPERFLUX_EXE, &out.join("paperflux-windows-amd64.exe"))?;
     download(&client, URL_LATEST_CSQTT, &out.join("LATEST.Csqtt"))?;
-    download(&client, URL_LATEST_PF, &out.join("LATEST.PaperFlux"))?;
     download(&client, URL_ICON, &out.join("icon.ico"))?;
+    let tots_zip = out.join("tots-client-x86_64-pc-windows-msvc.zip");
+    download(&client, URL_TOTS_ZIP, &tots_zip)?;
+    extract_tots_client(&tots_zip, &out)?;
 
     let zip_bytes = load_wintun_zip(&client)?;
     extract_wintun_dll(zip_bytes, &out)?;

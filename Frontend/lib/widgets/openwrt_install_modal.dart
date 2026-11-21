@@ -4,15 +4,16 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'glass_dialog.dart';
 import '../state/openwrt_installer.dart';
 import '../state/router_scanner.dart';
+import '../utils/log_exporter.dart';
 
 Future<String?> showOpenWrtActionDialog(BuildContext context) {
   return showDialog<String>(
     context: context,
-    barrierColor: Colors.black.withOpacity(0.65),
-    builder: (context) => AlertDialog(
-      backgroundColor: const Color(0xFF0F1540),
+    barrierColor: Colors.transparent,
+    builder: (context) => GlassAlertDialog(
       title: const Text('OpenWRT'),
       content: const Text('Что сделать с роутером?'),
       actions: [
@@ -38,7 +39,7 @@ Future<String?> showOpenWrtActionDialog(BuildContext context) {
 Future<void> showOpenWrtInstallFlow(BuildContext context) async {
   final host = await showDialog<String>(
     context: context,
-    barrierColor: Colors.black.withOpacity(0.65),
+    barrierColor: Colors.transparent,
     builder: (_) => const _SshHostModal(),
   );
   if (host == null || !context.mounted) return;
@@ -56,7 +57,7 @@ Future<void> showOpenWrtInstallFlow(BuildContext context) async {
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
-    barrierColor: Colors.black.withOpacity(0.7),
+    barrierColor: Colors.transparent,
     builder: (_) => _InstallProgressDialog(
       host: host,
       username: credentials.username,
@@ -78,7 +79,7 @@ Future<_SshCredentials?> _showCredentialsDialog(
 ) {
   return showDialog<_SshCredentials>(
     context: context,
-    barrierColor: Colors.black.withOpacity(0.65),
+    barrierColor: Colors.transparent,
     builder: (_) => _SshCredentialsDialog(host: host),
   );
 }
@@ -120,8 +121,7 @@ class _SshCredentialsDialogState extends State<_SshCredentialsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: const Color(0xFF0F1540),
+    return GlassAlertDialog(
       title: Text('SSH · ${widget.host}'),
       content: SizedBox(
         width: 380,
@@ -270,8 +270,7 @@ class _SshHostModalState extends State<_SshHostModal> {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: const Color(0xFF0F1540),
+    return GlassDialog(
       insetPadding: const EdgeInsets.all(20),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
@@ -447,6 +446,27 @@ class _InstallProgressDialog extends StatefulWidget {
 class _InstallProgressDialogState extends State<_InstallProgressDialog> {
   String _status = 'Подготовка...';
   OpenWrtInstallResult? _result;
+  bool _sharing = false;
+
+  Future<void> _shareLog(OpenWrtInstallResult result) async {
+    if (_sharing || result.log.isEmpty) return;
+    setState(() => _sharing = true);
+    try {
+      await shareLogAsTxtFile(
+        content: result.log,
+        prefix: 'lalune_openwrt_install',
+        subject: 'LaLune OpenWRT install log (${widget.host})',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось поделиться логом: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
 
   @override
   void initState() {
@@ -471,9 +491,8 @@ class _InstallProgressDialogState extends State<_InstallProgressDialog> {
     final result = _result;
     return PopScope(
       canPop: result != null,
-      child: AlertDialog(
-        backgroundColor: const Color(0xFF0F1540),
-        title: Text(result == null
+      child: GlassAlertDialog(
+          title: Text(result == null
             ? 'Установка OpenWRT'
             : (result.ok ? 'Готово' : 'Ошибка установки')),
         content: SizedBox(
@@ -498,7 +517,7 @@ class _InstallProgressDialogState extends State<_InstallProgressDialog> {
                     if (!result.ok && result.log.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Container(
-                        constraints: const BoxConstraints(maxHeight: 180),
+                        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.45),
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: Colors.black.withOpacity(0.22),
@@ -521,6 +540,12 @@ class _InstallProgressDialogState extends State<_InstallProgressDialog> {
         actions: result == null
             ? null
             : [
+                if (result.log.isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: _sharing ? null : () => _shareLog(result),
+                    icon: const Icon(Icons.share_outlined, size: 18),
+                    label: const Text('Поделиться логом'),
+                  ),
                 ElevatedButton(
                   onPressed: () => Navigator.pop(context),
                   child: const Text('Готово'),

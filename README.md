@@ -17,8 +17,9 @@ VK Calls, TURN используется для обхода NAT, WRAP — для
 
 | Платформа | Статус | Стек | Ядро |
 |---|---|---|---|
-| Windows | ✅ | Flutter + Rust (axum) + Wintun | `client-windows-x86_64.exe` |
+| Windows | ✅ | Flutter + Rust (axum) + Wintun + tray | `client-windows-x86_64.exe` |
 | Linux | ✅ | Flutter + Rust (axum) + TUN | `client-linux-x86_64` |
+| macOS | 🧪 | Flutter + Rust (axum) + utun + DMG installer | `client-macos-x86_64` |
 | Android | ✅ | Flutter + Kotlin + VpnService | `libclient-android-*.so` |
 | iOS 17+ | ✅ | Flutter + Swift + NetworkExtension | `csqtt-core` (static lib) |
 | OpenWRT | ✅ | Rust (axum) + `lalune0` + policy routing | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 |
@@ -46,17 +47,30 @@ curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/insta
 Что делает: создаёт `~/.la-lune/`, качает клиент, backend, ядро,
 иконку, создаёт `.desktop`-файл и симлинк `~/.local/bin/lalune`.
 
-### OpenWRT (роутер, ARM64 или ramips/mt7621)
+### macOS
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/install-macos.sh | bash
+```
+
+Что делает: сначала скачивает DMG и совместимые ядра, затем подключает DMG
+как диск, устанавливает `LaLune.app` в `/Applications`, а бинарники ядер —
+в `~/.la-lune/`. Для установки в `/Applications` запросит пароль администратора.
+
+### OpenWRT (роутер: aarch64, x86_64, i386, mips/mipsel, arm)
 
 ```
 wget -O - https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh | sh
 ```
 
-Что делает: выбирает backend под архитектуру роутера, ставит зависимости для
-TUN/policy routing и запускает `lalune-openwrt-backend` в фоне на
-`0.0.0.0:1062`. CSQTT, CSQTTR и CSQTT 2.1.9 уже встроены в backend. После
-этого роутер виден из UI через
-«Настройки → Экспериментальное → Роутеры → Подключить OpenWRT».
+Что делает: выбирает backend под архитектуру роутера, устанавливает
+`firewall4`/`nftables` и kernel NAT modules, проверяет реальную поддержку
+`masquerade`, устанавливает API и LuCI-панель, затем запускает
+`lalune-openwrt-backend` на `0.0.0.0:1062`. В LuCI появится
+**Службы → LaLune VPN**: профили, Connect/Disconnect/Reconnect, состояние,
+статистика и логи. LuCI обращается к локальному API через rpcd/ubus.
+Мобильный и desktop-клиенты продолжают управлять тем же API на TCP/1062.
+CSQTT, CSQTTR и CSQTT 2.1.9 уже встроены в backend.
 
 ### Android
 
@@ -91,7 +105,8 @@ LaLune/
 ├── Installer/               — установщики
 │   ├── install.ps1          — Windows
 │   ├── install.sh           — Linux
-│   └── openwrt.sh           — OpenWRT
+│   ├── openwrt.sh           — OpenWRT backend + LuCI installer
+│   └── luci-app-lalune/     — LuCI menu/view + rpcd API bridge
 ├── OpenWRT/                 — standalone-клиент для роутера (без SDK)
 ├── Assets/                  — иконки, фоны, шрифты
 ├── build.py                 — единый сборщик Desktop
@@ -139,6 +154,11 @@ python build.py --ci --target linux
 Подробности — в [`BUILD.md`](https://build.md/).
 
 ### OpenWRT backend
+
+Backend использует native nftables masquerade на firewall4; `iptables-nft`
+оставлен только как legacy fallback. Установщик заранее проверяет, что
+текущие kernel modules действительно поддерживают nft `masquerade`, и не
+запускает VPN с полусобранным NAT.
 
 Сборка через официальный OpenWRT SDK (armsr/armv8, musl):
 
