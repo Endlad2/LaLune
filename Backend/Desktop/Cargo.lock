@@ -1208,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "lalune-backend"
-version = "0.9.18"
+version = "0.9.4"
 dependencies = [
  "anyhow",
  "async-stream",

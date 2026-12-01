@@ -227,7 +227,6 @@ def verify_stamped_version(version: str, build_number: int, windows_version: str
     require_text("Frontend/windows/runner/runner.exe.manifest", f'version="{windows_version}"')
     require_text("Frontend/windows/runner/Runner.rc", f'#define VERSION_AS_STRING "{version}"')
     for plist in (
-        "Frontend/ios/Tunnel/Info.plist",
         "Frontend/ios/Flutter/AppFrameworkInfo.plist",
         "Frontend/ios/Runner/Info.plist",
     ):
@@ -393,7 +392,6 @@ def main() -> int:
         count=1,
         expected=1,
     )
-    set_plist_bundle_versions("Frontend/ios/Tunnel/Info.plist", version, build_number)
     set_plist_bundle_versions("Frontend/ios/Flutter/AppFrameworkInfo.plist", version, build_number)
     set_plist_bundle_versions("Frontend/ios/Runner/Info.plist", version, build_number)
 
