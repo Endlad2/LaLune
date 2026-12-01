@@ -97,4 +97,5 @@ dependencies:
 
 ## Лицензия
 
-PolyForm Noncommercial License 1.0.0.
+Код сайта — Apache License 2.0. Исключения (шрифт Nunito и протокол
+CSQTT/CSQTTR) перечислены в корневом `NOTICE`.

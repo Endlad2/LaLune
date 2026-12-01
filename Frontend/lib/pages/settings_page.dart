@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Настройки. deviceId удалён — новый CSQTT его не использует.
 //
@@ -9,6 +9,7 @@
 //   - При загрузке: если у выбранного конфига хеши непустые — берём их,
 //     иначе берём settings.vkHashes.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -71,6 +72,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _totsMailDocsDataCtl = TextEditingController();
   final _totsCupsDataCtl = TextEditingController();
 
+  // WDTToR
+  final _wdttWorkersCtl = TextEditingController();
+  final _wdttLocalPortCtl = TextEditingController();
+  final _wdttDeviceIdCtl = TextEditingController();
+
   final _ipRoutingIpsCtl = TextEditingController();
   String _ipRoutingMode = 'blacklist';
   String _androidAppRoutingMode = 'blacklist';
@@ -90,6 +96,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _desktopSocks5Mode = false;
 
   bool get _isTots => _selectedConfig?.isTots == true;
+  bool get _isWdtt => _selectedConfig?.isWdtt == true;
   bool get _isCsqtt219 => _selectedConfig?.isCsqtt219 == true;
 
   @override
@@ -121,16 +128,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsYaDocsDataCtl.dispose();
     _totsMailDocsDataCtl.dispose();
     _totsCupsDataCtl.dispose();
+    _wdttWorkersCtl.dispose();
+    _wdttLocalPortCtl.dispose();
+    _wdttDeviceIdCtl.dispose();
     _ipRoutingIpsCtl.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final api = ref.read(apiClientProvider);
+    final baseUrl = api.baseUrl;
     await Future.wait([
       ref.read(settingsProvider.notifier).reload(),
       ref.read(configsProvider.notifier).reload(),
     ]);
-    if (!mounted) return;
+    if (!mounted || api.baseUrl != baseUrl) return;
 
     final s = ref.read(settingsProvider).data;
     final cfg = ref.read(configsProvider).selected;
@@ -179,6 +192,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsYaDocsDataCtl.text = s.totsYaDocsData;
     _totsMailDocsDataCtl.text = s.totsMailDocsData;
     _totsCupsDataCtl.text = s.totsCupsData;
+
+    _wdttWorkersCtl.text = s.wdttWorkers.toString();
+    _wdttLocalPortCtl.text = s.wdttLocalPort.toString();
+    _wdttDeviceIdCtl.text = s.wdttDeviceId;
     if (_isTots) {
       // A provider cannot be visually enabled when there is no data to put into
       // ToTS provider_data. This also makes the switch state match launch behavior.
@@ -230,14 +247,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Future<void> _save() async {
-    if (_busy) return;
+    if (_busy || _loading) return;
+    final api = ref.read(apiClientProvider);
+    final baseUrl = api.baseUrl;
 
     // Commit the active IME edit before normalizing controllers or building
     // the payload. On Android the keyboard can keep a composing value alive
     // while the user scrolls to this button without pressing its checkmark.
     FocusManager.instance.primaryFocus?.unfocus();
     await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
+    if (!mounted || _loading || api.baseUrl != baseUrl) return;
 
     final workersText = _workersCtl.text.trim();
     final autoApiWorkersText = _autoApiWorkersCtl.text.trim();
@@ -285,6 +304,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       totsYaDocsData: _totsYaDocsDataCtl.text.trim(),
       totsMailDocsData: _totsMailDocsDataCtl.text.trim(),
       totsCupsData: _totsCupsDataCtl.text.trim(),
+      wdttWorkers: _normalizedWdttWorkers(),
+      wdttLocalPort:
+          (int.tryParse(_wdttLocalPortCtl.text.trim()) ?? 9000).clamp(1024, 65535).toInt(),
+      wdttDeviceId: _wdttDeviceIdCtl.text.trim(),
     );
 
     setState(() => _busy = true);
@@ -295,6 +318,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       // Keep the button usable even if a provider or transport throws.
     }
     if (!mounted) return;
+    if (api.baseUrl != baseUrl) {
+      setState(() => _busy = false);
+      return;
+    }
     setState(() {
       _busy = false;
       _s = s;
@@ -400,14 +427,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _syncSelectedConfigAfterFrame();
       }
     });
+    ref.listen<RouterState>(routerProvider, (previous, next) {
+      if (previous?.activeRouter?.ip == next.activeRouter?.ip) return;
+      setState(() => _loading = true);
+      // The API base-URL subscriptions also reload; start after those events
+      // so this page waits for the current router's own settings and configs.
+      unawaited(Future.microtask(_load));
+    });
     if (_loading) return const Center(child: CircularProgressIndicator());
 
     final vk = ref.watch(vkProvider);
     final routerState = ref.watch(routerProvider);
+    final isOpenWrt =
+        routerState.activeRouter?.platform.toLowerCase() == 'openwrt';
 
     final items = <WidgetBuilder>[
       (_) => _sectionTitle('Основные настройки'),
-      (_) => GlassCard(child: _buildMainBlock()),
+      (_) => GlassCard(child: _buildMainBlock(isOpenWrt: isOpenWrt)),
       (_) => const SizedBox(height: 18),
       if (!_isTots) ...[
         (_) => _sectionTitle('Авторизация'),
@@ -417,11 +453,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       (_) => _sectionTitle('Маршрутизация VPN'),
       (_) => GlassCard(child: _buildRoutingBlock()),
       (_) => const SizedBox(height: 18),
-      (_) => _sectionTitle(_isTots ? 'Настройки ToTS' : 'Продвинутые настройки'),
+      (_) => _sectionTitle(
+          _isTots
+              ? 'Настройки ToTS'
+              : (_isWdtt ? 'Настройки WDTToR' : 'Продвинутые настройки')),
       (_) => _isTots
           ? GlassCard(child: _buildTotsBlock(vk))
-          : GlassCard(child: _buildCsqttAdvancedBlock()),
+          : (_isWdtt
+              ? GlassCard(child: _buildWdttBlock(vk))
+              : GlassCard(child: _buildCsqttAdvancedBlock())),
       (_) => const SizedBox(height: 18),
+      if (_isAndroid && routerState.activeRouter == null) ...[
+        (_) => _sectionTitle('Продвинутые настройки Android'),
+        (_) => GlassCard(child: _buildAndroidAdvancedBlock()),
+        (_) => const SizedBox(height: 18),
+      ],
       (_) => _sectionTitle('Экспериментальное'),
       (_) => GlassCard(child: _buildExperimentalBlock(routerState: routerState)),
       (_) => const SizedBox(height: 22),
@@ -450,8 +496,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Widget _buildMainBlock() {
+  Widget _buildMainBlock({required bool isOpenWrt}) {
     final cfg = _selectedConfig;
+    final automaticWorkers = isOpenWrt && _s.autoWorkers;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -497,31 +544,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         if (!_isTots) Padding(
           padding: const EdgeInsets.symmetric(vertical: 5),
           child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(
                 width: 130,
-                child:Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child:  Text('Workers',
-                    style:
-                        TextStyle(color: Colors.white.withOpacity(0.7)))),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text('Workers',
+                      style: TextStyle(color: Colors.white.withOpacity(0.7))),
+                ),
               ),
               Expanded(
                 child: Builder(builder: (context) {
                   final value = int.tryParse(_workersCtl.text.trim());
                   return TextField(
                     controller: _workersCtl,
+                    enabled: !automaticWorkers,
                     keyboardType: TextInputType.number,
                     style: const TextStyle(fontSize: 13.5),
                     decoration: InputDecoration(
                       hintText: '$kDefaultWorkers',
-                      helperText: 'Рекомендуется $kDefaultWorkers · допустимо от '
-                          '$kMinWorkers до $kMaxWorkers. После сохранения '
-                          'переподключитесь; фактическое число согласуется с сервером.',
+                      helperText: automaticWorkers
+                          ? 'Роутер подберёт число воркеров по доступной памяти при подключении.'
+                          : 'Рекомендуется $kDefaultWorkers · допустимо от '
+                              '$kMinWorkers до $kMaxWorkers. После сохранения '
+                              'переподключитесь; фактическое число согласуется с сервером.',
                       helperMaxLines: 8,
                       helperStyle: const TextStyle(fontSize: 10.5),
-                      suffixIcon: value == kDefaultWorkers
+                      suffixIcon: automaticWorkers || value == kDefaultWorkers
                           ? null
                           : IconButton(
                               tooltip: 'Сбросить на $kDefaultWorkers',
@@ -543,6 +593,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ],
           ),
         ),
+        if (!_isTots && isOpenWrt)
+          _toggleRow('Авто воркеры', _s.autoWorkers, (v) {
+            setState(() => _s = _s.copyWith(autoWorkers: v));
+            _markDirty();
+          }),
       ],
     );
   }
@@ -753,14 +808,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
           const SizedBox(width: 8),
           SizedBox(
-            width: 64,
+            width: 84,
             child: TextField(
               controller: controller,
               readOnly: !active,
               onTap: active ? null : () => _missingTotsProviderData(provider),
               keyboardType: TextInputType.number,
               textAlign: TextAlign.center,
-              decoration: const InputDecoration(isDense: true, suffixText: '%'),
+              style: const TextStyle(fontSize: 14),
+              decoration: const InputDecoration(
+                isDense: true,
+                suffixText: '%',
+                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+              ),
               onChanged: (raw) {
                 final parsed = int.tryParse(raw);
                 if (parsed != null) onChanged(parsed.clamp(0, 100).toInt());
@@ -838,7 +898,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
       onPressed: () => Toast.show(
         context,
-        'Jazz не требует VK-хешей: для комнаты используется её название, а transport data берутся из provider data.',
+        'Jazz требует отдельную заранее созданную сервером комнату на каждый ToTS Worker, даже как fallback. Для N Worker создай новый tots:// конфиг через API с provider_data.jazz.worker_count=N. Нельзя просто менять worker_count в готовом конфиге.',
         duration: const Duration(seconds: 5),
       ),
       icon: const Icon(Icons.error_outline, size: 19, color: Color(0xFF63E68B)),
@@ -939,6 +999,128 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  /// WDTToR: воркеры кратны 9 (одна группа), как в оригинальном WDTT.
+  int _normalizedWdttWorkers() {
+    final raw = int.tryParse(_wdttWorkersCtl.text.trim()) ?? 9;
+    final clamped = raw.clamp(9, 108);
+    return (clamped ~/ 9) * 9;
+  }
+
+  Widget _buildWdttBlock(VkTokenState vk) {
+    final autoApi = _s.wdttVkAuthMode == 'autoApi';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InputRow(
+          label: 'Workers',
+          controller: _wdttWorkersCtl,
+          onChanged: (_) => _markDirty(),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'Кратно 9: одна группа = 9 сессий, максимум 108.',
+            style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+          ),
+        ),
+        _rowDropdown('Обфускация', _s.wdttObfs, const ['audio', 'video'], (v) {
+          setState(() => _s = _s.copyWith(wdttObfs: v));
+          _markDirty();
+        }),
+        _rowDropdown('Режим VK', autoApi ? 'АвтоAPI' : 'Ручное', const ['Ручное', 'АвтоAPI'], (v) {
+          if (v == 'АвтоAPI' && !vk.hasToken) {
+            Toast.show(context, 'Для АвтоAPI требуется авторизация ВК', isError: true);
+            return;
+          }
+          setState(() => _s = _s.copyWith(wdttVkAuthMode: v == 'АвтоAPI' ? 'autoApi' : 'manual'));
+          _markDirty();
+        }),
+        if (autoApi) ...[
+          InputRow(
+            label: 'Воркеров на хеш',
+            controller: _autoApiWorkersCtl,
+            onChanged: (_) => _markDirty(),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              'Бэкенд создаст VK-звонки через API и подставит их хеши автоматически.',
+              style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+            ),
+          ),
+        ] else
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              'Хеши берутся из ссылки wdtt:// конфига.',
+              style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+            ),
+          ),
+        const SizedBox(height: 4),
+        if (!vk.hasToken)
+          _buildLoginButton(vk)
+        else
+          _buildTokenActiveBadge(),
+        const SizedBox(height: 8),
+        InputRow(
+          label: 'Локальный порт',
+          controller: _wdttLocalPortCtl,
+          onChanged: (_) => _markDirty(),
+        ),
+        InputRow(
+          label: 'Device ID',
+          controller: _wdttDeviceIdCtl,
+          onChanged: (_) => _markDirty(),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 4),
+          child: Text(
+            'Device ID привязывается к паролю на сервере WDTT: оставьте пустым, '
+            'чтобы использовать значение по умолчанию.',
+            style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Пароль подключения и адрес сервера задаются в ссылке wdtt:// самого конфига.',
+          style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAndroidAdvancedBlock() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _toggleRow('Auto-sleep tunnel', _s.androidAutoSleepTunnel, (value) {
+          setState(() => _s = _s.copyWith(androidAutoSleepTunnel: value));
+          _markDirty();
+        }),
+        Text(
+          'Когда экран выключен, туннель приостанавливается, но ядро '
+          'продолжает работать. Без автосна туннель остаётся активным.',
+          style: TextStyle(fontSize: 11.5, height: 1.4,
+              color: Colors.white.withOpacity(0.55)),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'Кнопка в шторке',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600,
+              color: Colors.white.withOpacity(0.85)),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Потяните шторку дважды, нажмите «Изменить» (карандаш) и перетащите '
+          'плитку LaLune в панель. Одно нажатие подключает последний выбранный '
+          'конфиг, повторное — отключает.',
+          style: TextStyle(fontSize: 11.5, height: 1.4,
+              color: Colors.white.withOpacity(0.55)),
+        ),
+      ],
+    );
+  }
+
   Widget _buildCsqttAdvancedBlock() {
     return Column(
       children: [
@@ -1014,27 +1196,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               _authOption('externalHashes', 'Внешние хеши',
                   'Скачивать hashes.txt из публичного ZIP на Яндекс Диске при каждом запуске VPN',
                   enabled: true, vk: vk),
-              if (_authMode == 'autoApi' || _authMode == 'autoVk') ...[
-                const SizedBox(height: 12),
-                if (!hasToken)
-                  _buildLoginButton(vk)
-                else
-                  _buildTokenActiveBadge(),
-              ],
-              if (vk.fetching && (_authMode == 'autoApi' || _authMode == 'autoVk')) ...[
-                const SizedBox(height: 10),
-                LinearProgressIndicator(
-                  value: vk.progress / 100.0,
-                  backgroundColor: Colors.white.withOpacity(0.1),
-                  valueColor:
-                      const AlwaysStoppedAnimation(Color(0xFFE5484D)),
-                  minHeight: 4,
-                ),
-                const SizedBox(height: 6),
-                Text(vk.message,
-                    style: TextStyle(
-                        fontSize: 11, color: Colors.white.withOpacity(0.6))),
-              ],
               if (_authMode == 'manual') ...[
                 const SizedBox(height: 14),
                 Padding(
@@ -1077,6 +1238,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   onChanged: (_) => _markDirty(),
                 ),
+              ],
+              const SizedBox(height: 12),
+              if (!hasToken)
+                _buildLoginButton(vk)
+              else
+                _buildTokenActiveBadge(),
+              if (vk.fetching) ...[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: vk.progress / 100.0,
+                  backgroundColor: Colors.white.withOpacity(0.1),
+                  valueColor:
+                      const AlwaysStoppedAnimation(Color(0xFFE5484D)),
+                  minHeight: 4,
+                ),
+                const SizedBox(height: 6),
+                Text(vk.message,
+                    style: TextStyle(
+                        fontSize: 11, color: Colors.white.withOpacity(0.6))),
               ],
             ],
           ),
@@ -1188,7 +1368,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           child: ElevatedButton.icon(
             onPressed: _onOpenWrtTap,
             icon: const Icon(Icons.router, size: 16),
-            label: const Text('Подключить OpenWRT'),
+            label: const Text('Подключить роутер (OpenWRT / Keenetic)'),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF2FBF71),
               foregroundColor: Colors.white,

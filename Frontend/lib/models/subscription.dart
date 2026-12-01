@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Подписки формата LaLuneSUB.
 //
@@ -58,6 +58,12 @@ String normalizeSubProtocol(String raw) {
       return 'CSQTTR';
     case 'TOTS':
       return 'ToTS';
+    // Сравнение идёт по upper-case строке: «WDTToR» → «WDTTOR».
+    case 'WDTTOR':
+    case 'WDTTOR (WDTT)':
+    case 'WDTTO':
+    case 'WDTT':
+      return 'WDTToR';
   }
   return s;
 }
@@ -560,6 +566,7 @@ SubConfig? _parseSubConfigValue(Object? raw, {required String fallbackName}) {
 String _protocolFromLink(String link) {
   final lower = link.trimLeft().toLowerCase();
   if (lower.startsWith('tots://')) return 'ToTS';
+  if (lower.startsWith('wdtt://')) return 'WDTToR';
   if (lower.startsWith('csqttr://')) return 'CSQTTR';
   if (lower.startsWith('csqtt://')) return 'CSQTT';
   return 'CSQTT';

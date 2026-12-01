@@ -95,12 +95,18 @@ jobs:
   # ============================================================
   build-desktop-linux:
     name: Desktop Linux
-    needs: prepare-version
+    needs: [prepare-version, build-token-fetcher]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare-version.outputs.build_ref }}
+
+      - name: Fetch embedded VK token fetcher
+        uses: actions/download-artifact@v4
+        with:
+          name: TokenFetcher-Assets
+          path: Backend/Desktop/assets
 
       - uses: actions/setup-python@v5
         with:
@@ -167,8 +173,24 @@ jobs:
         working-directory: Backend/Desktop
         run: |
           set -euo pipefail
-          cargo build --release --target x86_64-apple-darwin
-          cargo build --release --target aarch64-apple-darwin
+          # Job logs require admin rights on this repository, so surface the
+          # compiler/linker errors as an annotation instead of "exit code 101".
+          surface() {
+            python3 - "$1" "$2" <<'PY'
+          import pathlib, sys
+          target, path = sys.argv[1], sys.argv[2]
+          text = pathlib.Path(path).read_text(errors="replace")
+          lines = [l for l in text.splitlines() if "error" in l.lower()][:40] or text.splitlines()[-40:]
+          print(f"::error title=build {target} failed::" + "\n".join(lines).replace("%", "%25").replace("\n", "%0A")[:60000])
+          PY
+          }
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            if ! cargo build --release --target "$target" 2>&1 | tee "build-$target.log"; then
+              surface "$target" "build-$target.log"
+              exit 1
+            fi
+            grep -q "^error" "build-$target.log" && { surface "$target" "build-$target.log"; exit 1; }
+          done
           mkdir -p ../../dist-macos
           lipo -create -output ../../dist-macos/lalune-backend \
             target/x86_64-apple-darwin/release/lalune-backend \
@@ -211,12 +233,18 @@ jobs:
   # ============================================================
   build-desktop-windows:
     name: Desktop Windows
-    needs: prepare-version
+    needs: [prepare-version, build-token-fetcher]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare-version.outputs.build_ref }}
+
+      - name: Fetch embedded VK token fetcher
+        uses: actions/download-artifact@v4
+        with:
+          name: TokenFetcher-Assets
+          path: Backend/Desktop/assets
 
       - uses: actions/setup-python@v5
         with:
@@ -316,8 +344,18 @@ jobs:
       - name: Build OpenWRT backend + bundled cores
         working-directory: Backend/OpenWRT
         run: |
+          set -o pipefail
           chmod +x build.sh
-          ./build.sh
+          if ! ./build.sh 2>&1 | tee build-aarch64.log; then
+            python3 - aarch64 build-aarch64.log <<'PY'
+          import pathlib, sys
+          target, path = sys.argv[1], sys.argv[2]
+          text = pathlib.Path(path).read_text(errors="replace")
+          lines = [l for l in text.splitlines() if any(k in l.lower() for k in ("error", "failed", "cannot", "unexpected", "not found"))][:40] or text.splitlines()[-40:]
+          print(f"::error title=openwrt {target} failed::" + "\n".join(lines).replace("%", "%25").replace("\n", "%0A")[:60000])
+          PY
+            exit 1
+          fi
       - name: Verify binary and bundled protocols under QEMU
         working-directory: Backend/OpenWRT
         run: |
@@ -338,7 +376,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "aarch64"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])'
       - uses: actions/upload-artifact@v4
         with:
           name: Output-OpenWRT
@@ -351,7 +389,8 @@ jobs:
     name: OpenWRT Backend (ramips)
     needs: prepare-version
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Пять ядер из исходников под tier-3 цель: сборка std плюс ToTS/WDTToR.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -383,7 +422,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "mips"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])'
           test "$(curl -fsS -o "$test_home/panel.html" -w '%{http_code}' http://127.0.0.1:1062/panel)" = 200
           grep -F 'href="/panel/panel.css"' "$test_home/panel.html"
           grep -F 'src="/panel/panel.js"' "$test_home/panel.html"
@@ -400,6 +439,8 @@ jobs:
             Backend/OpenWRT/output/csqtt-client-ramips
             Backend/OpenWRT/output/csqttr-client-ramips
             Backend/OpenWRT/output/csqtt-219-ramips
+            Backend/OpenWRT/output/tots-openwrt-ramips
+            Backend/OpenWRT/output/wdtt-core-ramips
           if-no-files-found: error
           compression-level: 0
 
@@ -414,20 +455,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare-version.outputs.build_ref }}
+      - name: Licenses (SPDX headers match NOTICE)
+        run: python3 scripts/check_licenses.py
       - name: Syntax (POSIX sh), LuCI RPC bridge and architecture mapping
         run: |
           set -euo pipefail
           sh -n Installer/openwrt.sh
-          sh -n Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune
+          RPCD_BRIDGE="Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune"
+          # Git archives/checkouts may lose the executable bit. The bridge is
+          # always invoked explicitly with /bin/sh in CI and packaged as 0755.
+          chmod 0755 "$RPCD_BRIDGE"
+          sh -n "$RPCD_BRIDGE"
           sh Installer/test-abi.sh Installer/openwrt.sh
           node --check Installer/luci-app-lalune/root/www/luci-static/resources/view/lalune/status.js
-          Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune list | jq -e '.status and .connect and .create and .delete'
+          sh "$RPCD_BRIDGE" list | jq -e '.status and .connect and .create and .delete'
           python3 - <<'PYARCHIVE'
           import tarfile
           from pathlib import Path
           archive = Path('Assets/openwrt/luci-app-lalune.tar.gz')
           with tarfile.open(archive, 'r:gz') as tf:
-              names = set(tf.getnames())
+              members = {member.name: member for member in tf.getmembers()}
+              names = set(members)
           required = {
               'usr/libexec/rpcd/lalune',
               'usr/share/rpcd/acl.d/luci-app-lalune.json',
@@ -437,7 +485,10 @@ jobs:
           missing = required - names
           if missing:
               raise SystemExit(f'LuCI archive is missing: {sorted(missing)}')
-          print(f'LuCI archive verified: {archive.stat().st_size} bytes')
+          bridge_mode = members['usr/libexec/rpcd/lalune'].mode
+          if not bridge_mode & 0o111:
+              raise SystemExit(f'rpcd bridge is not executable in LuCI archive (mode {bridge_mode:o})')
+          print(f'LuCI archive verified: {archive.stat().st_size} bytes; rpcd mode={bridge_mode:o}')
           PYARCHIVE
       - name: Syntax under BusyBox ash (what routers run)
         run: |
@@ -473,7 +524,20 @@ jobs:
 
       - name: Build ${{ matrix.abi }} backend and bundled cores (+ smoke test)
         working-directory: Backend/OpenWRT
-        run: bash build-multiarch.sh ${{ matrix.abi }}
+        run: |
+          set -o pipefail
+          # Логи job требуют прав администратора, поэтому хвост вывода попадает
+          # в аннотацию: иначе видно только «exit code 1».
+          if ! bash build-multiarch.sh ${{ matrix.abi }} 2>&1 | tee build-${{ matrix.abi }}.log; then
+            python3 - "${{ matrix.abi }}" "build-${{ matrix.abi }}.log" <<'PY'
+          import pathlib, sys
+          abi, path = sys.argv[1], sys.argv[2]
+          text = pathlib.Path(path).read_text(errors="replace")
+          lines = [l for l in text.splitlines() if any(k in l.lower() for k in ("error", "failed", "cannot", "unexpected"))][:40] or text.splitlines()[-40:]
+          print(f"::error title=openwrt {abi} failed::" + "\n".join(lines).replace("%", "%25").replace("\n", "%0A")[:60000])
+          PY
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -741,6 +805,27 @@ jobs:
           fi
           rm -rf "$TMP_TOTS"
 
+      - name: Refresh WDTToR core binaries (jniLibs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_WDTT=$(mktemp -d)
+          URL=https://github.com/Endlad2/wdtt-rslib/releases/latest/download/wdtt-android-multiabi.zip
+          if curl -L --fail --retry 3 -o "$TMP_WDTT/wdtt-android-multiabi.zip" "$URL"; then
+            unzip -o "$TMP_WDTT/wdtt-android-multiabi.zip" -d "$TMP_WDTT/extracted"
+            for abi in arm64-v8a armeabi-v7a x86_64; do
+              src="$TMP_WDTT/extracted/jniLibs/$abi/libwdtt.so"
+              [ -f "$src" ] || { echo "Missing WDTToR ABI in release: $abi" >&2; exit 1; }
+              mkdir -p "Frontend/android/app/src/main/jniLibs/$abi"
+              cp "$src" "Frontend/android/app/src/main/jniLibs/$abi/libwdtt.so"
+              chmod +x "Frontend/android/app/src/main/jniLibs/$abi/libwdtt.so"
+            done
+            echo "WDTToR core downloaded from the latest release."
+          else
+            echo "::warning::WDTToR multi-ABI release asset is unavailable; the protocol will be downloaded at runtime."
+          fi
+          rm -rf "$TMP_WDTT"
+
       - name: Copy Lua scripts to assets
         shell: bash
         run: |
@@ -804,76 +889,78 @@ jobs:
           rm -f Assets/apk-key/my-release-key.jks
 
   # ============================================================
-  #  LaLuneTokenFetcher
+  #  LaLuneTokenFetcher (Go + playwright-go)
+  #
+  #  Собирает один бинарник на Linux и один на Windows, упаковывает их gzip
+  #  и отдаёт артефактом TokenFetcher-Assets. Desktop-бэкенды скачивают этот
+  #  артефакт в Backend/Desktop/assets/ и встраивают бинарник внутрь себя
+  #  (см. Backend/Desktop/build.rs), так что отдельная поставка не нужна.
   # ============================================================
   build-token-fetcher:
-    name: "Token Fetcher - ${{ matrix.platform }}"
+    name: "Token Fetcher (Go)"
     needs: prepare-version
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Windows
-            runner: windows-latest
-          - platform: Linux
-            runner: ubuntu-22.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare-version.outputs.build_ref }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
+          go-version: "1.22"
+          cache-dependency-path: Core/TokenFetcher/go.sum
 
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
-
-      - name: Show dotnet version
-        run: dotnet --info
-
-      - name: Sanity check
-        shell: bash
-        run: ls -la Core/LaLuneTokenFetcher
-
-      - name: Build fetcher
-        run: python build_token_grabber.py --platform ${{ matrix.platform }}
-
-      - name: Package into LaLuneTokenFetcher_<OS>.zip
-        shell: bash
+      - name: Go vet and tests
+        working-directory: Core/TokenFetcher
         run: |
-          set -e
-          OUTPUT_BIN="Core/LaLuneTokenFetcher/output/LaLuneTokenFetcher"
-          ZIP_PATH="Core/LaLuneTokenFetcher/LaLuneTokenFetcher_${{ matrix.platform }}.zip"
-          if [ ! -d "$OUTPUT_BIN" ]; then
-            find Core/LaLuneTokenFetcher/output -maxdepth 2 -type d || true
-            exit 1
-          fi
-          STAGING_DIR="Core/LaLuneTokenFetcher/output/_staging"
-          rm -rf "$STAGING_DIR"
-          mkdir -p "$STAGING_DIR/vk-token-fetcher"
-          cp -r "$OUTPUT_BIN/." "$STAGING_DIR/vk-token-fetcher/"
-          if [ "${{ matrix.platform }}" = "Linux" ]; then
-            chmod +x "$STAGING_DIR/vk-token-fetcher/LaLuneTokenFetcher" || true
-          fi
-          rm -f "$ZIP_PATH"
-          pushd "$STAGING_DIR" >/dev/null
-          if [ "${{ matrix.platform }}" = "Windows" ]; then
-            popd >/dev/null
-            powershell -Command "Compress-Archive -Path 'Core/LaLuneTokenFetcher/output/_staging/vk-token-fetcher' -DestinationPath '$ZIP_PATH' -Force"
-          else
-            zip -r "../../LaLuneTokenFetcher_${{ matrix.platform }}.zip" "vk-token-fetcher"
-            popd >/dev/null
-          fi
-          ls -la "$ZIP_PATH"
+          set -euo pipefail
+          go vet ./...
+          go test ./...
+
+      - name: Build fetcher binaries
+        working-directory: Core/TokenFetcher
+        run: |
+          set -euo pipefail
+          sh build.sh
+
+      - name: Verify embedded assets
+        run: |
+          set -euo pipefail
+          for asset in \
+            Backend/Desktop/assets/token-fetcher-linux-amd64.gz \
+            Backend/Desktop/assets/token-fetcher-windows-amd64.exe.gz; do
+            [ -s "$asset" ] || { echo "::error::$asset missing"; exit 1; }
+            ls -la "$asset"
+          done
+
+      - name: Package release zips (legacy standalone fetcher)
+        run: |
+          set -euo pipefail
+          STAGE=Core/TokenFetcher/output/_staging
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/vk-token-fetcher"
+          gunzip -c Backend/Desktop/assets/token-fetcher-linux-amd64.gz \
+            > "$STAGE/vk-token-fetcher/token-fetcher"
+          chmod +x "$STAGE/vk-token-fetcher/token-fetcher"
+          ( cd "$STAGE" && zip -qry "$GITHUB_WORKSPACE/Core/TokenFetcher/LaLuneTokenFetcher_Linux.zip" vk-token-fetcher )
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/vk-token-fetcher"
+          gunzip -c Backend/Desktop/assets/token-fetcher-windows-amd64.exe.gz \
+            > "$STAGE/vk-token-fetcher/token-fetcher.exe"
+          ( cd "$STAGE" && zip -qry "$GITHUB_WORKSPACE/Core/TokenFetcher/LaLuneTokenFetcher_Windows.zip" vk-token-fetcher )
+          rm -rf "$STAGE"
+          ls -la Core/TokenFetcher/*.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LaLuneTokenFetcher-${{ matrix.platform }}
-          path: Core/LaLuneTokenFetcher/LaLuneTokenFetcher_${{ matrix.platform }}.zip
+          name: TokenFetcher-Assets
+          path: Backend/Desktop/assets/*.gz
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LaLuneTokenFetcher-Zips
+          path: Core/TokenFetcher/LaLuneTokenFetcher_*.zip
           if-no-files-found: error
 
   # ============================================================
@@ -939,22 +1026,21 @@ jobs:
           merge-multiple: true
           path: release/openwrt-multi
 
+      # Standalone zips are now built from the same Go binaries that are
+      # embedded into the desktop backends.
       - uses: actions/download-artifact@v4
         with:
-          name: LaLuneTokenFetcher-Windows
-          path: release/token-fetcher-windows
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: LaLuneTokenFetcher-Linux
-          path: release/token-fetcher-linux
+          name: LaLuneTokenFetcher-Zips
+          path: release/token-fetcher
 
       - name: Assemble and verify release files
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release/assets
-          tar -czf release/assets/luci-app-lalune.tar.gz -C Installer/luci-app-lalune/root .
+          # rpcd exec handlers must be executable after extraction on OpenWrt.
+          chmod 0755 Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune
+          tar --mode='u+rwX,go+rX' -czf release/assets/luci-app-lalune.tar.gz -C Installer/luci-app-lalune/root usr www
           cp release/windows/LaLune-Windows.zip release/assets/
           cp release/windows/Backend-Windows.zip release/assets/
           cp release/windows/Installer-Windows.zip release/assets/
@@ -965,7 +1051,9 @@ jobs:
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
           cp release/openwrt-ramips/lalune-openwrt-cores-ramips.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips-lean release/assets/
-          for core in csqtt-client csqttr-client csqtt-219; do cp "release/openwrt-ramips/$core-ramips" release/assets/; done
+          for core in csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core; do
+            cp "release/openwrt-ramips/$core-ramips" release/assets/
+          done
           for abi in x86_64 i386 armv7 armv5 mips; do
             cp "release/openwrt-multi/lalune-openwrt-backend-$abi" release/assets/
             cp "release/openwrt-multi/lalune-openwrt-cores-$abi.zip" release/assets/
@@ -973,8 +1061,8 @@ jobs:
           cp release/android/LaLune-Android.apk release/assets/
           if [ -f release/macos/LaLune-macOS.zip ]; then cp release/macos/LaLune-macOS.zip release/assets/; fi
           if [ -f release/macos/LaLune-macOS.dmg ]; then cp release/macos/LaLune-macOS.dmg release/assets/; fi
-          cp release/token-fetcher-windows/LaLuneTokenFetcher_Windows.zip release/assets/
-          cp release/token-fetcher-linux/LaLuneTokenFetcher_Linux.zip release/assets/
+          cp release/token-fetcher/LaLuneTokenFetcher_Windows.zip release/assets/
+          cp release/token-fetcher/LaLuneTokenFetcher_Linux.zip release/assets/
 
           python - <<'PY'
           import hashlib, zipfile

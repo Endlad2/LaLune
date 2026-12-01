@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 --[[
   csqtt_decode.lua — декодер ссылок csqtt://
   Чистый Lua 5.3+ (или Lua 5.1/5.2 с bit32). Без внешних библиотек.

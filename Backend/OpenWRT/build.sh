@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 #
 # ARM64 OpenWRT build. Builds CSQTT, CSQTTR and pinned CSQTT 2.1.9 from
 # source, packs them into one ZIP and embeds that ZIP in the backend binary.
@@ -18,6 +18,7 @@ trap 'rm -rf -- "$work"' EXIT
 log() { printf '[openwrt-arm64-build] %s\n' "$*"; }
 fail() { printf '[openwrt-arm64-build][ERROR] %s\n' "$*" >&2; exit 1; }
 
+wdtt_asset=wdtt-openwrt-aarch64
 for cmd in curl tar zstd sha256sum cargo rustup unzip zip readelf python3; do
     command -v "$cmd" >/dev/null 2>&1 || fail "Не найдена команда: $cmd"
 done
@@ -112,9 +113,16 @@ build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
 build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
     f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
+# ToTS и WDTToR собираются из исходников тем же тулчейном, что и ядра CSQTT:
+# так на роутер попадают ядра, собранные именно под этот ABI.
+source "$backend_dir/build-thirdparty-cores.sh"
+build_tots_core "$work/tots-openwrt"
+build_wdtt_core "$work/wdtt-core"
+
 (
     cd "$work"
-    zip -9 -X openwrt-cores.zip csqtt-client csqttr-client csqtt-219
+    zip -9 -X openwrt-cores.zip \
+        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core
     unzip -t openwrt-cores.zip
 )
 export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"

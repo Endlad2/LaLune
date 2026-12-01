@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="9013"
-    android:versionName="0.9.13"
+    android:versionCode="9018"
+    android:versionName="0.9.18"
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Сеть -->
@@ -74,6 +74,24 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="vpn_tunnel" />
+        </service>
+
+        <!-- Плитка Quick Settings: запуск последнего выбранного конфига.
+             exported=true обязателен: сервис привязывает системная панель. -->
+        <service
+            android:name="com.lalune.lalune.LaLuneTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_lalune_tile"
+            android:label="LaLune"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <!-- Android 13+: одно нажатие переключает состояние, а не
+                 открывает диалог подробностей. -->
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
         </service>
 
         <meta-data

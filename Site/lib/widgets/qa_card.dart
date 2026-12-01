@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Карточка "вопрос — ответ": иконка слева, заголовок, содержимое.
 // Используется для блоков "Как это работает?" и "Как развернуть сервер".

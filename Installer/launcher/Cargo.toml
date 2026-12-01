@@ -1,9 +1,9 @@
 [package]
 name = "lalune-installer"
-version = "0.9.13"
+version = "0.9.18"
 edition = "2021"
 description = "LaLune GUI Installer for Windows"
-license = "PolyForm-Noncommercial-1.0.0"
+license = "Apache-2.0"
 authors = ["Endlad7373 <vladut7373@gmail.com>"]
 build = "build.rs"
 

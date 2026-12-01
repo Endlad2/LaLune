@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Минимальный HTTP-сервер на Network.framework (NWListener).
 // Парсит запрос, вызывает handler, отдаёт JSON-ответ.
@@ -7,7 +7,7 @@
 import Foundation
 import Network
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 final class HttpServer {
 
     typealias Handler = (_ method: String, _ path: String, _ body: String) -> (Int, String)
@@ -131,7 +131,10 @@ final class HttpServer {
         }
 
         let (code, bodyStr) = handler(method, path, body)
-        sendResponse(conn, code: code, body: bodyStr, contentType: "application/json; charset=utf-8")
+        let contentType = path == "/vpn/incy-subscription"
+            ? "text/plain; charset=utf-8"
+            : "application/json; charset=utf-8"
+        sendResponse(conn, code: code, body: bodyStr, contentType: contentType)
     }
 
     private func sendResponse(_ conn: NWConnection, code: Int, body: String, contentType: String) {
@@ -161,6 +164,8 @@ final class HttpServer {
         case 404: return "Not Found"
         case 409: return "Conflict"
         case 500: return "Internal Server Error"
+        case 503: return "Service Unavailable"
+        case 504: return "Gateway Timeout"
         default: return "OK"
         }
     }

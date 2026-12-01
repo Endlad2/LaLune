@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Секция «Скачать»: кнопка GitHub Releases, кнопка Яндекс.Диск,
 // примечание про канал в MAX.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 // Отдельная UID позволяет маршрутизировать транспорт ядра через обычную сеть.
 use anyhow::{bail, Context, Result};
 use std::collections::HashSet;

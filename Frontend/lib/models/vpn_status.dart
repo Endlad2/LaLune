@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 
 class VpnStatus {
   final String state; // connected | disconnected | connecting | checking | disconnecting | error

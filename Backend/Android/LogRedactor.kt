@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Scrubs secrets (passwords, tokens, full configuration links) from any text
 // before it reaches logcat, the in-app log list, /logs/export, SSE or Lua.

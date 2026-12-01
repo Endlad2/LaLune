@@ -1,27 +1,33 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
-// LaLune backend для iOS 17+.
-// HTTP-сервер на 127.0.0.1:1062, NETunnelProviderManager, VK через
+// LaLune backend для iOS 16.7+.
+// HTTP-сервер на 127.0.0.1:1062, ядро CSQTT в процессе приложения, VK через
 // собственный WKWebView (VkWebViewController).
 //
 // Точка входа: Backend.shared.attach(window:).run()
 //
-// SOCKS5 слушает рандомный свободный порт (не 1080).
+// Без NetworkExtension: системный VPN поднимает приложение incy, которому мы
+// отдаём локальный SOCKS5 (TunnelSession). Порт SOCKS5 — 1080 или следующий
+// свободный.
 
 import Foundation
+#if canImport(FoundationNetworking)
+// Linux toolchains keep URLSession/URLRequest in a separate module; on iOS this
+// import is skipped and Foundation already provides them.
+import FoundationNetworking
+#endif
 import Network
-import NetworkExtension
 import UIKit
 import UserNotifications
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 public final class Backend {
 
     public static let shared = Backend()
 
     private let PORT: UInt16 = 1062
     private let HOST = "127.0.0.1"
-    private let VERSION = "0.9.13"
+    private let VERSION = "0.9.18"
     private let APP_GROUP = "group.com.lalune"
     private let TUNNEL_BUNDLE_ID = "com.lalune.lalune.tunnel"
 
@@ -63,23 +69,19 @@ public final class Backend {
     private var eventSubscribers: [UUID: (String) -> Void] = [:]
     private var httpServer: HttpServer?
     private var running = false
-    private var vpnConnected = false
-    private var vpnState = "disconnected"
     private var activeConfigId: Int64 = 0
-    private var tunnelManager: NETunnelProviderManager?
-    private var vpnStatusObserver: NSObjectProtocol?
+    /// Owns the core, the userspace stack and the incy registration.
+    private var tunnel: TunnelSession?
+    // Serialize explicit VPN mutations with a measurement's entire lifetime.
+    // Recursive because a measurement nests connect/measure/disconnect.
+    private let vpnOperation = NSRecursiveLock()
     private var smarttunnelRunning = false
     private var coreDownloading = false
     private var activeCallIds: [String] = []
 
-    /// Порт SOCKS5 (0 = не запущен).
-    private var socks5Port: UInt16 = 0
-
     private var vkWebVC: VkWebViewController?
     private var vkLoginInProgress = false
     private var vkLoginMessage = ""
-
-    private var socks5Server: Socks5Server?
 
     // ============================================================
     //  Public API
@@ -94,7 +96,7 @@ public final class Backend {
         running = true
 
         ensureDefaults()
-        observeVpnStatus()
+        _ = makeTunnel()
 
         let server = HttpServer(host: HOST, port: PORT) { [weak self] method, path, body in
             guard let self = self else { return (500, "{}") }
@@ -120,75 +122,10 @@ public final class Backend {
 
     public func stop() {
         running = false
-        stopSocks5()
+        tunnel?.stop()
+        tunnel = nil
         httpServer?.stop()
         httpServer = nil
-        if let observer = vpnStatusObserver {
-            NotificationCenter.default.removeObserver(observer)
-            vpnStatusObserver = nil
-        }
-    }
-
-    private func vpnState(for status: NEVPNStatus) -> (String, Bool) {
-        switch status {
-        case .connected:
-            return ("connected", true)
-        case .connecting, .reasserting:
-            return ("connecting", false)
-        case .disconnecting:
-            return ("disconnecting", false)
-        case .invalid, .disconnected:
-            return ("disconnected", false)
-        @unknown default:
-            return ("disconnected", false)
-        }
-    }
-
-    private func applyVpnStatus(_ status: NEVPNStatus) {
-        let mapped = vpnState(for: status)
-        vpnState = mapped.0
-        vpnConnected = mapped.1
-        if vpnState == "disconnected" {
-            activeConfigId = 0
-        }
-        emitEvent(json([
-            "type": "status",
-            "state": vpnState,
-            "connected": vpnConnected,
-            "configId": activeConfigId,
-            "ts": Int(Date().timeIntervalSince1970),
-        ]))
-    }
-
-    private func observeVpnStatus() {
-        if vpnStatusObserver == nil {
-            vpnStatusObserver = NotificationCenter.default.addObserver(
-                forName: .NEVPNStatusDidChange,
-                object: nil,
-                queue: .main
-            ) { [weak self] note in
-                guard let self = self,
-                      let conn = note.object as? NEVPNConnection else { return }
-                if let manager = self.tunnelManager, conn !== manager.connection {
-                    return
-                }
-                self.applyVpnStatus(conn.status)
-            }
-        }
-
-        NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, _ in
-            guard let self = self else { return }
-            guard let manager = managers?.first(where: { manager in
-                guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol else {
-                    return false
-                }
-                return proto.providerBundleIdentifier == self.TUNNEL_BUNDLE_ID
-            }) else {
-                return
-            }
-            self.tunnelManager = manager
-            self.applyVpnStatus(manager.connection.status)
-        }
     }
 
     // ============================================================
@@ -207,7 +144,7 @@ public final class Backend {
             case ("GET", "/ping"):
                 return (200, json(["ok": true, "version": VERSION,
                                    "os": "ios", "arch": "arm64", "uptime": 0,
-                                   "socks5Port": Int(socks5Port)]))
+                                   "socks5Port": Int(makeTunnel().snapshot().socksPort)]))
             case ("GET", "/version"):
                 return (200, json(["api": 1, "backend": VERSION,
                                    "core": CoreManager.shared.readLatest(),
@@ -265,25 +202,29 @@ public final class Backend {
                                    "totalMemMb": Int(ProcessInfo.processInfo.physicalMemory / 1024 / 1024)]))
 
             case ("POST", "/vpn/connect"):
-                return vpnConnect(body: body)
+                return withVpnOperation { vpnConnect(body: body) }
             case ("POST", "/vpn/disconnect"):
-                return vpnDisconnect()
+                return withVpnOperation { vpnDisconnect() }
+            case ("POST", "/vpn/measure"):
+                return withVpnOperation { vpnMeasure(body: body) }
             case ("GET", "/vpn/status"):
-                return (200, json([
-                    "state": vpnState,
-                    "connected": vpnConnected,
-                    "uptimeSec": 0, "configId": activeConfigId, "message": "", "since": "",
-                    "socks5Port": Int(socks5Port),
-                ]))
+                return vpnStatus()
             case ("POST", "/vpn/reconnect"):
-                _ = vpnDisconnect()
-                Thread.sleep(forTimeInterval: 0.3)
-                return vpnConnect(body: "{}")
+                return withVpnOperation {
+                    _ = vpnDisconnect()
+                    return vpnConnect(body: "{}")
+                }
             case ("GET", "/vpn/stats"):
-                return (200, json(["rxBytes": 0, "txBytes": 0,
-                                   "rxRate": 0, "txRate": 0,
-                                   "activeSessions": vpnConnected ? 1 : 0,
-                                   "socks5Port": Int(socks5Port)]))
+                return vpnStats()
+            case ("GET", "/vpn/incy"):
+                return vpnIncy(query: "")
+            case ("POST", "/vpn/incy"):
+                return vpnIncy(query: query)
+            case ("GET", "/vpn/incy-subscription"):
+                guard let contents = makeTunnel().incySubscriptionContents() else {
+                    return (503, "LaLune tunnel is not connected\n")
+                }
+                return (200, contents)
             case ("GET", "/vpn/tunconf"):
                 return (200, "{}")
 
@@ -382,23 +323,15 @@ public final class Backend {
             case ("PUT", "/smarttunnel/args"):
                 return (200, json(["ok": true]))
 
-            case ("POST", "/deploy/run"):
-                return (200, json(["stub": true, "message": "DeployManager not yet implemented"]))
-            case ("GET", "/deploy/status"):
-                return (200, json(["busy": false, "stub": true]))
-            case ("GET", "/deploy/log"):
-                return (200, json(["log": "", "stub": true]))
-            case ("POST", "/deploy/cancel"):
-                return (200, json(["stub": true]))
-            case ("GET", "/deploy/protocols"):
-                return (200, json(["protocols": [], "stub": true]))
-
             case ("GET", "/platform/capabilities"):
+                let snapshot = makeTunnel().snapshot()
                 return (200, json([
-                    "canShowWebView": true, "canRunTun": true, "canDeploy": false,
+                    "canShowWebView": true, "canRunTun": false,
                     "canAutoUpdate": false, "canSendNotifications": true,
                     "canOpenExternalUrl": true, "os": "ios", "platform": "mobile",
-                    "socks5Port": Int(socks5Port),
+                    "canSocks5": true, "requiresIncy": true,
+                    "mode": "socks5-incy",
+                    "socks5Port": Int(snapshot.socksPort),
                 ]))
             case ("POST", "/platform/open-url"):
                 if let data = body.data(using: .utf8),
@@ -425,11 +358,16 @@ public final class Backend {
                 return (200, json(["ok": true]))
 
             case ("GET", "/debug/state"):
+                let snapshot = makeTunnel().snapshot()
                 return (200, json([
                     "logCount": currentLogs().count,
                     "appDir": appDir.path,
-                    "vpnConnected": vpnConnected,
-                    "socks5Port": Int(socks5Port),
+                    "vpnConnected": snapshot.connected,
+                    "vpnState": snapshot.state,
+                    "socks5Port": Int(snapshot.socksPort),
+                    "tunnelIp": snapshot.tunnelIP,
+                    "incyOpened": snapshot.incyOpened,
+                    "callMode": snapshot.callMode,
                 ]))
             case ("POST", "/debug/echo"):
                 return (200, body)
@@ -475,7 +413,11 @@ public final class Backend {
             "captchaMode": "auto", "vkAuthMode": "vkcalls",
             "allowHashRedistribution": false, "validateVkHashes": false,
             "enableSmartTunnel": false, "showCoreLogs": false,
-            "shareVpn": false
+            "shareVpn": false,
+            // iOS-only: локальный «режим звонка» (аудиосессия .voiceChat с
+            // тихим локально сгенерированным звуком) держит ядро и SOCKS5
+            // живыми в фоне. Отключается в settings.json.
+            "iosCallMode": true
         ]
     }
 
@@ -483,7 +425,14 @@ public final class Backend {
         guard let data = try? Data(contentsOf: settingsURL),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return defaultSettings() }
-        return obj
+        // Existing installs predate the iOS-only call-mode switch; older
+        // builds stored iosFakeCall/iosBackgroundAudio instead.
+        var settings = obj
+        if settings["iosCallMode"] == nil {
+            settings["iosCallMode"] = (settings["iosBackgroundAudio"] as? Bool)
+                ?? (settings["iosFakeCall"] as? Bool) ?? true
+        }
+        return settings
     }
 
     private func loadSettingsJson() -> String {
@@ -750,219 +699,273 @@ public final class Backend {
     }
 
     // ============================================================
-    //  VPN
+    //  VPN — in-process core + userspace stack + incy
     // ============================================================
 
-    private func loadTunnelManager() -> (NETunnelProviderManager?, Error?) {
-        let sem = DispatchSemaphore(value: 0)
-        var selected: NETunnelProviderManager?
-        var loadError: Error?
+    private func withVpnOperation(_ operation: () -> (Int, String)) -> (Int, String) {
+        guard vpnOperation.try() else { return (409, err("VPN operation in progress")) }
+        defer { vpnOperation.unlock() }
+        return operation()
+    }
 
-        NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
-            defer { sem.signal() }
-            guard let self = self else { return }
-            if let error = error {
-                loadError = error
+    private func makeTunnel() -> TunnelSession {
+        if let tunnel = tunnel { return tunnel }
+        let session = TunnelSession(
+            log: { [weak self] line in self?.log(line) },
+            emit: { [weak self] event in self?.emitEvent(self?.json(event) ?? "{}") },
+            openURL: { [weak self] url in
+                guard let self = self else { return false }
+                return self.openExternalURL(url)
+            }
+        )
+        tunnel = session
+        return session
+    }
+
+    /// Opens a URL through the shared application. Must run on the main queue.
+    private func openExternalURL(_ url: URL) -> Bool {
+        // UIApplication requires the main thread; this helper is only called
+        // from the session queue or an HTTP worker, never from main.
+        guard !Thread.isMainThread else { return false }
+        let sem = DispatchSemaphore(value: 0)
+        var opened = false
+        DispatchQueue.main.async {
+            guard UIApplication.shared.canOpenURL(url) else {
+                sem.signal()
                 return
             }
-            selected = managers?.first(where: { manager in
-                guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol else {
-                    return false
-                }
-                return proto.providerBundleIdentifier == self.TUNNEL_BUNDLE_ID
-            }) ?? NETunnelProviderManager()
+            UIApplication.shared.open(url, options: [:]) { success in
+                opened = success
+                sem.signal()
+            }
         }
+        _ = sem.wait(timeout: .now() + 8)
+        return opened
+    }
 
-        if sem.wait(timeout: .now() + 10) == .timedOut {
-            return (nil, NSError(
-                domain: "LaLune.VPN", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "VPN preferences load timed out"]
-            ))
+    private struct MeasureRequest: Decodable {
+        let temporary: Bool
+        let configId: Int64?
+        let link: String?
+        let `protocol`: String?
+    }
+
+    /// HTTP-style failure of a profile lookup: keeps the status code so the
+    /// caller can answer with the same shape as the other platforms.
+    private struct ProfileError: Error {
+        let status: Int
+        let message: String
+    }
+
+    /// Resolves the profile for a connect/measure request. Never mutates the
+    /// stored selection for temporary sessions.
+    private func resolveProfile(configId: Int64?, link: String?, `protocol`: String?)
+        -> Result<([String: Any], Int64), ProfileError> {
+        if let link = link?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty {
+            guard let parsed = parseLinkForTunnel(link, protocol: `protocol`) else {
+                return .failure(ProfileError(status: 400, message: "invalid profile link"))
+            }
+            return .success((parsed, -1))
         }
-        if let error = loadError { return (nil, error) }
-        if let selected = selected {
-            tunnelManager = selected
+        if let id = configId, id > 0 {
+            guard let saved = findConfig(id: id) else {
+                return .failure(ProfileError(status: 404, message: "profile not found"))
+            }
+            return .success((saved, id))
         }
-        return (selected, nil)
+        guard let selected = readSelectedConfigJson(),
+              let config = try? JSONSerialization.jsonObject(with: Data(selected.utf8)) as? [String: Any]
+        else {
+            return .failure(ProfileError(status: 400, message: "no config selected"))
+        }
+        return .success((config, (config["id"] as? NSNumber)?.int64Value ?? 0))
+    }
+
+    /// The iOS core only understands plaintext `csqtt://`/`csqttr://` links.
+    private func parseLinkForTunnel(_ link: String, protocol name: String?) -> [String: Any]? {
+        let lower = link.lowercased()
+        let isCsqttr = lower.hasPrefix("csqttr://connect?")
+        guard isCsqttr || lower.hasPrefix("csqtt://connect?") else { return nil }
+        let prefix = isCsqttr ? "csqttr://connect?" : "csqtt://connect?"
+        let parsed = parseLink("csqtt://connect?" + link.dropFirst(prefix.count),
+                               protocol: name ?? (isCsqttr ? "CSQTTR" : "CSQTT"))
+        guard let peer = parsed["peer"] as? String,
+              let separator = peer.lastIndex(of: ":"), separator != peer.startIndex,
+              let port = UInt16(peer[peer.index(after: separator)...]), port > 0 else {
+            return nil
+        }
+        var config = parsed
+        config["id"] = NSNumber(value: -1)
+        return config
     }
 
     private func vpnConnect(body: String) -> (Int, String) {
+        let snapshot = makeTunnel().snapshot()
+        guard snapshot.state == "disconnected" || snapshot.state == "error" else {
+            return (409, err("VPN is already \(snapshot.state)"))
+        }
+        let request = (try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+            ?? [:]
+        let requestedId = (request["configId"] as? NSNumber)?.int64Value
+        switch resolveProfile(configId: requestedId, link: nil, protocol: nil) {
+        case .failure(let failure):
+            return (failure.status, err(failure.message))
+        case .success(let profile):
+            return startTunnel(config: profile.0, configId: profile.1, temporary: false)
+        }
+    }
+
+    private func startTunnel(config: [String: Any], configId: Int64,
+                             temporary: Bool) -> (Int, String) {
+        let session = makeTunnel()
         let settings = loadSettings()
-        var protocolName = settings["protocol"] as? String ?? "CSQTT"
-        var peer = settings["peer"] as? String ?? ""
-        var password = settings["password"] as? String ?? ""
-        var cfgHashes = settings["vkHashes"] as? String ?? ""
-        var requestedConfigId: Int64 = 0
-
-        if let data = body.data(using: .utf8),
-           let b = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let number = b["configId"] as? NSNumber,
-           let c = findConfig(id: number.int64Value) {
-            requestedConfigId = number.int64Value
-            protocolName = c["protocol"] as? String ?? protocolName
-            peer = c["peer"] as? String ?? peer
-            password = c["password"] as? String ?? password
-            let h = c["hashes"] as? String ?? ""
-            if !h.isEmpty { cfgHashes = h }
-        } else if let sel = readSelectedConfigJson(),
-                  let data = sel.data(using: .utf8),
-                  let c = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            requestedConfigId = (c["id"] as? NSNumber)?.int64Value ?? 0
-            protocolName = c["protocol"] as? String ?? protocolName
-            peer = c["peer"] as? String ?? peer
-            password = c["password"] as? String ?? password
-            let h = c["hashes"] as? String ?? ""
-            if !h.isEmpty { cfgHashes = h }
+        let sem = DispatchSemaphore(value: 0)
+        var result: Result<TunnelSession.StartResult, Error>?
+        session.start(config: config, settings: settings, configId: configId,
+                      temporary: temporary) { outcome in
+            result = outcome
+            sem.signal()
         }
-
-        let upperProtocol = protocolName.uppercased()
-        guard upperProtocol.hasPrefix("CSQTT") || upperProtocol.hasPrefix("CSQTTR") else {
-            return (400, err("unsupported iOS protocol: \(protocolName)"))
+        guard sem.wait(timeout: .now() + 90) == .success, let outcome = result else {
+            session.stop()
+            return (504, err("tunnel start timed out"))
         }
-        guard !peer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return (400, err("no config selected"))
+        switch outcome {
+        case .success(let started):
+            activeConfigId = configId
+            if !temporary {
+                saveSelectedConfigId(configId)
+            }
+            log("[VPN] connected, SOCKS5 port \(started.port), incy \(started.incyOpened ? "opened" : "not opened")")
+            return (200, json([
+                "ok": true, "status": "connected",
+                "socks5Port": Int(started.port),
+                "incyOpened": started.incyOpened,
+                "incyUrl": started.incyURL,
+            ]))
+        case .failure(let error):
+            let snapshot = session.snapshot()
+            return (500, err(snapshot.message.isEmpty ? error.localizedDescription : snapshot.message))
         }
-        guard !password.isEmpty else {
-            return (400, err("CSQTT password is empty"))
-        }
-        let hashes = cfgHashes.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !hashes.isEmpty else {
-            return (400, err("VK hashes are empty"))
-        }
-
-        CoreManager.shared.writeSharedSettings(
-            from: settings, protocol: protocolName, peer: peer,
-            password: password, hashes: hashes
-        )
-
-        guard CoreManager.shared.corePath(protocol: protocolName) != nil else {
-            return (400, err("unsupported iOS protocol: \(protocolName)"))
-        }
-
-        if settings["shareVpn"] as? Bool == true {
-            startSocks5()
-        }
-
-        log("[VPN] starting NETunnelProviderManager protocol=\(protocolName)")
-
-        let loaded = loadTunnelManager()
-        if let error = loaded.1 {
-            log("[VPN] load preferences failed: \(error.localizedDescription)")
-            return (500, err("load VPN preferences failed: \(error.localizedDescription)"))
-        }
-        guard let manager = loaded.0 else {
-            return (500, err("failed to create VPN manager"))
-        }
-
-        let proto = (manager.protocolConfiguration as? NETunnelProviderProtocol)
-            ?? NETunnelProviderProtocol()
-        proto.providerBundleIdentifier = TUNNEL_BUNDLE_ID
-        proto.serverAddress = peer
-        proto.disconnectOnSleep = false
-
-        manager.protocolConfiguration = proto
-        manager.localizedDescription = "LaLune"
-        manager.isEnabled = true
-        tunnelManager = manager
-
-        let saveSem = DispatchSemaphore(value: 0)
-        var saveError: Error?
-        manager.saveToPreferences { error in
-            saveError = error
-            saveSem.signal()
-        }
-        if saveSem.wait(timeout: .now() + 10) == .timedOut {
-            return (500, err("save VPN preferences timed out"))
-        }
-        if let error = saveError {
-            log("[VPN] save failed: \(error.localizedDescription)")
-            return (500, err("save VPN preferences failed: \(error.localizedDescription)"))
-        }
-
-        let reloadSem = DispatchSemaphore(value: 0)
-        var reloadError: Error?
-        manager.loadFromPreferences { error in
-            reloadError = error
-            reloadSem.signal()
-        }
-        if reloadSem.wait(timeout: .now() + 10) == .timedOut {
-            return (500, err("reload VPN preferences timed out"))
-        }
-        if let error = reloadError {
-            log("[VPN] reload failed: \(error.localizedDescription)")
-            return (500, err("reload VPN preferences failed: \(error.localizedDescription)"))
-        }
-
-        do {
-            try manager.connection.startVPNTunnel()
-        } catch {
-            log("[VPN] start failed: \(error.localizedDescription)")
-            return (500, err("start tunnel failed: \(error.localizedDescription)"))
-        }
-
-        activeConfigId = requestedConfigId
-        vpnState = "connecting"
-        vpnConnected = false
-        emitEvent(json([
-            "type": "status",
-            "state": "connecting",
-            "connected": false,
-            "configId": activeConfigId,
-            "message": "Подключение",
-            "ts": Int(Date().timeIntervalSince1970),
-        ]))
-        return (200, json(["ok": true, "status": "connecting"]))
     }
 
     private func vpnDisconnect() -> (Int, String) {
-        vpnState = "disconnecting"
-        vpnConnected = false
-        emitEvent(json([
-            "type": "status",
-            "state": "disconnecting",
-            "connected": false,
-            "configId": activeConfigId,
-            "ts": Int(Date().timeIntervalSince1970),
-        ]))
-
-        if let manager = tunnelManager {
-            manager.connection.stopVPNTunnel()
-        } else {
-            let loaded = loadTunnelManager()
-            loaded.0?.connection.stopVPNTunnel()
+        let session = makeTunnel()
+        let snapshot = session.snapshot()
+        guard snapshot.state != "disconnected" else {
+            activeConfigId = 0
+            return (200, json(["ok": true]))
         }
-
-        stopSocks5()
+        let sem = DispatchSemaphore(value: 0)
+        session.stop { sem.signal() }
+        guard sem.wait(timeout: .now() + 20) == .success else {
+            log("[VPN] disconnect timed out")
+            return (504, err("VPN did not disconnect"))
+        }
+        activeConfigId = 0
         log("[VPN] disconnect")
         return (200, json(["ok": true]))
     }
 
-    // ============================================================
-    //  SOCKS5 (раздача VPN) — рандомный порт
-    // ============================================================
+    private func vpnStatus() -> (Int, String) {
+        let snapshot = makeTunnel().snapshot()
+        return (200, json([
+            "state": snapshot.state,
+            "phase": snapshot.phase,
+            "connected": snapshot.connected,
+            "uptimeSec": 0,
+            "configId": snapshot.configId,
+            "message": snapshot.message,
+            "since": "",
+            "socks5Port": Int(snapshot.socksPort),
+            "tunnelIp": snapshot.tunnelIP,
+            "incyOpened": snapshot.incyOpened,
+            "callMode": snapshot.callMode,
+            "platform": "ios",
+            "mode": "socks5-incy",
+        ]))
+    }
 
-    private func startSocks5() {
-        if socks5Server != nil {
-            log("[PROXY] already running")
-            return
+    private func vpnStats() -> (Int, String) {
+        let snapshot = makeTunnel().snapshot()
+        return (200, json([
+            "rxBytes": Int(snapshot.rxBytes), "txBytes": Int(snapshot.txBytes),
+            "rxRate": 0, "txRate": 0,
+            "activeSessions": snapshot.activeConnections,
+            "socks5Port": Int(snapshot.socksPort),
+        ]))
+    }
+
+    private func vpnIncy(query: String) -> (Int, String) {
+        let template = queryValue(query, "template")
+        let (opened, url) = makeTunnel().reapplyIncy(template: template)
+        return (200, json([
+            "opened": opened,
+            "url": url,
+            "hint": opened ? "" : "Установите incy и повторите, либо импортируйте SOCKS5 127.0.0.1:\(makeTunnel().snapshot().socksPort) вручную",
+        ]))
+    }
+
+    private func vpnMeasure(body: String) -> (Int, String) {
+        guard let request = try? JSONDecoder().decode(MeasureRequest.self, from: Data(body.utf8)) else {
+            return (400, err("bad measurement request"))
         }
-        let server = Socks5Server(port: 0) { [weak self] line in
-            self?.log(line)
+        let session = makeTunnel()
+        if !request.temporary {
+            let snapshot = session.snapshot()
+            guard snapshot.connected, request.configId == snapshot.configId else {
+                return (409, err("requested VPN profile is not connected"))
+            }
+            return measureLatency(session)
         }
-        do {
-            let port = try server.start()
-            socks5Server = server
-            socks5Port = port
-            log("[PROXY] SOCKS5 listening on 0.0.0.0:\(port)")
-        } catch {
-            log("[PROXY] failed to start: \(error.localizedDescription)")
+        let current = session.snapshot()
+        guard current.state == "disconnected" || current.state == "error" else {
+            return (409, err("VPN is not disconnected"))
+        }
+        let profile: [String: Any]
+        let id: Int64
+        switch resolveProfile(configId: request.configId, link: request.link,
+                              protocol: request.protocol) {
+        case .failure(let failure):
+            return (failure.status, err(failure.message))
+        case .success(let value):
+            profile = value.0
+            id = value.1
+        }
+        let started = startTunnel(config: profile, configId: id, temporary: true)
+        guard started.0 == 200 else {
+            _ = vpnDisconnect()
+            return started
+        }
+        let measured = measureLatency(session)
+        _ = vpnDisconnect()
+        activeConfigId = current.configId
+        return measured
+    }
+
+    private func measureLatency(_ session: TunnelSession) -> (Int, String) {
+        let sem = DispatchSemaphore(value: 0)
+        var result: Result<Int, Error>?
+        session.measure { outcome in
+            result = outcome
+            sem.signal()
+        }
+        guard sem.wait(timeout: .now() + 12) == .success, let outcome = result else {
+            return (504, err("tunnel latency probe timed out"))
+        }
+        switch outcome {
+        case .success(let ms):
+            return (200, json(["latencyMs": ms]))
+        case .failure(let error):
+            return (504, err(error.localizedDescription))
         }
     }
 
-    private func stopSocks5() {
-        socks5Server?.stop()
-        socks5Server = nil
-        socks5Port = 0
+    private func saveSelectedConfigId(_ id: Int64) {
+        guard id > 0 else { return }
+        let shared = UserDefaults(suiteName: APP_GROUP)
+        shared?.set(NSNumber(value: id), forKey: "configId")
+        shared?.synchronize()
     }
 
     // ============================================================

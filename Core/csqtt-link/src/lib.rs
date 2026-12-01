@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! # csqtt-link
 //!
 //! Cross-platform Rust crate for parsing and decrypting `csqtt://` links.

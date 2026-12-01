@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // LaLune backend для OpenWRT (armsr/armv8).
 //
@@ -20,6 +20,7 @@ mod panel;
 mod settings;
 mod socks5;
 mod state;
+mod tots;
 mod vk;
 mod vpn;
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Ядро CSQTT на OpenWRT.
 //
@@ -39,13 +39,27 @@ pub fn core_asset_name() -> &'static str {
 pub fn supported_protocols() -> Vec<serde_json::Value> {
     use crate::bundled_cores::{available, Core};
     let bundled = available();
-    Core::ALL.into_iter().filter(|core| bundled || *core == Core::Csqtt)
+    // Показываем ядро, если оно реально есть в архиве (или на флеше); CSQTT
+    // доступен всегда, потому что его можно скачать.
+    Core::ALL
+        .into_iter()
+        .filter(|core| core.bundled() || *core == Core::Csqtt)
         .map(|core| serde_json::json!({
             "id": core.id(),
-            "displayName": core.id(),
-            "repo": if core == Core::Csqttr { "Endlad2/csqttr-core" } else { "Endlad2/csqtt-core" },
+            "displayName": match core {
+                Core::Wdtt => "WDTToR (WDTT)",
+                _ => core.id(),
+            },
+            "repo": match core {
+                Core::Csqttr => "Endlad2/csqttr-core",
+                Core::Wdtt => "Endlad2/wdtt-rslib",
+                _ => "Endlad2/csqtt-core",
+            },
             "realtime": true,
-            "description": "VK Calls, TURN и WRAP",
+            "description": match core {
+                Core::Wdtt => "WireGuard поверх TURN/DTLS, совместим с сервером WDTT",
+                _ => "VK Calls, TURN и WRAP",
+            },
             "coreAsset": if bundled { core.filename() } else { core_asset_name() },
             "bundled": bundled,
         })).collect()
@@ -358,14 +372,69 @@ fn vk_bootstrap(token: &str) -> String {
     format!("VK_JS_BOOTSTRAP:{}\n", base64::engine::general_purpose::STANDARD.encode(json.to_string()))
 }
 
+pub fn effective_workers(settings: &crate::settings::Settings) -> i32 {
+    select_workers(settings, || {
+        let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+        available_memory_kib(&meminfo)
+    })
+}
+
+fn available_memory_kib(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find_map(|line| line.strip_prefix("MemAvailable:"))?;
+    let mut fields = line.split_whitespace();
+    let value = fields.next()?.parse().ok()?;
+    // Linux labels these KiB values as kB.
+    (fields.next() == Some("kB")).then_some(value)
+}
+
+fn select_workers(
+    settings: &crate::settings::Settings,
+    available_kib: impl FnOnce() -> Option<u64>,
+) -> i32 {
+    use crate::settings::{MAX_WORKERS, MIN_WORKERS};
+    if !settings.auto_workers {
+        return settings.workers.clamp(MIN_WORKERS, MAX_WORKERS);
+    }
+    let Some(kib) = available_kib() else {
+        log::warn!("[CORE] не удалось определить доступную ОЗУ: используем {MIN_WORKERS} воркер");
+        return MIN_WORKERS;
+    };
+    // Keep the fractional part for the strict >100 and >49 comparisons: KiB / 1024 / 1.9.
+    workers_for_estimate(kib.saturating_mul(10))
+}
+
+const ESTIMATE_DIVISOR: u64 = 1024 * 19;
+
+fn workers_for_estimate(scaled: u64) -> i32 {
+    if scaled > 100 * ESTIMATE_DIVISOR {
+        100
+    } else if scaled >= 70 * ESTIMATE_DIVISOR {
+        70
+    } else if scaled > 49 * ESTIMATE_DIVISOR {
+        50
+    } else {
+        let estimate = (scaled / ESTIMATE_DIVISOR) as i32;
+        ((estimate - 5).div_euclid(10) * 10).max(crate::settings::MIN_WORKERS)
+    }
+}
+
 /// Сборка аргументов ядра CSQTT для OpenWRT.
 pub fn build_args(
     config: &crate::config::ConfigItem,
     settings: &crate::settings::Settings,
     listen_port: u16,
+    workers: i32,
 ) -> Vec<String> {
     use crate::bundled_cores::{available, Core};
     let kind = Core::parse(&config.protocol).unwrap_or(Core::Csqtt);
+
+    // ToTS и WDTToR — самостоятельные ядра со своим набором флагов.
+    if kind == Core::Tots {
+        return build_tots_args(config, settings);
+    }
+    if kind == Core::Wdtt {
+        return build_wdtt_args(config, settings);
+    }
     // Fallback: если в конфиге хешей нет — берём из settings.vk_hashes.
     let source_hashes = if config.hashes.trim().is_empty() {
         settings.vk_hashes.as_str()
@@ -397,16 +466,6 @@ pub fn build_args(
     } else {
         settings.vk_auth_mode.as_str()
     };
-
-    let mut workers = settings.workers.clamp(
-        crate::settings::MIN_WORKERS,
-        crate::settings::MAX_WORKERS,
-    );
-    // Роутеры с малой памятью (напр. 64 МБ): много воркеров приводят к OOM и гибели netifd.
-    if low_memory() && workers > LOW_MEMORY_MAX_WORKERS {
-        log::warn!("[CORE] мало ОЗУ: воркеры {workers} -> {LOW_MEMORY_MAX_WORKERS}");
-        workers = LOW_MEMORY_MAX_WORKERS;
-    }
 
     let mut args: Vec<String> = vec![
         "--peer".into(), config.peer.clone(),
@@ -448,6 +507,184 @@ pub fn build_args(
     }
     if settings.allow_hash_redistribution && (kind == Core::Legacy || (!available() && kind == Core::Csqtt)) {
         args.push("--allow-hash-redistribution".into());
+    }
+    args
+}
+
+/// Аргументы ядра WDTToR для OpenWRT.
+///
+/// На роутере есть root, поэтому TUN создаёт само ядро (без --no-tun и без
+/// пакетного режима). Пароль передаётся флагом, хеши — либо из конфига
+/// (ручной режим), либо из settings.vk_hashes (АвтоAPI).
+fn build_wdtt_args(
+    config: &crate::config::ConfigItem,
+    settings: &crate::settings::Settings,
+) -> Vec<String> {
+    let mut workers = settings.wdtt_workers.clamp(9, 108);
+    workers = (workers / 9) * 9;
+    if workers < 9 {
+        workers = 9;
+    }
+
+    let source_hashes = if config.hashes.trim().is_empty() {
+        settings.vk_hashes.as_str()
+    } else {
+        config.hashes.as_str()
+    };
+    let normalized = source_hashes.replace([' ', '\t', '\n', '\r'], ",");
+    let hashes: Vec<String> = normalized
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let obfs = if settings.wdtt_obfs == "video" {
+        "video"
+    } else {
+        "audio"
+    };
+    let vk_auth_mode = if settings.vk_auth_mode == "legacy" {
+        "legacy"
+    } else {
+        "vkcalls"
+    };
+
+    let mut args: Vec<String> = vec![
+        "--peer".into(),
+        config.peer.clone(),
+        "--password".into(),
+        config.password.clone(),
+        "--workers".into(),
+        workers.to_string(),
+        "--obfs".into(),
+        obfs.into(),
+        "--vk-auth-mode".into(),
+        vk_auth_mode.into(),
+        "--listen".into(),
+        format!("127.0.0.1:{}", settings.wdtt_local_port),
+        "--events".into(),
+        "--log-level".into(),
+        "info".into(),
+    ];
+    if !hashes.is_empty() {
+        args.push("--vk".into());
+        args.push(hashes.join(","));
+    }
+    if !settings.wdtt_device_id.trim().is_empty() {
+        args.push("--device-id".into());
+        args.push(settings.wdtt_device_id.trim().into());
+    }
+    args
+}
+
+/// Аргументы ядра ToTS для OpenWRT.
+///
+/// Ядро получает те же флаги, что и на десктопе: разобранный `tots://` URI
+/// раскладывается на явные параметры, а `provider_data` собирается из конфига
+/// с учётом включённых провайдеров и ручных данных.
+fn build_tots_args(
+    config: &crate::config::ConfigItem,
+    settings: &crate::settings::Settings,
+) -> Vec<String> {
+    let parsed = match crate::tots::parse_uri(&config.raw_link) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            log::error!("[ToTS] не удалось разобрать ссылку: {error:#}");
+            return Vec::new();
+        }
+    };
+
+    let mut provider_data = parsed.provider_data.clone();
+    for (name, enabled) in [
+        ("vk", settings.tots_vk_enabled),
+        ("jazz", settings.tots_jazz_enabled),
+        ("ya-docs", settings.tots_ya_docs_enabled),
+        ("mail-docs", settings.tots_mail_docs_enabled),
+        ("cups", settings.tots_cups_enabled),
+    ] {
+        if !enabled {
+            provider_data.remove(name);
+        }
+    }
+
+    if settings.tots_vk_enabled && !settings.tots_vk_call_links.trim().is_empty() {
+        let links = crate::tots::vk_call_links(&settings.tots_vk_call_links);
+        if !links.is_empty() {
+            let mut vk = provider_data
+                .get("vk")
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            vk.insert("vk_call_links".into(), serde_json::json!(links));
+            provider_data.insert("vk".into(), serde_json::Value::Object(vk));
+        }
+    }
+
+    for (name, raw, enabled) in [
+        ("jazz", settings.tots_jazz_data.as_str(), settings.tots_jazz_enabled),
+        ("ya-docs", settings.tots_ya_docs_data.as_str(), settings.tots_ya_docs_enabled),
+        ("mail-docs", settings.tots_mail_docs_data.as_str(), settings.tots_mail_docs_enabled),
+        ("cups", settings.tots_cups_data.as_str(), settings.tots_cups_enabled),
+    ] {
+        if enabled {
+            if let Some(value) = crate::tots::parse_json_object(raw) {
+                provider_data.insert(name.into(), value);
+            }
+        }
+    }
+
+    if settings.tots_jazz_enabled {
+        if let Some(jazz) = provider_data.get_mut("jazz") {
+            if let Some(object) = jazz.as_object_mut() {
+                if !settings.tots_jazz_room_name.trim().is_empty() {
+                    object.insert(
+                        "name".into(),
+                        serde_json::Value::String(settings.tots_jazz_room_name.trim().into()),
+                    );
+                }
+            }
+        }
+    }
+
+    let workers = settings.tots_workers.clamp(1, 256) as usize;
+    let provider = if provider_data.contains_key(&parsed.provider) {
+        parsed.provider.clone()
+    } else {
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups"]
+            .into_iter()
+            .find(|name| provider_data.contains_key(*name))
+            .unwrap_or("vk")
+            .to_string()
+    };
+
+    let percentages = crate::tots::normalize_percentages(&[
+        ("vk", settings.tots_vk_enabled, settings.tots_vk_percent, provider_data.contains_key("vk")),
+        ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, provider_data.contains_key("jazz")),
+        ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, provider_data.contains_key("ya-docs")),
+        ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, provider_data.contains_key("mail-docs")),
+        ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, provider_data.contains_key("cups")),
+    ]);
+
+    let mut args: Vec<String> = vec![
+        "--peer".into(), parsed.peer,
+        "--webrtc-port".into(), parsed.webrtc_port.to_string(),
+        "--turn-port".into(), parsed.turn_port.to_string(),
+        "--password".into(), parsed.password,
+        "--device-id".into(), parsed.device_id,
+        "--provider".into(), provider,
+        "--provider-data".into(), serde_json::Value::Object(provider_data).to_string(),
+        "--n".into(), workers.to_string(),
+        "--mtu".into(), settings.tots_mtu.clamp(576, 1400).to_string(),
+        // Интерфейс создаёт само ядро: на роутере есть root и /dev/net/tun.
+        "--tun-name".into(), crate::vpn::TOTS_TUN_NAME.into(),
+        "--tun-default-route".into(),
+    ];
+    if let Some(pct) = percentages {
+        args.push("--workers_percent".into());
+        args.push(pct.to_string());
+    }
+    if settings.tots_relay_only {
+        args.push("--relay-only".into());
     }
     args
 }
@@ -497,6 +734,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn auto_workers_follow_available_memory_tiers() {
+        let settings = crate::settings::Settings { auto_workers: true, ..Default::default() };
+        assert_eq!(workers_for_estimate(49 * ESTIMATE_DIVISOR), 40);
+        for (kib, expected) in [
+            (0, 1),
+            (20 * 1024, 1),
+            (29_184, 10), // estimate = 15
+            (68_095, 20), // just below 35
+            (68_096, 30),
+            (87_552, 40), // estimate = 45
+            (95_334, 40), // just below 49
+            (95_335, 50), // just above 49
+            (97_279, 50),
+            (95 * 1024, 50), // estimate = 50
+            (136_191, 50),
+            (133 * 1024, 70), // estimate = 70
+            (190 * 1024, 70), // estimate = 100
+            (190 * 1024 + 1, 100),
+            (u64::MAX, 100),
+        ] {
+            assert_eq!(select_workers(&settings, || Some(kib)), expected, "{kib} KiB");
+        }
+        assert_eq!(select_workers(&settings, || None), crate::settings::MIN_WORKERS);
+    }
+
+    #[test]
+    fn manual_workers_bypass_ram_detection_and_reach_the_core() {
+        let settings = crate::settings::Settings { workers: 95, ..Default::default() };
+        let workers = select_workers(&settings, || panic!("manual mode must not read memory"));
+        assert_eq!(workers, 95);
+        let args = build_args(&crate::config::ConfigItem::default(), &settings, 52230, workers);
+        assert!(args.windows(2).any(|pair| pair[0] == "-n" && pair[1] == "95"));
+    }
+
+    #[test]
+    fn meminfo_uses_available_kib_not_total_or_free_memory() {
+        assert_eq!(available_memory_kib("MemTotal: 262144 kB\nMemFree: 12000 kB\nMemAvailable: 97280 kB\n"), Some(97280));
+        assert_eq!(available_memory_kib("MemTotal: 262144 kB\nMemFree: 12000 kB\n"), None);
+        assert_eq!(available_memory_kib("MemAvailable: invalid kB\n"), None);
+    }
+
+    #[test]
     fn captcha_bootstrap_and_partial_hash_do_not_reach_history() {
         assert_eq!(hide_control_payloads("CAPTCHA_SOLVE|rjs|https://example.test|credential"),
             "[CAPTCHA] Ядро запросило решение капчи");
@@ -518,7 +797,7 @@ mod tests {
             validate_vk_hashes: true,
             ..Default::default()
         };
-        let args = build_args(&config, &settings, 52230);
+        let args = build_args(&config, &settings, 52230, effective_workers(&settings));
         for omitted in ["--password", "fixture-password", "--token", "--allow-hash-redistribution", "--validate-vk-hashes"] {
             assert!(!args.iter().any(|arg| arg == omitted));
         }
@@ -547,26 +826,10 @@ mod tests {
                 protocol: protocol.into(),
                 ..Default::default()
             };
-            let args = build_args(&config, &settings, 52230);
+            let args = build_args(&config, &settings, 52230, effective_workers(&settings));
             let device = args.windows(2).find(|pair| pair[0] == "--device-id");
             assert_eq!(device.map(|pair| pair[1].as_str()),
                 (protocol == "CSQTT 2.1.9").then_some("fixture-device"));
         }
     }
-}
-
-/// Максимум воркеров на роутере с малой памятью.
-pub const LOW_MEMORY_MAX_WORKERS: i32 = 6;
-
-/// true, если на роутере меньше 192 МБ ОЗУ (по /proc/meminfo).
-pub fn low_memory() -> bool {
-    std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find(|line| line.starts_with("MemTotal:"))
-                .and_then(|line| line.split_whitespace().nth(1))
-                .and_then(|kb| kb.parse::<u64>().ok())
-        })
-        .is_some_and(|kb| kb < 192 * 1024)
 }

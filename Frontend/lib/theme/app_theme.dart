@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Новогодняя палитра: хвойный зелёный + снежный белый + красный акцент.
 // Стеклянные поверхности намеренно полупрозрачные: фактический blur

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Короткий читаемый лог: превращает поток сырых строк backend/ядра в
 // несколько понятных фраз. Шум (сотни строк TURN/DTLS на подключение)

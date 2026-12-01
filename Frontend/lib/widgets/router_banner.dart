@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Глобальный зелёный баннер «Подключено к роутеру X».
 // Показывается пока activeRouter != null, исчезает при disconnect().

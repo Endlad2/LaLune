@@ -58,5 +58,5 @@ SSE подписка (`SseClient`) — на `/events`. Основные типы
 - `log` — строка лога
 - `status` — `{connected: bool}` (VPN)
 - `progress` — `{kind, percent}` (скачивание ядра, VK-токен)
-- `event` — именованные (`tun_ready`, `deploy_done`)
+- `event` — именованные события (`tun_ready`)
 - `error` — `{message}`

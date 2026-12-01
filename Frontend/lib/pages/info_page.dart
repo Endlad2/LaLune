@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 
 import 'dart:math' as math;
 
@@ -12,6 +12,7 @@ import '../models/update_info.dart';
 import '../state/providers.dart';
 import '../theme/assets.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/ios_socks_notice.dart';
 import '../widgets/toast.dart';
 
 class InfoPage extends ConsumerStatefulWidget {
@@ -240,6 +241,29 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                 _kv('LaLune', '@Endlad7373'),
                 _linkRow('Telegram-канал проекта', 't.me/endlad_new', _channelUrl,
                     icon: Icons.telegram),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 4),
+                  child: Text('И все участники LaLune & ToTS team'),
+                ),
+              ]),
+              const SizedBox(height: 18),
+
+              _block('Лицензии', [
+                _kv('LaLune', 'Apache 2.0'),
+                _kv('ToTS', 'Apache 2.0'),
+                _kv('CSQTT / CSQTTR', 'PolyForm Noncommercial 1.0.0'),
+                _kv('Шрифт Nunito', 'SIL OFL 1.1'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    'Код LaLune распространяется по Apache 2.0. Шрифт и протоколы '
+                    'лицензированы отдельно — полные тексты в NOTICE и LICENSES/.',
+                    style: TextStyle(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: Colors.white.withOpacity(0.55)),
+                  ),
+                ),
               ]),
               const SizedBox(height: 18),
 
@@ -258,20 +282,28 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _showMaxQrDialog,
-                    icon: const Icon(Icons.qr_code_2, size: 16),
-                    label: const Text('Показать QR для канала MAX'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withOpacity(0.2)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _showMaxQrDialog,
+                        icon: const Icon(Icons.qr_code_2, size: 16),
+                        label: const Text('Показать QR для канала MAX'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: BorderSide(
+                              color: Colors.white.withOpacity(0.2)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
                     ),
-                  ),
+                    if (isIosPlatform) ...[
+                      const SizedBox(width: 8),
+                      const IosSocksNoticeIcon(),
+                    ],
+                  ],
                 ),
               ]),
             ],

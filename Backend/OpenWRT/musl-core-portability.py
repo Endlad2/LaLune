@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 """Patch pinned CSQTT/CSQTTR Rust clients for current libc musl bindings.
 
 libc 0.2.189 changed the musl recvmmsg/sendmmsg flags argument to c_uint

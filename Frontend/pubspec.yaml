@@ -1,6 +1,6 @@
 name: lalune
 description: LaLune — native Flutter client for CSQTT VPN
-version: 0.9.13
+version: 0.9.18
 publish_to: 'none'
 
 environment:
@@ -77,6 +77,10 @@ flutter:
     - assets/
     - assets/icons/
     - assets/openwrt/
+    # Лицензия шрифта должна распространяться вместе с самим шрифтом (OFL 1.1).
+    # Сами .ttf попадают в бандл через раздел fonts ниже, поэтому здесь только
+    # текст лицензии, а не копия шрифтов.
+    - assets/fonts/OFL.txt
 
   shaders:
     - shaders/glass_modal.frag

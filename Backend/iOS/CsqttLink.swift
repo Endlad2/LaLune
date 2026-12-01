@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Swift-обёртка над Core/csqtt-link (staticlib).
 //
@@ -7,7 +7,7 @@
 
 import Foundation
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 enum CsqttLink {
     struct Info {
         let host: String

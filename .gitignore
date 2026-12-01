@@ -16,10 +16,20 @@ target/
 *.rs.bk
 Cargo.lock.bak
 
+# ---------- Локальные инструменты проверки iOS ----------
+# Swift-тулчейн, кеши компилятора и скретч-каталоги для офлайн-проверок.
+.swift-tools/
+.scratch/
+Frontend/.dart_tool-sdk/
+
 # ---------- Flutter / Dart ----------
 Frontend/.dart_tool/
 Frontend/.flutter-plugins
 Frontend/.flutter-plugins-dependencies
+# Сайт собирается тем же Flutter; артефакты локального analyze/pub get.
+Site/.dart_tool/
+Site/.flutter-plugins
+Site/.flutter-plugins-dependencies
 Frontend/.packages
 Frontend/build/
 Frontend/.pub-cache/
@@ -106,3 +116,9 @@ la-lune/
 # Вложения ассистента
 .codex-attachments/
 Installer/launcher/Backend-Windows.zip
+
+# Артефакты офлайн-тестов iOS-транспорта.
+Backend/iOS/Tests/.build-transport/
+
+# Встраиваемый VK token fetcher (генерируется Core/TokenFetcher/build.sh).
+Backend/Desktop/assets/*.gz

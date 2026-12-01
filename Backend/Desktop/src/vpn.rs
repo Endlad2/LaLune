@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // VPN: TUN-интерфейс, UDP-мост к ядру, маршруты, DNS, bypass.
 // отправляют трафик на локальный SOCKS-прокси через tun2socks-подобный мост.
@@ -22,6 +22,12 @@ use std::time::Duration;
 use crate::events::{Event, EventBus};
 
 pub const CORE_LISTEN_PORT: u16 = 1080;
+/// CSQTT/CSQTTR TUN interface created by LaLune itself.
+pub const CSQTT_TUN_NAME: &str = "csqtt0";
+/// ToTS creates and owns its own TUN interface.
+pub const TOTS_TUN_NAME: &str = "tots0";
+/// WDTToR creates and owns its own TUN interface.
+pub const WDTT_TUN_NAME: &str = "wdtt0";
 pub const TUN_MTU: u16 = 1400;
 pub const DEFAULT_TUN_IP: &str = "10.66.67.12";
 pub const DEFAULT_DNS: &str = "8.8.8.8,8.8.4.4";
@@ -133,6 +139,10 @@ pub struct VpnRuntime {
     /// PID и адрес сервера ядра: нужны macOS, чтобы трафик самого ядра шёл мимо TUN.
     pub core_pid: std::sync::atomic::AtomicU32,
     pub core_peer: Mutex<String>,
+    /// Интерфейс, которым владеет ядро (ToTS, WDTToR). Пусто, когда TUN
+    /// создаёт сама LaLune (CSQTT): тогда адрес берётся из `tun_conf`.
+    pub core_tun_name: Mutex<String>,
+    pub lifecycle: tokio::sync::Mutex<()>,
     pub operation: tokio::sync::Mutex<()>,
     pub watchdog: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -166,6 +176,7 @@ impl VpnRuntime {
             physical_gateway: Arc::new(Mutex::new(String::new())),
             phase: Arc::new(RwLock::new("disconnected".into())),
             phase_message: Arc::new(RwLock::new(String::new())),
+            core_tun_name: Mutex::new(String::new()),
 
             #[cfg(target_os = "windows")]
             wintun: crate::wintun::new_shared_session(),
@@ -181,6 +192,7 @@ impl VpnRuntime {
             handle: Mutex::new(None),
             core_pid: std::sync::atomic::AtomicU32::new(0),
             core_peer: Mutex::new(String::new()),
+            lifecycle: tokio::sync::Mutex::new(()),
             operation: tokio::sync::Mutex::new(()),
             watchdog: Mutex::new(None),
         }
@@ -425,6 +437,96 @@ fn remove_windows_bypass(prefix: &str) {
         .output();
 }
 
+/// Bind the interface so a bypass route cannot send the probe out over the
+/// physical network. ToTS owns its interface and lets the OS pick its source.
+pub fn latency_socket(runtime: &VpnRuntime, source: Option<Ipv4Addr>) -> Result<tokio::net::TcpSocket> {
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    #[cfg(target_os = "linux")]
+    {
+        let _ = runtime;
+        use std::os::fd::AsRawFd;
+        let name = if source.is_some() {
+            CSQTT_TUN_NAME.to_string()
+        } else {
+            runtime.core_tun_name.lock().clone()
+        };
+        if name.is_empty() {
+            return Err(anyhow::anyhow!("no active tunnel interface"));
+        }
+        let name = std::ffi::CString::new(name)?.into_bytes_with_nul();
+        let result = unsafe {
+            libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_BINDTODEVICE,
+                name.as_ptr().cast(), name.len() as libc::socklen_t)
+        };
+        if result != 0 { return Err(std::io::Error::last_os_error().into()); }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // CSQTT's interface name comes from the session; ToTS creates its
+        // own adapter, so its well-known name is used instead.
+        let name = if source.is_some() {
+            runtime.handle.lock().as_ref().map(|h| h.interface.clone())
+                .ok_or_else(|| anyhow::anyhow!("no active tunnel interface"))?
+        } else {
+            runtime.core_tun_name.lock().clone()
+        };
+        if name.is_empty() {
+            return Err(anyhow::anyhow!("no active tunnel interface"));
+        }
+        let name = std::ffi::CString::new(name)?;
+        let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+        if index == 0 { return Err(std::io::Error::last_os_error().into()); }
+        let result = unsafe {
+            libc::setsockopt(socket.as_raw_fd(), libc::IPPROTO_IP, libc::IP_BOUND_IF,
+                (&index as *const u32).cast(), std::mem::size_of::<u32>() as libc::socklen_t)
+        };
+        if result != 0 { return Err(std::io::Error::last_os_error().into()); }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::io::AsRawSocket;
+        #[link(name = "iphlpapi")]
+        extern "system" {
+            fn ConvertInterfaceAliasToLuid(alias: *const u16, luid: *mut u64) -> u32;
+            fn ConvertInterfaceLuidToIndex(luid: *const u64, index: *mut u32) -> u32;
+        }
+        #[link(name = "ws2_32")]
+        extern "system" {
+            fn setsockopt(socket: usize, level: i32, optname: i32, value: *const u8, len: i32) -> i32;
+            fn WSAGetLastError() -> i32;
+        }
+        let _ = runtime;
+        let alias_name = if source.is_some() {
+            crate::wintun::WINTUN_ADAPTER_NAME.to_string()
+        } else {
+            runtime.core_tun_name.lock().clone()
+        };
+        if alias_name.is_empty() {
+            return Err(anyhow::anyhow!("no active tunnel interface"));
+        }
+        let alias: Vec<u16> = alias_name.encode_utf16().chain([0]).collect();
+        let mut luid = 0;
+        let mut index = 0;
+        let result = unsafe { ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut luid) };
+        if result != 0 { return Err(std::io::Error::from_raw_os_error(result as i32).into()); }
+        let result = unsafe { ConvertInterfaceLuidToIndex(&luid, &mut index) };
+        if result != 0 { return Err(std::io::Error::from_raw_os_error(result as i32).into()); }
+        // IP_UNICAST_IF takes the interface index in network byte order.
+        let index = index.to_be_bytes();
+        if unsafe { setsockopt(socket.as_raw_socket() as usize, 0, 31, index.as_ptr(), 4) } != 0 {
+            return Err(std::io::Error::from_raw_os_error(unsafe { WSAGetLastError() }).into());
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    anyhow::bail!("tunnel-bound latency probes are unavailable");
+
+    if let Some(source) = source {
+        socket.bind(std::net::SocketAddr::new(source.into(), 0))?;
+    }
+    Ok(socket)
+}
+
 pub fn tunnel_ipv4(runtime: &VpnRuntime) -> Result<Ipv4Addr> {
     let conf = runtime.tun_conf.lock().clone()
         .ok_or_else(|| anyhow::anyhow!("tunnel parameters are not ready"))?;
@@ -478,7 +580,7 @@ pub fn ensure_proxy_route(runtime: &VpnRuntime, target: IpAddr, events: &EventBu
         let output = Command::new("ip")
             .args([
                 "-4", "route", "replace", &prefix,
-                "dev", "csqtt0",
+                "dev", CSQTT_TUN_NAME,
                 "src", &source.to_string(),
             ])
             .output()
@@ -827,7 +929,7 @@ fn start_tun_linux(
 ) -> Result<()> {
     let bypass = runtime.bypass_routes.lock().clone();
     let session = crate::linux_tun::Session::start(
-        "csqtt0",
+        CSQTT_TUN_NAME,
         &tun_ip,
         &tun_dns,
         TUN_MTU,
@@ -968,6 +1070,74 @@ pub fn parse_stats(line: &str) -> Option<(i32, f64)> {
         .unwrap_or(0.0);
 
     Some((active, traffic))
+}
+
+/// Признак готовности ядра WDTToR: событие `__WDTT_EVENT__|READY|` либо
+/// строка лога «туннель готов».
+///
+/// Ядро поднимает WireGuard и TUN само, поэтому ждать «Активных: N» бессмысленно:
+/// этот счётчик у WDTToR относится к сессиям, а не к трафику.
+pub fn is_wdtt_ready(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("__WDTT_EVENT__|READY|")
+        || trimmed.contains("[READY] туннель готов")
+        || trimmed.contains("туннель работает")
+}
+
+/// Разбирает статистику из событий WDTToR.
+///
+/// Ядро печатает `__WDTT_EVENT__|STATS|{"active":9,"bytes_up":...,"bytes_down":...}`
+/// и лог `[СТАТИСТИКА] активных: N | отправлено: X МБ | получено: Y МБ`.
+pub fn parse_wdtt_stats(line: &str) -> Option<(i32, u64, u64)> {
+    if let Some(rest) = line.trim().strip_prefix("__WDTT_EVENT__|STATS|") {
+        let value: serde_json::Value = serde_json::from_str(rest).ok()?;
+        let active = value.get("active")?.as_i64()? as i32;
+        let up = value.get("bytes_up").and_then(|v| v.as_u64()).unwrap_or(0);
+        let down = value.get("bytes_down").and_then(|v| v.as_u64()).unwrap_or(0);
+        return Some((active, up, down));
+    }
+
+    if !line.contains("активных:") {
+        return None;
+    }
+    let idx = line.find("активных:")?;
+    let after = line[idx + "активных:".len()..].trim_start();
+    let end = after
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(after.len());
+    if end == 0 {
+        return None;
+    }
+    let active: i32 = after[..end].parse().ok()?;
+
+    let mb = |label: &str| -> u64 {
+        line.find(label)
+            .and_then(|i| {
+                let tail = line[i + label.len()..].trim_start();
+                let end = tail
+                    .find(|c: char| !c.is_ascii_digit() && c != '.')
+                    .unwrap_or(tail.len());
+                tail[..end].parse::<f64>().ok()
+            })
+            .map(|v| (v * 1024.0 * 1024.0) as u64)
+            .unwrap_or(0)
+    };
+    Some((active, mb("отправлено:"), mb("получено:")))
+}
+
+/// Готовит метрики WDTToR для UI: воркеры = число активных сессий.
+pub fn wdtt_metrics(active: i32, up: u64, down: u64) -> TotsMetrics {
+    TotsMetrics {
+        rx_bytes: down,
+        tx_bytes: up,
+        workers: active.max(0) as u64,
+        workers_target: active.max(0) as u64,
+        workers_vk: active.max(0) as u64,
+        workers_jazz: 0,
+        workers_ya_docs: 0,
+        workers_mail_docs: 0,
+        workers_cups: 0,
+    }
 }
 
 fn tracing_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -1161,5 +1331,45 @@ mod tots_log_tests {
         let line = "ToTS Windows full-tunnel connected workers=10 workers_target=10";
         assert!(is_tots_tun_connected(line));
         assert_eq!(parse_tots_worker_status(line), Some((10, 10)));
+    }
+}
+
+#[cfg(test)]
+mod wdtt_log_tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_wdtt_ready_event() {
+        assert!(is_wdtt_ready("__WDTT_EVENT__|READY|"));
+        assert!(is_wdtt_ready("[2026-11-27T19:36:18Z INFO  wdtt_rslib::session] [ВОРКЕР #1] [READY] туннель готов"));
+        assert!(!is_wdtt_ready("__WDTT_EVENT__|STARTED|{\"workers\":9}"));
+        assert!(!is_wdtt_ready("[СЕССИЯ #1] TURN 90.156.236.71:19302"));
+    }
+
+    #[test]
+    fn parses_wdtt_stats_event() {
+        let line = r#"__WDTT_EVENT__|STATS|{"active":9,"bytes_up":1234,"bytes_down":5678}"#;
+        assert_eq!(parse_wdtt_stats(line), Some((9, 1234, 5678)));
+        // A malformed payload must not panic or produce bogus numbers.
+        assert_eq!(parse_wdtt_stats("__WDTT_EVENT__|STATS|not json"), None);
+        assert_eq!(parse_wdtt_stats("__WDTT_EVENT__|STATS|{}"), None);
+    }
+
+    #[test]
+    fn parses_wdtt_stats_log_line() {
+        let line = "[СТАТИСТИКА] активных: 9 | отправлено: 1.50 МБ | получено: 2.25 МБ";
+        let (active, up, down) = parse_wdtt_stats(line).expect("stats");
+        assert_eq!(active, 9);
+        assert_eq!(up, (1.5 * 1024.0 * 1024.0) as u64);
+        assert_eq!(down, (2.25 * 1024.0 * 1024.0) as u64);
+    }
+
+    #[test]
+    fn wdtt_metrics_report_active_workers() {
+        let metrics = wdtt_metrics(9, 1000, 2000);
+        assert_eq!(metrics.workers, 9);
+        assert_eq!(metrics.workers_target, 9);
+        assert_eq!(metrics.tx_bytes, 1000);
+        assert_eq!(metrics.rx_bytes, 2000);
     }
 }

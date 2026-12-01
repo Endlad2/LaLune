@@ -2,9 +2,9 @@
 
 <img src="https://count.owenewans.org/Endlad2/LaLune?theme=moebooru&notitle" alt="count" />
 
-Кроссплатформенный VPN-клиент для протокола **CSQTT**. Единый Flutter UI,
+Кроссплатформенный VPN-клиент для протоколов **CSQTT** & **ToTS**. Единый Flutter UI,
 платформенные бэкенды на Rust / Kotlin / Swift, поддержка десктопа,
-мобильных устройств и OpenWRT-роутеров.
+мобильных устройств и роутеров OpenWRT / KeeneticOS.
 
 ## Что это
 
@@ -21,8 +21,9 @@ VK Calls, TURN используется для обхода NAT, WRAP — для
 | Linux | ✅ | Flutter + Rust (axum) + TUN | `client-linux-x86_64` |
 | macOS | 🧪 | Flutter + Rust (axum) + utun + DMG installer | `client-macos-x86_64` |
 | Android | ✅ | Flutter + Kotlin + VpnService | `libclient-android-*.so` |
-| iOS 17+ | ✅ | Flutter + Swift + NetworkExtension | `csqtt-core` (static lib) |
+| iOS 16.7+ | ✅ | Flutter + Swift + userspace SOCKS5 (incy) | `csqtt-core` (static lib) |
 | OpenWRT | ✅ | Rust (axum) + `lalune0` + policy routing | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 |
+| KeeneticOS | ✅ | Rust (axum) + Entware (OPKG) + `lalune0` | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 |
 
 ## Быстрая установка
 
@@ -72,6 +73,18 @@ wget -O - https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwr
 Мобильный и desktop-клиенты продолжают управлять тем же API на TCP/1062.
 CSQTT, CSQTTR и CSQTT 2.1.9 уже встроены в backend.
 
+### KeeneticOS (KN-3012 Speedster, Hopper, Giga, Titan, Viva, Ultra)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/feature/keenetic-openwrt-router-support/Installer/keenetic.sh | sh
+```
+
+Что делает: определяет архитектуру процессора (MIPS `ramips` для KN-3012 Speedster, ARM для Titan/Ultra),
+проверяет модули Entware, загружает оптимизированный бинарник, создает сервис автозапуска `/opt/etc/init.d/S99lalune`
+и запускает автономный веб-интерфейс на порту `http://192.168.1.1:1062/panel`.
+Подробное руководство (включая настройку моделей без USB во внутреннюю память): [README-KEENETIC.md](Installer/README-KEENETIC.md).
+
+
 ### Android
 
 Скачай `LaLune-Android.apk` из [Releases](https://github.com/Endlad2/LaLune/releases)
@@ -80,8 +93,19 @@ CSQTT, CSQTTR и CSQTT 2.1.9 уже встроены в backend.
 ### iOS
 
 Скачай `.ipa` из [Releases](https://github.com/Endlad2/LaLune/releases) и
-поставь через AltStore / Scarlet / Sideloadly.
-Требуется iOS 17.0+.
+поставь через AltStore / Scarlet / Sideloadly. Требуется iOS 16.7+.
+
+Системного туннеля в приложении нет (для него нужен Apple Developer): LaLune
+запускает ядро CSQTT внутри себя, поднимает локальный SOCKS5 и регистрирует
+его в приложении **incy**, которое и поднимает VPN. Нужен установленный incy
+и хотя бы один его ручной запуск — подробности в приложении по кнопке «!»
+рядом со сканером QR.
+
+Чтобы iOS не приостанавливала процесс в фоне, приложение включает «режим
+звонка»: аудиосессия `.playAndRecord`/`.voiceChat` с открытым входом и
+локально сгенерированным почти беззвучным сигналом «собеседника» (громкость
+0). Микрофон используется только для того, чтобы система считала сессию
+звонком; запись не сохраняется и никуда не отправляется.
 
 ## Архитектура
 
@@ -90,11 +114,10 @@ LaLune/
 ├── Backend/                 — платформенные HTTP-демоны
 │   ├── Desktop/             — Rust (axum + tun) для Windows/Linux
 │   ├── Android/             — Kotlin (ServerSocket + VpnService)
-│   ├── iOS/                 — Swift (Network.framework + NETunnelProvider)
+│   ├── iOS/                 — Swift (ядро в процессе + userspace SOCKS5 для incy)
 │   └── OpenWRT/             — Rust (axum + tun), bind 0.0.0.0:1062
 ├── Core/                    — вспомогательное
-│   ├── DeployManager/       — SSH-деплой ядер (Rust)
-│   ├── LaLuneTokenFetcher/  — Playwright-геттер VK-токена (.NET)
+│   ├── TokenFetcher/        — геттер VK-токена (Go + playwright-go)
 │   └── LaLuneTokenFetcherAndroid.java
 ├── Frontend/                — Flutter UI (общий для всех платформ)
 │   └── lib/
@@ -256,7 +279,7 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 | −`build-desktop-windows` | `python build.py --ci --target windows` |
 | −`build-desktop-openwrt` | `Backend/OpenWRT/build.sh` через OpenWRT SDK |
 | −`build-android` | `flutter build apk --debug` |
-| −`build-token-fetcher` | `build_token_grabber.py` для Win/Linux |
+| −`build-token-fetcher` | `build_token_grabber.py` → Go-фетчер (встраивается в desktop-бэкенды) |
 | −`create-release` | Собирает артефакты и публикует Release |
 ⚙
 
@@ -264,16 +287,32 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 
 ## Лицензия
 
-**PolyForm Noncommercial License 1.0.0**
+**Код LaLune — Apache License 2.0** (см. `LICENSE` и `LICENSES/Apache-2.0.txt`).
 
-Проект является строго некоммерческим исследовательским инструментом.
-Любая продажа, перепродажа, интеграция в платные сервисы или извлечение
-прибыли на базе данного кода запрещены.
+Исключения перечислены в `NOTICE`:
+
+| Компонент | Лицензия |
+|---|---|
+| LaLune (весь код репозитория) | Apache 2.0 |
+| Шрифт Nunito (`Assets/fonts/`) | SIL Open Font License 1.1 |
+| CSQTT и CSQTTR (`Core/csqtt-link/`, `Core/csqtt_decode.lua`, `Core/SmartTunnel.lua`) | PolyForm Noncommercial 1.0.0 |
+| ToTS | Apache 2.0 |
+
+Тексты лицензий лежат в `LICENSES/`:
+
+- `LICENSES/Apache-2.0.txt`
+- `LICENSES/OFL-1.1.txt` — Nunito
+- `LICENSES/PolyForm-Noncommercial-1.0.0.txt` — CSQTT/CSQTTR
+
+Код протокола CSQTT/CSQTTR лицензирован только для некоммерческого
+использования; для коммерческого нужно отдельное разрешение его авторов.
+Остальная часть LaLune, включая ToTS, — Apache 2.0.
 
 Ядро CSQTT: [github.com/Endlad2/csqtt-core](https://github.com/Endlad2/csqtt-core)
 
 ## Авторы
 
-- **LaLune** — [@Endlad7373](https://github.com/Endlad2)
+- **LaLune** — [@Endlad7373](https://github.com/Endlad2) & **LaLune Team**
 - **CSQTT** — [@amurcanov](https://github.com/amurcanov)
+  
 

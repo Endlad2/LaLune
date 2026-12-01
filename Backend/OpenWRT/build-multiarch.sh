@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 #
 # Universal OpenWRT backend build for the architectures that are NOT covered by
 # the dedicated SDK scripts (build.sh = aarch64, build-ramips.sh = mipsel):
@@ -41,6 +41,7 @@ case "$abi" in
     i386)    rust_target=i686-unknown-linux-musl;       zig_target=x86-linux-musl;      zig_flags="-mcpu=pentium4";            patch_atomics=0; build_std=0; qemu="qemu-i386";   elf_class=ELF32; elf_data="little endian"; elf_machine="Intel 80386" ;;
     armv7)   rust_target=armv7-unknown-linux-musleabihf; zig_target=arm-linux-musleabihf; zig_flags="-mcpu=cortex_a9";         patch_atomics=0; build_std=0; qemu="qemu-arm";    elf_class=ELF32; elf_data="little endian"; elf_machine="ARM" ;;
     armv5)   rust_target=armv5te-unknown-linux-musleabi; zig_target=arm-linux-musleabi;   zig_flags="-mcpu=arm926ej_s";        patch_atomics=1; build_std=0; qemu="qemu-arm";    elf_class=ELF32; elf_data="little endian"; elf_machine="ARM" ;;
+    # WDTToR выпускается только под musl x86_64/aarch64/armv7.
     mips)    rust_target=mips-unknown-linux-musl;       zig_target=mips-linux-musl;     zig_flags="-mcpu=mips32r2 -msoft-float"; patch_atomics=1; build_std=1; qemu="qemu-mips";  elf_class=ELF32; elf_data="big endian";    elf_machine="MIPS" ;;
     riscv64) rust_target=riscv64gc-unknown-linux-musl;  zig_target=riscv64-linux-musl;  zig_flags="";                          patch_atomics=0; build_std=0; qemu="qemu-riscv64"; elf_class=ELF64; elf_data="little endian"; elf_machine="RISC-V" ;;
     *) fail "unknown abi '$abi'" ;;
@@ -203,9 +204,16 @@ build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
 build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
     f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
+# ToTS и WDTToR собираются из исходников тем же тулчейном (zig + build-std),
+# что и ядра CSQTT.
+source "$backend_dir/build-thirdparty-cores.sh"
+build_tots_core "$work/tots-openwrt"
+build_wdtt_core "$work/wdtt-core"
+
 (
     cd "$work"
-    zip -9 -X openwrt-cores.zip csqtt-client csqttr-client csqtt-219
+    zip -9 -X openwrt-cores.zip \
+        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core
     unzip -t openwrt-cores.zip
 )
 export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"
@@ -245,7 +253,9 @@ assert ping.get("ok") and ping.get("platform") == "openwrt", ping
 protocols = json.load(open(home + "/protocols.json"))
 ids = sorted(p["id"] for p in protocols)
 assert all(p.get("bundled") for p in protocols), protocols
-assert ids == ["CSQTT", "CSQTT 2.1.9", "CSQTTR"], ids
+# Все пять ядер собираются из исходников для каждого ABI.
+expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])
+assert ids == expected, (ids, expected)
 print("smoke OK:", ping.get("arch"), ids)
 PY
 cleanup_smoke

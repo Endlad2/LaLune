@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 
 use anyhow::{bail, Context, Result};
 use std::fs::OpenOptions;
@@ -14,22 +14,31 @@ pub enum Core {
     Csqtt,
     Csqttr,
     Legacy,
+    /// ToTS — multi-provider транспорт (VK, Jazz, Ya Docs, Mail Docs, Cups).
+    Tots,
+    /// WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS).
+    Wdtt,
 }
 
 impl Core {
-    pub const ALL: [Self; 3] = [Self::Csqtt, Self::Csqttr, Self::Legacy];
+    pub const ALL: [Self; 5] =
+        [Self::Csqtt, Self::Csqttr, Self::Legacy, Self::Tots, Self::Wdtt];
 
     pub fn parse(id: &str) -> Option<Self> {
         match id.trim().to_ascii_uppercase().as_str() {
             "CSQTT" | "CSQTT 2.5.1" => Some(Self::Csqtt),
             "CSQTTR" | "CSQTTR 2.5.2" => Some(Self::Csqttr),
             "CSQTT 2.1.9" => Some(Self::Legacy),
+            "TOTS" => Some(Self::Tots),
+            "WDTTOR" | "WDTT" | "WDTTO" => Some(Self::Wdtt),
             _ => None,
         }
     }
 
     pub fn supported(id: &str) -> Option<Self> {
-        Self::parse(id).filter(|core| *core == Self::Csqtt || available())
+        // Каждый протокол доступен ровно тогда, когда его ядро есть на
+        // устройстве: вшито в архив или залито в LEAN_DIR.
+        Self::parse(id).filter(|core| core.bundled())
     }
 
     pub fn id(self) -> &'static str {
@@ -37,6 +46,8 @@ impl Core {
             Self::Csqtt => "CSQTT",
             Self::Csqttr => "CSQTTR",
             Self::Legacy => "CSQTT 2.1.9",
+            Self::Tots => "ToTS",
+            Self::Wdtt => "WDTToR",
         }
     }
 
@@ -45,16 +56,49 @@ impl Core {
             Self::Csqtt => "csqtt-client",
             Self::Csqttr => "csqttr-client",
             Self::Legacy => "csqtt-219",
+            Self::Tots => "tots-openwrt",
+            Self::Wdtt => "wdtt-core",
         }
     }
 
     pub fn password_env(self) -> bool {
+        // ToTS и WDTToR получают пароль флагом --password, а не через окружение.
         self == Self::Csqttr || (self == Self::Csqtt && available())
     }
 }
 
 /// Каталог, куда приложение заливает ядра для лёгкой сборки без вшитого архива.
 pub const LEAN_DIR: &str = "/usr/lib/lalune-run";
+
+impl Core {
+    /// Есть ли это ядро в вшитом архиве или на флеше.
+    ///
+    /// Общий `available()` отвечает на вопрос «есть ли хоть одно ядро», а
+    /// список протоколов должен показывать только те, что реально запустятся.
+    /// Все пять ядер собираются из исходников для каждого ABI, поэтому в
+    /// обычной сборке доступны все.
+    pub fn bundled(self) -> bool {
+        let Some(bytes) = BUNDLE else {
+            return Path::new(LEAN_DIR).join(self.filename()).is_file();
+        };
+        let _ = bytes;
+        bundled_entries().iter().any(|name| name == self.filename())
+    }
+}
+
+/// Имена файлов внутри вшитого архива (читаются один раз).
+fn bundled_entries() -> &'static [String] {
+    static ENTRIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        let Some(bytes) = BUNDLE else {
+            return Vec::new();
+        };
+        match zip::ZipArchive::new(Cursor::new(bytes)) {
+            Ok(archive) => archive.file_names().map(str::to_string).collect(),
+            Err(_) => Vec::new(),
+        }
+    })
+}
 
 pub fn available() -> bool {
     BUNDLE.is_some()
@@ -176,5 +220,43 @@ mod tests {
         }
         assert!(copy_core(b"bad zip", Core::Csqtt, &mut Vec::new()).is_err());
         assert!(Core::parse("../core").is_none());
+    }
+}
+
+#[cfg(test)]
+mod bundled_tests {
+    use super::*;
+
+    /// Проверяет, что список протоколов отражает содержимое вшитого архива.
+    ///
+    /// Тест осмысленен только в сборке с LALUNE_OPENWRT_CORES: без архива
+    /// BUNDLE пуст, и проверять нечего.
+    #[test]
+    fn all_five_cores_are_bundled() {
+        if BUNDLE.is_none() {
+            return;
+        }
+        for core in Core::ALL {
+            assert!(
+                core.bundled(),
+                "ядро {} отсутствует в архиве",
+                core.filename()
+            );
+            assert_eq!(
+                Core::supported(core.id()),
+                Some(core),
+                "протокол {} должен поддерживаться",
+                core.id()
+            );
+        }
+        assert_eq!(Core::ALL.len(), 5);
+        assert_eq!(Core::parse("ToTS"), Some(Core::Tots));
+        assert_eq!(Core::parse("WDTToR"), Some(Core::Wdtt));
+    }
+
+    #[test]
+    fn unknown_protocols_are_rejected() {
+        assert_eq!(Core::parse("OLCRTC"), None);
+        assert_eq!(Core::supported("OLCRTC"), None);
     }
 }

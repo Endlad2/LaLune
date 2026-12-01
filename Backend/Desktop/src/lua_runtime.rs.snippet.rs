@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // ФРАГМЕНТ: замени метод `decode_csqtt_link` в Backend/Desktop/src/lua_runtime.rs
 // на этот. Причина: E0597 "guard does not live long enough" — временный

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Windows runner: запускает LaLuneManager.exe (Rust backend) от админа
 // перед стартом UI, ловит закрытие окна и останавливает бэкенд.

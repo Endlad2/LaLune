@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Linux runner: запускает LaLuneManager перед стартом UI.
 // Остановка бэкенда — в my_application.cc (хук на GApplication::shutdown).

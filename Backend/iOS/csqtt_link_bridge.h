@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Мост к Core/csqtt-link (staticlib) для iOS.
 // Линкуется в LaLuneTunnel extension.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 # One-command macOS installer. Downloads every required artifact first,
 # then mounts the DMG and installs the app into /Applications.
 

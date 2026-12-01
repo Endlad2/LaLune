@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 // Local, opt-in frame measurements for device profiling. No profile data is sent.
 import 'dart:async';
 import 'dart:convert';

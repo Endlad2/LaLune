@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Собственный WKWebView-контроллер для OAuth-авторизации ВК на iOS.
 //
@@ -23,7 +23,7 @@
 import UIKit
 import WebKit
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 final class VkWebViewController: UIViewController, WKNavigationDelegate {
 
     // MARK: - Constants

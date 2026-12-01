@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // SceneDelegate — создаёт окно и FlutterViewController,
 // только ПОСЛЕ этого запускает Backend.
@@ -10,7 +10,7 @@
 import UIKit
 import Flutter
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?

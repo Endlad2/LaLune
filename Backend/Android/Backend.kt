@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // LaLune backend для Android.
 //
@@ -54,7 +54,7 @@ class Backend(private val context: Context) {
         // next to the original app (1062) without a bind conflict.
         const val LALUNE_TEST_PORT = 1064
         const val HOST = "127.0.0.1"
-        const val VERSION = "0.9.13"
+        const val VERSION = "0.9.18"
 
         /** Single source of truth for the loopback API port of a package. */
         fun portFor(packageName: String): Int = when {
@@ -103,6 +103,11 @@ class Backend(private val context: Context) {
     @Volatile private var lastTx = 0L
 
     @Volatile private var running = false
+    private val vpnLifecycle = java.util.concurrent.locks.ReentrantLock()
+    // Read and written under vpnLifecycle. A timed-out STOP cannot be allowed
+    // to tear down a subsequent ordinary connection.
+    private var temporaryCleanupPending = false
+    @Volatile private var temporaryMeasurement = false
     @Volatile private var vpnConnected = false
     @Volatile private var vpnState = "disconnected"
     @Volatile private var vpnMessage = ""
@@ -204,7 +209,7 @@ class Backend(private val context: Context) {
                 logFn = { line -> addLog(line) },
                 logsFn = { logs.toList() },
                 vkTokenFn = { readVkToken() },
-                vpnRunningFn = { vpnConnected },
+                vpnRunningFn = { vpnConnected && !temporaryMeasurement },
             ).also { it.init() }
         } catch (e: Exception) {
             Log.e(TAG, "[LUA] init failed: ${e.message}", e)
@@ -359,7 +364,8 @@ class Backend(private val context: Context) {
 
     private fun statusText(code: Int): String = when (code) {
         200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"
-        404 -> "Not Found"; 409 -> "Conflict"; 500 -> "Internal Server Error"
+        403 -> "Forbidden"; 404 -> "Not Found"; 409 -> "Conflict"
+        500 -> "Internal Server Error"; 504 -> "Gateway Timeout"
         else -> "OK"
     }
 
@@ -489,15 +495,16 @@ class Backend(private val context: Context) {
                     "totalMemMb" to 0
                 )
 
-                path == "/vpn/connect" && method == "POST" -> vpnConnect(body)
-                path == "/vpn/disconnect" && method == "POST" -> vpnDisconnect()
+                path == "/vpn/connect" && method == "POST" -> withVpnLifecycle { vpnConnect(body) }
+                path == "/vpn/disconnect" && method == "POST" -> withVpnLifecycle(allowCleanup = true) { vpnDisconnect() }
+                path == "/vpn/measure" && method == "POST" -> withVpnLifecycle { vpnMeasure(body) }
                 path == "/vpn/status" && method == "GET" -> 200 to jsonOk(
                     "state" to vpnState,
                     "connected" to vpnConnected, "uptimeSec" to 0,
                     "configId" to LaLuneVpnService.snapshotConfigId, "message" to vpnMessage, "since" to "",
                     "socks5Port" to socks5Port
                 )
-                path == "/vpn/reconnect" && method == "POST" -> {
+                path == "/vpn/reconnect" && method == "POST" -> withVpnLifecycle {
                     vpnDisconnect(); Thread.sleep(300); vpnConnect("{}")
                 }
                 path == "/vpn/stats" && method == "GET" -> {
@@ -627,17 +634,8 @@ class Backend(private val context: Context) {
                 path == "/smarttunnel/args" && method == "GET" -> 200 to "[]"
                 path == "/smarttunnel/args" && method == "PUT" -> 200 to jsonOk("ok" to true)
 
-                path == "/deploy/run" && method == "POST" ->
-                    200 to jsonOk("stub" to true, "message" to "DeployManager not yet implemented")
-                path == "/deploy/status" && method == "GET" ->
-                    200 to jsonOk("busy" to false, "stub" to true)
-                path == "/deploy/log" && method == "GET" -> 200 to jsonOk("log" to "", "stub" to true)
-                path == "/deploy/cancel" && method == "POST" -> 200 to jsonOk("stub" to true)
-                path == "/deploy/protocols" && method == "GET" ->
-                    200 to jsonOk("protocols" to JSONArray(), "stub" to true)
-
                 path == "/platform/capabilities" && method == "GET" -> 200 to jsonOk(
-                    "canShowWebView" to true, "canRunTun" to true, "canDeploy" to false,
+                    "canShowWebView" to true, "canRunTun" to true,
                     "canAutoUpdate" to false, "canSendNotifications" to true,
                     "canOpenExternalUrl" to true,
                     "os" to "android", "platform" to "mobile",
@@ -716,6 +714,14 @@ class Backend(private val context: Context) {
             put("realtime", true)
             put("description", "Multi-provider ToTS tunnel")
             put("coreAsset", coreManager?.getCoreName(PROTO_TOTS) ?: "")
+        })
+        put(JSONObject().apply {
+            put("id", CoreManager.PROTO_WDTT)
+            put("displayName", "WDTToR (WDTT)")
+            put("repo", "Endlad2/wdtt-rslib")
+            put("realtime", true)
+            put("description", "WireGuard поверх TURN/DTLS, совместим с сервером WDTT")
+            put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_WDTT) ?: "")
         })
     }
 
@@ -838,6 +844,16 @@ class Backend(private val context: Context) {
                     "shareVpn", "showCoreLogs"
                 )))
                 put("linkPlaceholder", "tots://eyJ2ZXJzaW9uIjoxLC4uLn0")
+            }
+        } else if (upper == CoreManager.PROTO_WDTT.uppercase()) {
+            JSONObject().apply {
+                put("protocol", CoreManager.PROTO_WDTT)
+                put("keys", JSONArray(listOf(
+                    "wdttWorkers", "wdttObfs", "wdttVkAuthMode", "wdttLocalPort",
+                    "wdttDeviceId", "autoApiWorkers", "vkAuthMode",
+                    "shareVpn", "showCoreLogs"
+                )))
+                put("linkPlaceholder", "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2")
             }
         } else {
             JSONObject().apply {
@@ -1019,6 +1035,7 @@ class Backend(private val context: Context) {
         put("totsMailDocsData", "")
         put("totsCupsData", "")
         put("enableSmartTunnel", false)
+        put(LaLuneVpnService.SETTING_AUTO_SLEEP, true)
         put("showCoreLogs", false)
         put("shareVpn", false)
     }
@@ -1026,6 +1043,8 @@ class Backend(private val context: Context) {
     private fun loadSettings(): JSONObject = try {
         val settings = if (settingsFile.exists()) JSONObject(settingsFile.readText()) else defaultSettings()
         settings.put("deviceId", ensureDeviceId())
+        val sleepKey = LaLuneVpnService.SETTING_AUTO_SLEEP
+        settings.put(sleepKey, settings.optBoolean(sleepKey, true))
         settings
     } catch (_: Exception) { defaultSettings().put("deviceId", ensureDeviceId()) }
 
@@ -1041,13 +1060,30 @@ class Backend(private val context: Context) {
             s.put(key, s.optInt(key, if (key == "totsVkPercent") 100 else 0).coerceIn(0, 100))
         }
         if (s.optString("totsVkAuthMode", "manual") != "autoApi") s.put("totsVkAuthMode", "manual")
+        // WDTToR: воркеры кратны 9 (одна группа), обфускация audio/video,
+        // режим хешей manual/autoApi.
+        val wdttWorkers = s.optInt("wdttWorkers", 9).coerceIn(9, 108)
+        s.put("wdttWorkers", (wdttWorkers / 9) * 9)
+        if (s.optString("wdttObfs", "audio") !in setOf("audio", "video")) {
+            s.put("wdttObfs", "audio")
+        }
+        if (s.optString("wdttVkAuthMode", "manual") != "autoApi") {
+            s.put("wdttVkAuthMode", "manual")
+        }
+        s.put("wdttLocalPort", s.optInt("wdttLocalPort", 9000).coerceIn(1024, 65535))
+        s.put("wdttDeviceId", s.optString("wdttDeviceId", "").trim())
         val authMode = s.optString("authMode", "manual")
         if (authMode !in setOf("manual", "autoApi", "autoVk", "externalHashes")) {
             s.put("authMode", "manual")
         }
         s.put("externalHashesUrl", s.optString("externalHashesUrl", "").trim())
         s.put("deviceId", ensureDeviceId())
-        try { settingsFile.writeText(s.toString()) } catch (_: Exception) {}
+        val sleepKey = LaLuneVpnService.SETTING_AUTO_SLEEP
+        s.put(sleepKey, s.optBoolean(sleepKey, true))
+        try {
+            settingsFile.writeText(s.toString())
+            context.sendBroadcast(Intent(LaLuneVpnService.ACTION_SETTINGS_CHANGED).setPackage(context.packageName))
+        } catch (_: Exception) {}
     }
 
     private fun replaceSettings(body: String): Pair<Int, String> = try {
@@ -1190,7 +1226,7 @@ class Backend(private val context: Context) {
 
     private fun normalizeConfigLink(rawLink: String, selectedProtocol: String): Pair<String, String> {
         val trimmed = rawLink.trim()
-        val schemes = listOf("csqtt://", "csqttr://", "tots://")
+        val schemes = listOf("csqtt://", "csqttr://", "tots://", "wdtt://")
         val match = schemes.mapNotNull { scheme ->
             val index = trimmed.indexOf(scheme, ignoreCase = true)
             if (index >= 0) index to scheme else null
@@ -1204,6 +1240,8 @@ class Backend(private val context: Context) {
             "csqtt 2.5.1" -> PROTO_CSQTT_251
             "csqttr" -> CoreManager.PROTO_CSQTTR
             "tots" -> PROTO_TOTS
+            // Подпись «WDTToR (WDTT)» в нижнем регистре — «wdttor (wdtt)».
+            "wdttor", "wdttor (wdtt)", "wdtt", "wdtto" -> CoreManager.PROTO_WDTT
             else -> null
         }
 
@@ -1214,6 +1252,7 @@ class Backend(private val context: Context) {
         val effectiveProtocol = explicitProtocol ?: when {
             normalizedScheme == "csqttr://" -> CoreManager.PROTO_CSQTTR
             normalizedScheme == "tots://" -> PROTO_TOTS
+            normalizedScheme == "wdtt://" -> CoreManager.PROTO_WDTT
             isOpaqueCsqtt && selectedProtocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> PROTO_CSQTT_251
             else -> selectedProtocol
         }
@@ -1230,6 +1269,9 @@ class Backend(private val context: Context) {
         val lower = normalizedLink.trim().lowercase(Locale.ROOT)
         if (lower.startsWith("tots://")) {
             return parseTots(normalizedLink)
+        }
+        if (lower.startsWith("wdtt://")) {
+            return parseWdtt(normalizedLink)
         }
         return parseCsqtt(normalizedLink, effectiveProtocol).apply {
             when {
@@ -1264,6 +1306,40 @@ class Backend(private val context: Context) {
             put("name", "ToTS · $peer")
             put("rawLink", link)
             put("totsConfig", cfg)
+        }
+    }
+
+    /**
+     * Разбирает wdtt:// ссылку: host:dtls:wg:local:password:hashes.
+     *
+     * Пароль не содержит ':', поэтому split с ограничением 6 безопасен; хеши
+     * разделены запятыми и уходят в поле hashes как есть.
+     */
+    private fun parseWdtt(link: String): JSONObject {
+        require(link.startsWith("wdtt://", ignoreCase = true)) { "invalid WDTToR URI" }
+        val body = link.substringAfter("://").trim()
+        require(body.isNotEmpty()) { "empty WDTToR payload" }
+
+        val parts = body.split(":", limit = 6)
+        require(parts.size >= 5) {
+            "WDTToR link needs host:dtls:wg:local:password:hashes"
+        }
+        val host = parts[0].trim()
+        require(host.isNotEmpty()) { "WDTToR link has no server address" }
+        val dtlsPort = parts[1].trim()
+        val password = parts[4].trim()
+        require(password.isNotEmpty()) { "WDTToR link has no connection password" }
+        val hashes = if (parts.size >= 6) parts[5].trim() else ""
+
+        val peer = if (dtlsPort.isEmpty()) host else "$host:$dtlsPort"
+        return JSONObject().apply {
+            put("protocol", CoreManager.PROTO_WDTT)
+            put("peer", peer)
+            put("password", password)
+            put("hashes", hashes)
+            put("name", "WDTToR · $host")
+            // Ядро умеет разбирать ссылку само, поэтому сохраняем её целиком.
+            put("rawLink", link)
         }
     }
 
@@ -1371,13 +1447,95 @@ class Backend(private val context: Context) {
         return out
     }
 
-    private fun vpnConnect(body: String): Pair<Int, String> {
+    private inline fun withVpnLifecycle(
+        allowCleanup: Boolean = false,
+        run: () -> Pair<Int, String>,
+    ): Pair<Int, String> {
+        if (!vpnLifecycle.tryLock()) return 409 to jsonErr("VPN operation in progress")
+        try {
+            if (temporaryCleanupPending) {
+                if (LaLuneVpnService.snapshotConfigId == 0L) {
+                    temporaryCleanupPending = false
+                    temporaryMeasurement = false
+                } else if (!allowCleanup) return 409 to jsonErr("temporary VPN has not disconnected")
+            }
+            return run()
+        } finally {
+            vpnLifecycle.unlock()
+        }
+    }
+
+    private fun vpnMeasure(body: String): Pair<Int, String> {
+        val request = try { JSONObject(body) } catch (_: Exception) {
+            return 400 to jsonErr("invalid measurement request")
+        }
+        val temporary = request.opt("temporary") as? Boolean
+            ?: return 400 to jsonErr("missing temporary flag")
+        val id = request.optLong("configId", 0)
+        if (!temporary) {
+            if (id <= 0 || !LaLuneVpnService.snapshotConnected || LaLuneVpnService.snapshotConfigId != id) {
+                return 409 to jsonErr("requested VPN profile is not connected")
+            }
+            return probeVpnLatency(id)
+        }
+        if (vpnState !in listOf("disconnected", "error") || LaLuneVpnService.snapshotConnected ||
+            LaLuneVpnService.snapshotConfigId != 0L) return 409 to jsonErr("VPN is not disconnected")
+        // Do not start a permission Activity from a time-limited measurement;
+        // a late result could start a VPN after the temporary session ends.
+        if (VpnService.prepare(context) != null) {
+            return 403 to jsonErr("Сначала разрешите VPN обычным подключением")
+        }
+        val link = request.optString("link", "")
+        val profile = when {
+            id > 0 && link.isEmpty() -> findConfig(id) ?: return 404 to jsonErr("profile not found")
+            id == 0L && link.isNotEmpty() -> try {
+                parseLink(link, request.optString("protocol", PROTO_CSQTT)).put("id", -1)
+            } catch (_: Exception) { return 400 to jsonErr("invalid profile link") }
+            else -> return 400 to jsonErr("provide a profile id or link")
+        }
+        val profileId = profile.getLong("id")
+        temporaryMeasurement = true
+        val outcome = try {
+            val start = vpnConnect("{}", profile)
+            if (start.first != 200) start else {
+                val deadline = android.os.SystemClock.elapsedRealtime() + 95_000
+                while (android.os.SystemClock.elapsedRealtime() < deadline && vpnState != "error" &&
+                    LaLuneVpnService.snapshotConfigId == profileId && !LaLuneVpnService.snapshotConnected) {
+                    Thread.sleep(150)
+                }
+                if (LaLuneVpnService.snapshotConnected && LaLuneVpnService.snapshotConfigId == profileId) {
+                    probeVpnLatency(profileId)
+                } else 504 to jsonErr("temporary VPN did not become ready")
+            }
+        } finally {
+            // The temporary START has already been submitted; never release the
+            // lifecycle guard while the service is still using this profile.
+            temporaryCleanupPending = LaLuneVpnService.snapshotConfigId != 0L
+            vpnDisconnect(sendStop = temporaryCleanupPending, temporary = true)
+            val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+            while (LaLuneVpnService.snapshotConfigId != 0L && android.os.SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(50)
+            }
+            temporaryCleanupPending = LaLuneVpnService.snapshotConfigId != 0L
+            temporaryMeasurement = temporaryCleanupPending
+        }
+        return if (!temporaryCleanupPending) outcome
+        else 409 to jsonErr("temporary VPN has not disconnected")
+    }
+
+    private fun probeVpnLatency(id: Long): Pair<Int, String> {
+        val latency = LaLuneVpnService.probeTunnelLatency(id)
+            ?: return 504 to jsonErr("tunnel latency probe did not respond")
+        return 200 to jsonOk("latencyMs" to latency)
+    }
+
+    private fun vpnConnect(body: String, temporaryProfile: JSONObject? = null): Pair<Int, String> {
         // A new connection attempt starts with an empty log (the file itself is
         // truncated when the core starts).
         logs.clear()
         val settings = loadSettings()
         val requestedId = try { JSONObject(body).optLong("configId", 0) } catch (_: Exception) { 0 }
-        val sel = (if (requestedId != 0L) {
+        val sel = temporaryProfile ?: (if (requestedId != 0L) {
             findConfig(requestedId)?.also { writeSelectedConfig(it) }
                 ?: return 404 to jsonErr("config not found")
         } else {
@@ -1403,17 +1561,7 @@ class Backend(private val context: Context) {
             catch (_: Exception) { return 500 to jsonErr("cannot prepare ToTS runtime") }
             addLog("[VPN] ToTS runtime prepared; requesting Android VPN service")
 
-            LaLuneVpnService.snapshotConfigId = selectedId
-            markVpnConnecting()
-            mainHandler.post {
-                val act = activity
-                if (act == null) { startVpnService(); return@post }
-                val intent = VpnService.prepare(act)
-                if (intent != null) act.startActivityForResult(intent, REQ_VPN)
-                else startVpnService()
-            }
-            luaRuntime?.onConnect()
-            return 200 to jsonOk("ok" to true, "status" to "connecting")
+            return beginVpnService(selectedId, temporary = temporaryProfile != null)
         } else {
             try { totsRuntimeFile.delete() } catch (_: Exception) {}
         }
@@ -1443,19 +1591,63 @@ class Backend(private val context: Context) {
         } else if (cfgHashes.isNotEmpty()) cfgHashes
         else settings.optString("vkHashes", "")
 
+        // WDTToR «АвтоAPI»: создаём звонки прямо перед запуском ядра и
+        // передаём их хеши. Ручной режим берёт хеши из конфига.
+        val isWdtt = protocol.equals(CoreManager.PROTO_WDTT, ignoreCase = true)
+        val wdttAutoApi = isWdtt &&
+            settings.optString("wdttVkAuthMode", "manual").equals("autoApi", ignoreCase = true)
+        val finalHashes = if (wdttAutoApi) {
+            val token = readVkToken()
+            if (token.isNullOrEmpty()) return 400 to jsonErr("Для АвтоAPI требуется авторизация ВК")
+            val workers = settings.optInt("wdttWorkers", DEFAULT_WORKERS)
+            val aw = settings.optInt("autoApiWorkers", DEFAULT_AUTO_API_WORKERS)
+            val count = callCountForWorkers(workers, aw)
+            val created = mutableListOf<String>()
+            addLog("[VK] WDTToR АвтоAPI: запрашиваю $count звонк(ов)")
+            for (slot in 0 until count) {
+                if (slot > 0) Thread.sleep(if (count <= 4) 80L else 202L)
+                val (callId, hash, errCode) = startVkCall(token)
+                if (hash.isNotEmpty()) {
+                    created.add(hash)
+                    activeCallIds.add(callId)
+                } else if (errCode in listOf(4, 5, 27, 28)) {
+                    return 401 to jsonErr("VK token invalid")
+                }
+            }
+            if (created.isEmpty()) return 500 to jsonErr("АвтоAPI не смог создать ни одного звонка")
+            addLog("[VK] WDTToR АвтоAPI: получено ${created.size} хеш(ей)")
+            created.joinToString(",")
+        } else {
+            hashes
+        }
+
         val started = cm.startCore(
             protocol = protocol,
             peer = peer,
             password = password,
-            hashes = hashes,
+            hashes = finalHashes,
             onLog = { line -> addCoreLog(line) }
         )
-        if (!started) return 500 to jsonErr("csqtt core start failed")
+        if (!started) return 500 to jsonErr("$protocol core start failed")
 
-        if (settings.optBoolean("shareVpn", false)) startSocks5()
+        if (temporaryProfile == null && settings.optBoolean("shareVpn", false)) startSocks5()
 
+        return beginVpnService(selectedId, temporary = temporaryProfile != null)
+    }
+
+    private fun beginVpnService(selectedId: Long, temporary: Boolean): Pair<Int, String> {
         LaLuneVpnService.snapshotConfigId = selectedId
+        LaLuneVpnService.snapshotProtocol = runCatching {
+            findConfig(selectedId)?.optString("protocol").orEmpty()
+        }.getOrDefault("")
         markVpnConnecting()
+        // The temporary path does not need an Activity. Submit START before
+        // returning to the caller so cleanup cannot overtake a posted START.
+        if (temporary) {
+            if (startVpnService()) return 200 to jsonOk("ok" to true, "status" to "connecting")
+            LaLuneVpnService.snapshotConfigId = 0
+            return 500 to jsonErr("Не удалось запустить VPN-сервис")
+        }
         mainHandler.post {
             val act = activity
             if (act == null) { startVpnService(); return@post }
@@ -1465,6 +1657,45 @@ class Backend(private val context: Context) {
         }
         luaRuntime?.onConnect()
         return 200 to jsonOk("ok" to true, "status" to "connecting")
+    }
+
+    private fun validateJazzWorkerCapacity(jazz: JSONObject, requestedWorkers: Int) {
+        val roomCount = if (jazz.has("worker_rooms")) {
+            val rooms = jazz.optJSONArray("worker_rooms")
+                ?: throw IllegalArgumentException("Jazz worker_rooms must be an array")
+            if (rooms.length() !in 1..50) {
+                throw IllegalArgumentException("Jazz worker_rooms must contain 1..50 server-provisioned rooms")
+            }
+            val declared = if (jazz.has("worker_count")) jazz.optInt("worker_count", -1) else rooms.length()
+            if (declared != rooms.length()) {
+                throw IllegalArgumentException("Jazz worker_count does not match worker_rooms (${rooms.length()} rooms)")
+            }
+            val links = HashSet<String>()
+            for (index in 0 until rooms.length()) {
+                val room = rooms.optJSONObject(index)
+                    ?: throw IllegalArgumentException("Jazz worker_rooms[$index] is invalid")
+                val joinLink = room.optString("join_link", "").trim()
+                val connectorUrl = room.optString("connector_url", "").trim()
+                if (joinLink.isEmpty() || connectorUrl.isEmpty() || !links.add(joinLink)) {
+                    throw IllegalArgumentException("Jazz worker_rooms[$index] is incomplete or duplicated")
+                }
+            }
+            rooms.length()
+        } else {
+            // A legacy Jazz invite is exactly one worker slot. A worker_count
+            // field without worker_rooms does not create server-side bridges.
+            if (jazz.optString("join_link", "").trim().isEmpty()) {
+                throw IllegalArgumentException("Jazz provider data has no server-provisioned join_link")
+            }
+            1
+        }
+        if (roomCount < requestedWorkers) {
+            throw IllegalArgumentException(
+                "Jazz has $roomCount provisioned room(s), but ToTS --n $requestedWorkers requires $requestedWorkers. " +
+                    "Create a new ToTS config through the server API with provider_data.jazz.worker_count=$requestedWorkers; " +
+                    "do not change worker_count manually."
+            )
+        }
     }
 
     private fun buildTotsRuntime(rawLink: String, settings: JSONObject): JSONObject {
@@ -1556,6 +1787,8 @@ class Backend(private val context: Context) {
 
         if (settings.optBoolean("totsJazzEnabled", true) && providerData.has("jazz")) {
             val jazz = JSONObject((providerData.optJSONObject("jazz") ?: JSONObject()).toString())
+            val workers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
+            validateJazzWorkerCapacity(jazz, workers)
             val roomName = if (settings.optBoolean("totsJazzRandomName", true)) {
                 val names = listOf(
                     "Иван", "Владимир", "Алексей", "Михаил", "Александр", "Дмитрий",
@@ -1564,7 +1797,7 @@ class Backend(private val context: Context) {
                 )
                 names[(System.nanoTime().ushr(4) % names.size).toInt()]
             } else settings.optString("totsJazzRoomName", "").trim()
-            if (roomName.isNotEmpty()) jazz.put("room_name", roomName)
+            if (roomName.isNotEmpty()) jazz.put("name", roomName)
             providerData.put("jazz", jazz)
         }
 
@@ -1778,7 +2011,7 @@ class Backend(private val context: Context) {
         )
     }
 
-    private fun startVpnService() {
+    private fun startVpnService(): Boolean {
         val i = Intent(context, LaLuneVpnService::class.java).apply { action = "START" }
         addLog("[VPN] starting LaLuneVpnService")
         try {
@@ -1787,6 +2020,7 @@ class Backend(private val context: Context) {
             } else {
                 context.startService(i)
             }
+            return true
         } catch (e: Exception) {
             addLog("[VPN] failed to start service: ${e.javaClass.simpleName}: ${e.message.orEmpty()}")
             vpnConnected = false
@@ -1796,12 +2030,15 @@ class Backend(private val context: Context) {
                 "status",
                 JSONObject().put("connected", false).put("state", vpnState).put("message", vpnMessage)
             )
+            return false
         }
     }
 
-    private fun vpnDisconnect(): Pair<Int, String> {
-        val i = Intent(context, LaLuneVpnService::class.java).apply { action = "STOP" }
-        try { context.startService(i) } catch (_: Exception) {}
+    private fun vpnDisconnect(sendStop: Boolean = true, temporary: Boolean = false): Pair<Int, String> {
+        if (sendStop) {
+            val i = Intent(context, LaLuneVpnService::class.java).apply { action = "STOP" }
+            try { context.startService(i) } catch (_: Exception) {}
+        }
         coreManager?.stopCore()
         try { totsRuntimeFile.delete() } catch (_: Exception) {}
         stopSocks5()
@@ -1813,7 +2050,7 @@ class Backend(private val context: Context) {
             JSONObject().put("connected", false).put("state", vpnState).put("message", vpnMessage)
         )
         addLog("[VPN] disconnect")
-        luaRuntime?.onDisconnect()
+        if (!temporary) luaRuntime?.onDisconnect()
         return 200 to jsonOk("ok" to true)
     }
 

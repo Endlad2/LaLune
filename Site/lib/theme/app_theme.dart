@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Тёмная тема, как в мобильном клиенте. Цвета и стили вынесены в
 // константы, чтобы использовать их в виджетах напрямую.

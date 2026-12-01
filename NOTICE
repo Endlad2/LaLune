@@ -1,0 +1,64 @@
+LaLune
+Copyright 2026 The LaLune Project Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE
+and LICENSES/Apache-2.0.txt), with the exceptions listed below.
+
+================================================================================
+Exceptions
+================================================================================
+
+1. Fonts
+--------
+The Nunito font family in Assets/fonts/ is not covered by the Apache License.
+
+    Nunito
+    Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+
+    Licensed under the SIL Open Font License, Version 1.1.
+    The full license text is in LICENSES/OFL-1.1.txt and is also available at
+    https://openfontlicense.org/
+
+    The fonts are distributed unmodified. The Reserved Font Name "Nunito" may
+    not be used for modified versions.
+
+2. Protocols
+------------
+Protocol implementations embedded in or vendored into this repository keep
+their own licenses. They are not covered by the Apache License.
+
+  a) CSQTT and CSQTTR
+     Files:
+       Core/csqtt-link/            (Rust crate `csqtt-link`)
+       Core/csqtt_decode.lua
+       Core/SmartTunnel.lua
+     License: PolyForm Noncommercial License 1.0.0
+     Full text: LICENSES/PolyForm-Noncommercial-1.0.0.txt
+     Upstream:  https://github.com/Endlad2/csqtt-core
+     Notice:    Copyright 2026 amurcanov.
+
+     These files are licensed for noncommercial use only. Commercial use of
+     the CSQTT/CSQTTR protocol code requires a separate license from its
+     authors.
+
+  b) ToTS
+     License: Apache License, Version 2.0
+     Upstream: https://github.com/Endlad2/ToTS
+
+     ToTS is distributed under the same license as LaLune. The `tots-openwrt`
+     and `tots-client` binaries bundled into LaLune releases are built from
+     that upstream source and remain under Apache License 2.0.
+
+3. Third-party dependencies
+---------------------------
+Rust, Dart/Flutter, Kotlin/Android, Swift/iOS and Go dependencies are used
+under their own licenses. Their texts are available from the respective
+package registries and are not duplicated here.
+
+================================================================================
+Trademarks
+================================================================================
+
+"VK", "SaluteJazz", "Yandex", "Mail.ru" and other product names are trademarks
+of their respective owners. LaLune is not affiliated with, endorsed by, or
+sponsored by any of them.

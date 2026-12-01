@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // HTTP API. Device ID хранится отдельно; /smarttunnel/* реально дёргают Lua.
 //
@@ -72,6 +72,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/vpn/connect", post(vpn_connect))
         .route("/vpn/disconnect", post(vpn_disconnect))
         .route("/vpn/status", get(vpn_status))
+        .route("/vpn/measure", post(vpn_measure))
         .route("/vpn/reconnect", post(vpn_reconnect))
         .route("/vpn/stats", get(vpn_stats))
         .route("/vpn/tunconf", get(vpn_tunconf))
@@ -113,11 +114,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/smarttunnel/reload", post(st_reload))
         .route("/smarttunnel/logs", get(st_logs))
         .route("/smarttunnel/args", get(st_args).put(st_args_put))
-        .route("/deploy/run", post(deploy_stub))
-        .route("/deploy/status", get(deploy_status_stub))
-        .route("/deploy/log", get(deploy_log_stub))
-        .route("/deploy/cancel", post(deploy_stub))
-        .route("/deploy/protocols", get(deploy_protocols_stub))
         .route("/platform/capabilities", get(platform_caps))
         .route("/platform/open-url", post(platform_open_url))
         .route("/platform/notify", post(platform_notify))
@@ -140,7 +136,7 @@ pub fn router(state: Arc<AppState>) -> Router {
 async fn ping(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({
         "ok": true,
-        "version": "0.9.13",
+        "version": "0.9.18",
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "hostname": hostname::get()
@@ -673,21 +669,42 @@ fn update_tots_metrics_from_line(state: &AppState, line: &str) {
     }
 }
 
+/// Обновляет метрики WDTToR из строк лога ядра.
+fn update_wdtt_metrics_from_line(state: &AppState, line: &str) {
+    if let Some((active, up, down)) = vpn::parse_wdtt_stats(line) {
+        let metrics = vpn::wdtt_metrics(active, up, down);
+        state.vpn.update_tots_metrics(metrics);
+        state.events.emit(Event::named(
+            "wdtt_stats",
+            json!({
+                "rxBytes": metrics.rx_bytes,
+                "txBytes": metrics.tx_bytes,
+                "workers": metrics.workers,
+                "workersTarget": metrics.workers_target,
+            }),
+        ));
+    }
+}
+
 async fn vpn_connect(
     State(state): State<Arc<AppState>>,
     Json(body): Json<ConnectBody>,
 ) -> axum::response::Response {
-    let _operation = state.vpn.operation.lock().await;
+    let _lifecycle = state.vpn.lifecycle.lock().await;
     let config = if let Some(id) = body.config_id {
         state.configs.get(id).ok().flatten()
     } else {
         state.selected_config.read().clone()
     };
 
-    let mut config = match config {
-        Some(c) => c,
-        None => return err(400, "no config selected"),
-    };
+    match config {
+        Some(config) => connect_profile(&state, config, false).await,
+        None => err(400, "no config selected"),
+    }
+}
+
+async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _temporary: bool) -> axum::response::Response {
+    let _operation = state.vpn.operation.lock().await;
 
     state.vpn.stop().await;
     finish_vpn(&state).await;
@@ -711,7 +728,9 @@ async fn vpn_connect(
         let filename = match kind {
             ProtocolKind::Csqtt => Some("csqtt-macos-arm64"),
             ProtocolKind::Csqttr => Some("csqttr-macos-arm64"),
-            ProtocolKind::Tots => None,
+            // WDTToR и ToTS создают интерфейс сами и качаются как отдельные
+            // ядра, поэтому рядом с исполняемым файлом их не ищем.
+            ProtocolKind::Tots | ProtocolKind::Wdtt => None,
         };
         filename
             .and_then(|name| std::env::current_exe().ok()?.parent().map(|p| p.join(name)))
@@ -768,6 +787,11 @@ async fn vpn_connect(
                     return err(500, format!("download ToTS failed: {}", e));
                 }
             }
+            ProtocolKind::Wdtt => {
+                if let Err(e) = core_manager::download_wdtt(&client, &core_path, &state.events).await {
+                    return err(500, format!("download WDTToR failed: {}", e));
+                }
+            }
         }
     }
 
@@ -798,14 +822,22 @@ async fn vpn_connect(
     let tots_auto_api = kind == ProtocolKind::Tots
         && settings.tots_vk_enabled
         && settings.tots_vk_auth_mode == "autoApi";
+    // WDTToR: режим «АвтоAPI» создаёт звонки так же, как CSQTT, и подставляет
+    // их хеши в settings.vk_hashes — оттуда их берёт build_wdtt_args.
+    let wdtt_auto_api = kind == ProtocolKind::Wdtt
+        && settings.wdtt_vk_auth_mode == "autoApi";
     if (matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr)
-        && settings.auth_mode == "autoApi") || tots_auto_api
+        && settings.auth_mode == "autoApi") || tots_auto_api || wdtt_auto_api
     {
         let token = match vk::read_token(&state.app_dir) {
             Some(token) => token,
             None => return err(400, "Auto API requires VK token"),
         };
-        let call_workers = if kind == ProtocolKind::Tots { settings.tots_workers } else { settings.workers };
+        let call_workers = match kind {
+            ProtocolKind::Tots => settings.tots_workers,
+            ProtocolKind::Wdtt => settings.wdtt_workers,
+            _ => settings.workers,
+        };
         let count = vk::call_count_for_workers(call_workers, settings.auto_api_workers);
         let client = vk::VkApiClient::new(token);
         let mut hashes: Vec<String> = Vec::new();
@@ -861,8 +893,9 @@ async fn vpn_connect(
             // build_args take settings.vk_hashes without modifying the saved config.
             config.hashes.clear();
             state.log(format!(
-                "[VK] Auto API: received {} hash(es); passing them to CSQTT via --vk",
-                hashes.len()
+                "[VK] Auto API: received {} hash(es); passing them to {} via --vk",
+                hashes.len(),
+                kind.id()
             ));
         }
     }
@@ -929,6 +962,13 @@ async fn vpn_connect(
     state.vpn.core_pid.store(core.child.id().unwrap_or(0), std::sync::atomic::Ordering::Release);
     *state.vpn.core_peer.lock() = config.peer.clone();
     *state.vpn.active_config_id.lock() = config.id;
+    // Запоминаем, какой интерфейс создаёт ядро: по нему latency-проба
+    // выбирает исходящий интерфейс, когда TUN не принадлежит LaLune.
+    *state.vpn.core_tun_name.lock() = match kind {
+        ProtocolKind::Tots => vpn::TOTS_TUN_NAME.to_string(),
+        ProtocolKind::Wdtt => vpn::WDTT_TUN_NAME.to_string(),
+        _ => String::new(),
+    };
     *state.core.lock() = Some(core);
     if !auto_api_call_ids.is_empty() {
         *state.active_vk_call_ids.lock() = auto_api_call_ids;
@@ -940,12 +980,16 @@ async fn vpn_connect(
 
     let state2 = state.clone();
     let kind_for_watchdog = kind;
-    let watchdog_timeout = if kind == ProtocolKind::Tots {
+    let watchdog_timeout = match kind {
         // tots-client waits up to 45s + 5s per requested worker before its
         // own healthy-pool deadline. Give the subsequent TUN/route setup room.
-        Duration::from_secs((45 + settings.tots_workers.max(1) as u64 * 5).min(300) + 30)
-    } else {
-        Duration::from_secs(90)
+        ProtocolKind::Tots => {
+            Duration::from_secs((45 + settings.tots_workers.max(1) as u64 * 5).min(300) + 30)
+        }
+        // WDTToR поднимает по TURN-аллокации на воркер, затем DTLS и
+        // WireGuard-хендшейк: на 9 воркерах это занимает до минуты.
+        ProtocolKind::Wdtt => Duration::from_secs(180),
+        _ => Duration::from_secs(90),
     };
     let watchdog = tokio::spawn(async move {
         let deadline = tokio::time::Instant::now() + watchdog_timeout;
@@ -956,6 +1000,8 @@ async fn vpn_connect(
         let mut tun_started = false;
         let mut previous_logs_cleared = false;
         let mut tots_ready = false;
+        // WDTToR signals readiness through a __WDTT_EVENT__|READY| line.
+        let mut wdtt_ready = false;
         let mut core_exited_before_ready = false;
 
         while tokio::time::Instant::now() < deadline && !tun_started {
@@ -981,6 +1027,12 @@ async fn vpn_connect(
                                     tots_ready = true;
                                 }
                                 update_tots_metrics_from_line(&state2, line);
+                            }
+                            if kind_for_watchdog == ProtocolKind::Wdtt {
+                                if vpn::is_wdtt_ready(line) {
+                                    wdtt_ready = true;
+                                }
+                                update_wdtt_metrics_from_line(&state2, line);
                             }
                             if let Some((ip, dns)) = vpn::parse_tunconf(line) {
                                 tun_ip = Some(ip);
@@ -1037,16 +1089,22 @@ async fn vpn_connect(
             let ready = match kind_for_watchdog {
                 ProtocolKind::Csqtt | ProtocolKind::Csqttr => consecutive_active_ticks >= 3,
                 ProtocolKind::Tots => tots_ready,
+                // WDTToR поднимает WireGuard и TUN сам; готовность приходит
+                // событием READY от ядра либо первым активным воркером.
+                ProtocolKind::Wdtt => wdtt_ready || consecutive_active_ticks >= 3,
             };
 
             if ready && !core_stopped(&state2) {
-                if kind_for_watchdog == ProtocolKind::Tots {
+                if matches!(kind_for_watchdog, ProtocolKind::Tots | ProtocolKind::Wdtt) {
                     state2.vpn.running.store(true, std::sync::atomic::Ordering::Release);
                     *state2.vpn.started_at.lock() = Some(std::time::Instant::now());
                     *state2.vpn.session_id.lock() = uuid::Uuid::new_v4().to_string();
                     state2.vpn.set_phase("connected", "Подключено");
                     state2.events.emit(Event::status_detail(true, "connected", "Подключено"));
-                    state2.log("[VPN] connected (ToTS owns the desktop TUN)");
+                    state2.log(format!(
+                        "[VPN] connected ({} owns the desktop TUN)",
+                        kind_for_watchdog.id()
+                    ));
                     tun_started = true;
                     continue;
                 }
@@ -1208,7 +1266,12 @@ async fn finish_vpn(state: &Arc<AppState>) {
     if let Some(lua) = state.lua() { lua.on_disconnect(); }
 }
 
-async fn vpn_disconnect(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn vpn_disconnect(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let _lifecycle = state.vpn.lifecycle.lock().await;
+    disconnect_profile(&state).await
+}
+
+async fn disconnect_profile(state: &Arc<AppState>) -> Json<Value> {
     let _operation = state.vpn.operation.lock().await;
     state.vpn.set_phase("disconnecting", "Отключение...");
     state.events.emit(Event::status_detail(false, "disconnecting", "Отключение..."));
@@ -1216,6 +1279,102 @@ async fn vpn_disconnect(State(state): State<Arc<AppState>>) -> impl IntoResponse
     state.vpn.stop().await;
     finish_vpn(&state).await;
     Json(json!({"ok": true}))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MeasureBody {
+    temporary: bool,
+    config_id: Option<i64>,
+    link: Option<String>,
+    protocol: Option<String>,
+}
+
+async fn vpn_measure(State(state): State<Arc<AppState>>, Json(body): Json<MeasureBody>) -> axum::response::Response {
+    // The task owns temporary VPN cleanup even after the HTTP client goes away.
+    match tokio::spawn(async move { measure_profile(state, body).await }).await {
+        Ok(response) => response,
+        Err(_) => err(500, "VPN measurement task failed"),
+    }
+}
+
+async fn measure_profile(state: Arc<AppState>, body: MeasureBody) -> axum::response::Response {
+    let Ok(_lifecycle) = state.vpn.lifecycle.try_lock() else {
+        return err(409, "VPN operation in progress");
+    };
+    let configured = *state.vpn.active_config_id.lock();
+    let ready = state.vpn.running.load(std::sync::atomic::Ordering::Acquire);
+    if !body.temporary {
+        if !ready || configured == 0 || body.config_id != Some(configured) {
+            return err(409, "requested VPN profile is not connected");
+        }
+        return probe_tunnel(&state).await;
+    }
+    if ready || configured != 0 || !core_stopped(&state) {
+        return err(409, "VPN is not disconnected");
+    }
+    let config = match (body.config_id, body.link) {
+        (Some(id), None) => match state.configs.get(id) {
+            Ok(Some(config)) => config,
+            _ => return err(404, "profile not found"),
+        },
+        (None, Some(link)) => match parse_link_for_protocol(&link, body.protocol.as_deref().unwrap_or("CSQTT")) {
+            Ok(mut config) => { config.id = -1; config },
+            Err(error) => return err(400, error.to_string()),
+        },
+        _ => return err(400, "provide a profile id or link"),
+    };
+    let id = config.id;
+    let start = connect_profile(&state, config, true).await;
+    let outcome = if start.status().is_success() {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(95);
+        loop {
+            if state.vpn.running.load(std::sync::atomic::Ordering::Acquire)
+                && *state.vpn.active_config_id.lock() == id
+            {
+                break probe_tunnel(&state).await;
+            }
+            if core_stopped(&state) || tokio::time::Instant::now() >= deadline {
+                break err(504, "temporary VPN did not become ready");
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    } else { start };
+    let _ = disconnect_profile(&state).await;
+    outcome
+}
+
+async fn probe_tunnel(state: &Arc<AppState>) -> axum::response::Response {
+    let _operation = state.vpn.operation.lock().await;
+    if !state.vpn.running.load(std::sync::atomic::Ordering::Acquire) || core_stopped(state) {
+        return err(409, "VPN is not connected");
+    }
+    // The Rust-managed TUN supplies its address; ToTS owns its interface
+    // and does not populate tun_conf.
+    let source = match state.vpn.tun_conf.lock().clone() {
+        Some(conf) => match conf.ip.parse::<std::net::Ipv4Addr>() {
+            Ok(source) => Some(source),
+            Err(_) => return err(500, "invalid tunnel IPv4 address"),
+        },
+        None => None,
+    };
+    let target = std::net::SocketAddr::from(([1, 1, 1, 1], 443));
+    if *state.socks5_port.read() != 0 {
+        if let Err(error) = vpn::ensure_proxy_route(&state.vpn, target.ip(), &state.events) {
+            return err(503, error.to_string());
+        }
+    }
+    let socket = match vpn::latency_socket(&state.vpn, source) {
+        Ok(socket) => socket,
+        Err(error) => return err(503, error.to_string()),
+    };
+    let started = std::time::Instant::now();
+    // Time a TCP handshake to a fixed public IPv4; no peer probing, DNS,
+    // application payload, or fallback to the unprotected network.
+    match tokio::time::timeout(Duration::from_secs(5), socket.connect(target)).await {
+        Ok(Ok(_)) => Json(json!({"latencyMs": started.elapsed().as_millis().max(1) as u64})).into_response(),
+        _ => err(504, "tunnel latency probe did not respond"),
+    }
 }
 
 async fn vpn_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -1410,6 +1569,7 @@ fn latest_file_for(state: &AppState, protocol: &str) -> std::path::PathBuf {
             ProtocolKind::Csqtt => "LATEST.Csqtt",
             ProtocolKind::Csqttr => "LATEST.Csqttr",
             ProtocolKind::Tots => "LATEST.ToTS",
+            ProtocolKind::Wdtt => "LATEST.WDTToR",
         })
     }
 }
@@ -1447,6 +1607,7 @@ async fn core_latest_p(
                 core_manager::fetch_latest_csqttr(&client, &state.events).await
             }
             ProtocolKind::Tots => Some("latest".to_string()),
+            ProtocolKind::Wdtt => Some("latest".to_string()),
         }
     };
     match v {
@@ -1475,6 +1636,7 @@ async fn core_check_p(
                 .await
                 .unwrap_or_default(),
             ProtocolKind::Tots => "latest".to_string(),
+            ProtocolKind::Wdtt => "latest".to_string(),
         }
     };
     let latest_file = latest_file_for(&state, &proto);
@@ -1513,6 +1675,7 @@ async fn core_download_async_p(
                 ProtocolKind::Csqtt => state2.app_dir.join("LATEST.Csqtt"),
                 ProtocolKind::Csqttr => state2.app_dir.join("LATEST.Csqttr"),
                 ProtocolKind::Tots => state2.app_dir.join("LATEST.ToTS"),
+                ProtocolKind::Wdtt => state2.app_dir.join("LATEST.WDTToR"),
             }
         };
 
@@ -1577,6 +1740,20 @@ async fn core_download_async_p(
                     }
                     Err(e) => {
                         state2.log(format!("[CORE] ToTS download failed: {}", e));
+                        state2.events.emit(Event::error(e.to_string()));
+                    }
+                }
+            }
+            ProtocolKind::Wdtt => {
+                state2.events.emit(Event::progress("core_download", 20));
+                match core_manager::download_wdtt(&client, &dest, &state2.events).await {
+                    Ok(_) => {
+                        let _ = tokio::fs::write(&latest_file, "latest").await;
+                        state2.events.emit(Event::progress("core_download", 100));
+                        state2.log("[CORE] WDTToR updated".to_string());
+                    }
+                    Err(e) => {
+                        state2.log(format!("[CORE] WDTToR download failed: {}", e));
                         state2.events.emit(Event::error(e.to_string()));
                     }
                 }
@@ -1647,6 +1824,15 @@ async fn core_download_sync_p(
         }
         ProtocolKind::Tots => {
             match core_manager::download_tots(&client, &dest, &state.events).await {
+                Ok(_) => {
+                    let _ = tokio::fs::write(&latest_file, "latest").await;
+                    Ok("latest".to_string())
+                }
+                Err(e) => Err(e),
+            }
+        }
+        ProtocolKind::Wdtt => {
+            match core_manager::download_wdtt(&client, &dest, &state.events).await {
                 Ok(_) => {
                     let _ = tokio::fs::write(&latest_file, "latest").await;
                     Ok("latest".to_string())
@@ -1792,7 +1978,7 @@ async fn vk_state(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 async fn vk_login(State(state): State<Arc<AppState>>) -> axum::response::Response {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        match vk::launch_token_fetcher(state.events.clone()).await {
+        match vk::launch_token_fetcher(&state.app_dir, state.events.clone()).await {
             Ok(_) => Json(json!({"ok": true, "needsUi": false})).into_response(),
             Err(e) => err(500, e.to_string()),
         }
@@ -1994,26 +2180,6 @@ async fn st_args_put(Json(_body): Json<Value>) -> impl IntoResponse {
 }
 
 // ============================================================
-//  Deploy stubs
-// ============================================================
-
-async fn deploy_stub() -> impl IntoResponse {
-    Json(json!({"stub": true, "message": "DeployManager not yet implemented"}))
-}
-
-async fn deploy_status_stub() -> impl IntoResponse {
-    Json(json!({"busy": false, "stub": true}))
-}
-
-async fn deploy_log_stub() -> impl IntoResponse {
-    Json(json!({"log": "", "stub": true}))
-}
-
-async fn deploy_protocols_stub() -> impl IntoResponse {
-    Json(json!({"protocols": [], "stub": true}))
-}
-
-// ============================================================
 //  Platform
 // ============================================================
 
@@ -2022,7 +2188,6 @@ async fn platform_caps(State(state): State<Arc<AppState>>) -> impl IntoResponse 
     Json(json!({
         "canShowWebView": false,
         "canRunTun": true,
-        "canDeploy": false,
         "canAutoUpdate": false,
         "canSendNotifications": true,
         "canOpenExternalUrl": true,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Классический AppDelegate для Flutter 3.29.
 //
@@ -12,7 +12,6 @@
 
 import Flutter
 import UIKit
-import NetworkExtension
 import BackgroundTasks
 import UserNotifications
 

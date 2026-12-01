@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 // Device ID применяется только для CSQTT 2.1.9.
 
 const int kDefaultWorkers = 9;
@@ -15,6 +15,7 @@ class Settings {
   final String vkJsToken;
   final String deviceId;
   final int workers;
+  final bool autoWorkers;
   final int autoApiWorkers;
   final String password;
   final String obfs;
@@ -54,6 +55,13 @@ class Settings {
   final String totsCupsData;
 
 
+  // WDTToR (WDTT)
+  final int wdttWorkers;
+  final String wdttObfs;
+  final String wdttVkAuthMode;
+  final int wdttLocalPort;
+  final String wdttDeviceId;
+
   // Экспериментальное
   final bool enableSmartTunnel;
   final bool showCoreLogs;
@@ -65,6 +73,7 @@ class Settings {
   final String ipRoutingIps; // one IPv4/IPv6 address or CIDR per line.
   final String androidAppRoutingMode; // blacklist: selected apps bypass VPN; whitelist: only selected apps use VPN.
   final List<String> androidVpnApps;
+  final bool androidAutoSleepTunnel;
 
   Settings({
     this.peer = '',
@@ -72,6 +81,7 @@ class Settings {
     this.vkJsToken = '',
     this.deviceId = 'unknown',
     this.workers = kDefaultWorkers,
+    this.autoWorkers = false,
     this.autoApiWorkers = kDefaultAutoApiWorkers,
     this.password = '',
     this.obfs = 'video',
@@ -107,6 +117,11 @@ class Settings {
     this.totsYaDocsData = '',
     this.totsMailDocsData = '',
     this.totsCupsData = '',
+    this.wdttWorkers = 9,
+    this.wdttObfs = 'audio',
+    this.wdttVkAuthMode = 'manual',
+    this.wdttLocalPort = 9000,
+    this.wdttDeviceId = '',
     this.enableSmartTunnel = false,
     this.showCoreLogs = false,
     this.shareVpn = false,
@@ -115,6 +130,7 @@ class Settings {
     this.ipRoutingIps = '',
     this.androidAppRoutingMode = 'blacklist',
     this.androidVpnApps = const [],
+    this.androidAutoSleepTunnel = true,
   });
 
   factory Settings.fromJson(Map<String, dynamic> j) {
@@ -132,6 +148,7 @@ class Settings {
       vkJsToken: (j['vkJsToken'] ?? '') as String,
       deviceId: (j['deviceId'] ?? 'unknown') as String,
       workers: w,
+      autoWorkers: (j['autoWorkers'] ?? false) as bool,
       autoApiWorkers: aw,
       password: (j['password'] ?? '') as String,
       obfs: (j['obfs'] ?? 'video') as String,
@@ -167,6 +184,11 @@ class Settings {
       totsYaDocsData: (j['totsYaDocsData'] ?? '') as String,
       totsMailDocsData: (j['totsMailDocsData'] ?? '') as String,
       totsCupsData: (j['totsCupsData'] ?? '') as String,
+      wdttWorkers: ((j['wdttWorkers'] ?? 9) as num).toInt().clamp(9, 108).toInt(),
+      wdttObfs: (j['wdttObfs'] ?? 'audio') as String,
+      wdttVkAuthMode: (j['wdttVkAuthMode'] ?? 'manual') as String,
+      wdttLocalPort: ((j['wdttLocalPort'] ?? 9000) as num).toInt().clamp(1, 65535).toInt(),
+      wdttDeviceId: (j['wdttDeviceId'] ?? '') as String,
       enableSmartTunnel: (j['enableSmartTunnel'] ?? false) as bool,
       showCoreLogs: (j['showCoreLogs'] ?? false) as bool,
       shareVpn: (j['shareVpn'] ?? false) as bool,
@@ -175,6 +197,7 @@ class Settings {
       ipRoutingIps: (j['ipRoutingIps'] ?? '') as String,
       androidAppRoutingMode: (j['androidAppRoutingMode'] ?? 'blacklist') as String,
       androidVpnApps: ((j['androidVpnApps'] ?? const []) as List).map((v) => v.toString()).toList(),
+      androidAutoSleepTunnel: (j['androidAutoSleepTunnel'] ?? true) as bool,
     );
   }
 
@@ -184,6 +207,7 @@ class Settings {
         'vkJsToken': vkJsToken,
         'deviceId': deviceId,
         'workers': workers,
+        'autoWorkers': autoWorkers,
         'autoApiWorkers': autoApiWorkers,
         'password': password,
         'obfs': obfs,
@@ -219,6 +243,11 @@ class Settings {
         'totsYaDocsData': totsYaDocsData,
         'totsMailDocsData': totsMailDocsData,
         'totsCupsData': totsCupsData,
+      'wdttWorkers': wdttWorkers,
+      'wdttObfs': wdttObfs,
+      'wdttVkAuthMode': wdttVkAuthMode,
+      'wdttLocalPort': wdttLocalPort,
+      'wdttDeviceId': wdttDeviceId,
         'enableSmartTunnel': enableSmartTunnel,
         'showCoreLogs': showCoreLogs,
         'shareVpn': shareVpn,
@@ -227,6 +256,7 @@ class Settings {
         'ipRoutingIps': ipRoutingIps,
         'androidAppRoutingMode': androidAppRoutingMode,
         'androidVpnApps': androidVpnApps,
+        'androidAutoSleepTunnel': androidAutoSleepTunnel,
       };
 
   Settings copyWith({
@@ -235,6 +265,7 @@ class Settings {
     String? vkJsToken,
     String? deviceId,
     int? workers,
+    bool? autoWorkers,
     int? autoApiWorkers,
     String? password,
     String? obfs,
@@ -270,6 +301,11 @@ class Settings {
     String? totsYaDocsData,
     String? totsMailDocsData,
     String? totsCupsData,
+    int? wdttWorkers,
+    String? wdttObfs,
+    String? wdttVkAuthMode,
+    int? wdttLocalPort,
+    String? wdttDeviceId,
     bool? enableSmartTunnel,
     bool? showCoreLogs,
     bool? shareVpn,
@@ -278,6 +314,7 @@ class Settings {
     String? ipRoutingIps,
     String? androidAppRoutingMode,
     List<String>? androidVpnApps,
+    bool? androidAutoSleepTunnel,
   }) =>
       Settings(
         peer: peer ?? this.peer,
@@ -285,6 +322,7 @@ class Settings {
         vkJsToken: vkJsToken ?? this.vkJsToken,
         deviceId: deviceId ?? this.deviceId,
         workers: workers ?? this.workers,
+        autoWorkers: autoWorkers ?? this.autoWorkers,
         autoApiWorkers: autoApiWorkers ?? this.autoApiWorkers,
         password: password ?? this.password,
         obfs: obfs ?? this.obfs,
@@ -321,6 +359,11 @@ class Settings {
         totsYaDocsData: totsYaDocsData ?? this.totsYaDocsData,
         totsMailDocsData: totsMailDocsData ?? this.totsMailDocsData,
         totsCupsData: totsCupsData ?? this.totsCupsData,
+        wdttWorkers: wdttWorkers ?? this.wdttWorkers,
+        wdttObfs: wdttObfs ?? this.wdttObfs,
+        wdttVkAuthMode: wdttVkAuthMode ?? this.wdttVkAuthMode,
+        wdttLocalPort: wdttLocalPort ?? this.wdttLocalPort,
+        wdttDeviceId: wdttDeviceId ?? this.wdttDeviceId,
         enableSmartTunnel: enableSmartTunnel ?? this.enableSmartTunnel,
         showCoreLogs: showCoreLogs ?? this.showCoreLogs,
         shareVpn: shareVpn ?? this.shareVpn,
@@ -329,5 +372,7 @@ class Settings {
         ipRoutingIps: ipRoutingIps ?? this.ipRoutingIps,
         androidAppRoutingMode: androidAppRoutingMode ?? this.androidAppRoutingMode,
         androidVpnApps: androidVpnApps ?? this.androidVpnApps,
+        androidAutoSleepTunnel:
+            androidAutoSleepTunnel ?? this.androidAutoSleepTunnel,
       );
 }

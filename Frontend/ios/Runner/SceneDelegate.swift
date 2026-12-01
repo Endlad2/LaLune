@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // SceneDelegate должен показывать Flutter UI. Раньше здесь создавался
 // пустой UIViewController, из-за чего iOS мог показывать чёрный экран
@@ -7,7 +7,7 @@
 import Flutter
 import UIKit
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 

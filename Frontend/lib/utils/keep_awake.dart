@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Не даёт экрану телефона гаснуть, пока выполняется долгая операция
 // (установка на роутер). Работает на Android; на других платформах ничего не делает.

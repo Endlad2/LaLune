@@ -1,8 +1,10 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Диалог добавления конфига. Контроллер принадлежит State диалога,
 // поэтому живёт столько же, сколько TextField, и корректно освобождается
 // при закрытии через кнопку, системный Back или нажатие вне модалки.
+
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 
@@ -21,8 +23,15 @@ const _protocols = <String>[
   'CSQTT 2.5.1',
   'CSQTTR',
   'ToTS',
+  'WDTToR',
   'LaLuneSUB',
 ];
+
+/// На iOS WDTToR недоступен: клиент там работает без NetworkExtension
+/// (трафик идёт в incy через SOCKS5), а WireGuard-туннелю нужен именно
+/// системный VPN-провайдер.
+List<String> protocolsForCurrentPlatform() =>
+    Platform.isIOS ? _protocols.where((p) => p != 'WDTToR').toList() : _protocols;
 
 String _placeholderFor(String protocol) {
   switch (protocol) {
@@ -30,6 +39,8 @@ String _placeholderFor(String protocol) {
       return 'http(s)://… или data:application/json;base64,…';
     case 'ToTS':
       return 'tots://eyJ2ZXJzaW9uIjoxLC4uLn0';
+    case 'WDTToR':
+      return 'wdtt://host:56000:56001:9000:пароль:хеш1,хеш2';
     default:
       return 'csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2';
   }
@@ -133,7 +144,7 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
               const SizedBox(height: 6),
               GlassSelectField(
                 value: _protocol,
-                items: _protocols,
+                items: protocolsForCurrentPlatform(),
                 title: 'Протокол',
                 trailingBuilder: (context, value) {
                   if (value != 'CSQTT 2.5.1') return null;

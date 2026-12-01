@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `csqtt-link` — CLI для парсинга и дешифровки `csqtt://` ссылок.
 //!
 //! На Android этот бинарник лежит в `jniLibs/<abi>/libcsqtt-link.so`
