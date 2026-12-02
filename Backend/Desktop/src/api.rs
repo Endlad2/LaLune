@@ -754,7 +754,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     } else {
         false
     };
-    if !core_path.exists() || needs_tots_update {
+    if !core_path.is_file() || needs_tots_update {
         state.log(format!("[VPN] downloading {} core", kind.id()));
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
@@ -798,7 +798,11 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             }
             ProtocolKind::Tots => {
                 if let Err(e) = core_manager::download_tots(&client, &core_path, &state.events).await {
-                    return err(500, format!("download ToTS failed: {}", e));
+                    if core_path.is_file() {
+                        state.log(format!("[VPN] ToTS update failed; using installed core: {}", e));
+                    } else {
+                        return err(500, format!("download ToTS failed: {}", e));
+                    }
                 }
             }
             ProtocolKind::Wdtt => {
