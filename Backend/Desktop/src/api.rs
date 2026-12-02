@@ -714,6 +714,14 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // (first "Активных > 0"), so failed connection attempts remain visible.
     let previous_log_count = state.logs.lock().len();
     let kind = ProtocolKind::from_id(&config.protocol).unwrap_or(ProtocolKind::Csqtt);
+    let tots_config = if kind == ProtocolKind::Tots {
+        match crate::protocol::parse_tots_uri(&config.raw_link) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => return err(400, format!("invalid ToTS profile: {error}")),
+        }
+    } else {
+        None
+    };
     state.vpn.set_phase("connecting", "Подключение");
     state.events.emit(Event::status_detail(false, "connecting", "Подключение"));
     state.log(format!("[VPN] connecting to {} ({})", config.name, kind.id()));
@@ -740,8 +748,14 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         core_path
     };
 
-    if !core_path.exists() {
-        state.log(format!("[VPN] {} core not found, downloading...", kind.id()));
+    let needs_tots_update = if kind == ProtocolKind::Tots && cfg!(any(target_os = "linux", target_os = "windows")) {
+        let local = tokio::fs::read_to_string(state.app_dir.join("LATEST.ToTS")).await.unwrap_or_default();
+        local.trim() != core_manager::TOTS_CORE_VERSION
+    } else {
+        false
+    };
+    if !core_path.exists() || needs_tots_update {
+        state.log(format!("[VPN] downloading {} core", kind.id()));
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()
@@ -819,8 +833,9 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         }
     }
 
-    let tots_auto_api = kind == ProtocolKind::Tots
-        && settings.tots_vk_enabled
+    let tots_auto_api = tots_config.as_ref().is_some_and(|parsed| {
+        parsed.provider != "telemost" || parsed.provider_data.get("vk").is_some()
+    }) && settings.tots_vk_enabled
         && settings.tots_vk_auth_mode == "autoApi";
     // WDTToR: режим «АвтоAPI» создаёт звонки так же, как CSQTT, и подставляет
     // их хеши в settings.vk_hashes — оттуда их берёт build_wdtt_args.
@@ -941,12 +956,44 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // Arguments may contain passwords, VK hashes, tokens and profile URLs.
     state.log(format!("[VPN] core starting ({} arguments)", args.len()));
 
+    #[cfg(target_os = "linux")]
+    let stdin = match &tots_config {
+        Some(parsed) => match crate::linux_tun::open_tots_fd(
+            vpn::TOTS_TUN_NAME, &parsed.device_id, settings.tots_mtu.clamp(576, 1400) as u16,
+            &state.events,
+        ) {
+            Ok((fd, _)) => std::process::Stdio::from(fd),
+            Err(error) => {
+                stop_vk_calls(&state, auto_api_call_ids).await;
+                return err(500, format!("cannot open ToTS TUN: {error:#}"));
+            }
+        },
+        None => std::process::Stdio::null(),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let stdin = std::process::Stdio::null();
+    #[cfg(target_os = "macos")]
+    let env = if kind == ProtocolKind::Tots {
+        match crate::macos_tun::tots_egress_env() {
+            Ok(env) => env,
+            Err(error) => {
+                stop_vk_calls(&state, auto_api_call_ids).await;
+                return err(500, format!("cannot select ToTS underlay: {error:#}"));
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(target_os = "macos"))]
+    let env = Vec::new();
     let core = match CoreProcess::spawn(
         &core_path,
         &args,
         &state.logs_path,
         state.events.clone(),
         matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Tots),
+        stdin,
+        env,
     )
         .await
     {
@@ -1088,13 +1135,25 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
 
             let ready = match kind_for_watchdog {
                 ProtocolKind::Csqtt | ProtocolKind::Csqttr => consecutive_active_ticks >= 3,
-                ProtocolKind::Tots => tots_ready,
+                ProtocolKind::Tots => tots_ready && (cfg!(target_os = "windows")
+                    || state2.vpn.workers.load(std::sync::atomic::Ordering::Acquire) > 0),
                 // WDTToR поднимает WireGuard и TUN сам; готовность приходит
                 // событием READY от ядра либо первым активным воркером.
                 ProtocolKind::Wdtt => wdtt_ready || consecutive_active_ticks >= 3,
             };
 
             if ready && !core_stopped(&state2) {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if kind_for_watchdog == ProtocolKind::Tots {
+                    let _operation = state2.vpn.operation.lock().await;
+                    if core_stopped(&state2) { break; }
+                    if let Err(error) = vpn::start_tots_routing(&state2.vpn, &state2.events) {
+                        state2.log(format!("[VPN] ToTS routing failed: {error:#}"));
+                        state2.events.emit(Event::error(format!("ToTS routing failed: {error:#}")));
+                        finish_vpn(&state2).await;
+                        return;
+                    }
+                }
                 if matches!(kind_for_watchdog, ProtocolKind::Tots | ProtocolKind::Wdtt) {
                     state2.vpn.running.store(true, std::sync::atomic::Ordering::Release);
                     *state2.vpn.started_at.lock() = Some(std::time::Instant::now());
@@ -1606,7 +1665,7 @@ async fn core_latest_p(
             ProtocolKind::Csqttr => {
                 core_manager::fetch_latest_csqttr(&client, &state.events).await
             }
-            ProtocolKind::Tots => Some("latest".to_string()),
+            ProtocolKind::Tots => Some(core_manager::TOTS_CORE_VERSION.to_string()),
             ProtocolKind::Wdtt => Some("latest".to_string()),
         }
     };
@@ -1635,7 +1694,7 @@ async fn core_check_p(
             ProtocolKind::Csqttr => core_manager::fetch_latest_csqttr(&client, &state.events)
                 .await
                 .unwrap_or_default(),
-            ProtocolKind::Tots => "latest".to_string(),
+            ProtocolKind::Tots => core_manager::TOTS_CORE_VERSION.to_string(),
             ProtocolKind::Wdtt => "latest".to_string(),
         }
     };
@@ -1734,7 +1793,6 @@ async fn core_download_async_p(
                 state2.events.emit(Event::progress("core_download", 20));
                 match core_manager::download_tots(&client, &dest, &state2.events).await {
                     Ok(_) => {
-                        let _ = tokio::fs::write(&latest_file, "latest").await;
                         state2.events.emit(Event::progress("core_download", 100));
                         state2.log("[CORE] ToTS updated".to_string());
                     }
@@ -1824,10 +1882,7 @@ async fn core_download_sync_p(
         }
         ProtocolKind::Tots => {
             match core_manager::download_tots(&client, &dest, &state.events).await {
-                Ok(_) => {
-                    let _ = tokio::fs::write(&latest_file, "latest").await;
-                    Ok("latest".to_string())
-                }
+                Ok(_) => Ok(core_manager::TOTS_CORE_VERSION.to_string()),
                 Err(e) => Err(e),
             }
         }

@@ -17,8 +17,8 @@
 # Ревизии закреплены так же, как у CSQTT-ядер: сборка должна быть
 # воспроизводимой, а не «что сейчас в main».
 TOTS_REPO=Endlad2/ToTS
-TOTS_COMMIT=${LALUNE_TOTS_COMMIT:-6149a28}
-TOTS_SHA256=${LALUNE_TOTS_SHA256:-b1bc25ba8b60b8d6acdbb1764abd3675cb82eacef03a2e26189eff0d472489d9}
+TOTS_COMMIT=${LALUNE_TOTS_COMMIT:-75924d7775251867d4c46be3d31b687b4e9fa3cd}
+TOTS_SHA256=${LALUNE_TOTS_SHA256:-fbb9d2d79bd2d383013d2788fd809c0dfc99bc926a17e76db9208941092de956}
 
 WDTT_REPO=Endlad2/wdtt-rslib
 WDTT_COMMIT=${LALUNE_WDTT_COMMIT:-71dc0da}

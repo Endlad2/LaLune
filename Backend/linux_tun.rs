@@ -2,6 +2,7 @@
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::net::Ipv4Addr;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,14 +56,14 @@ fn physical_default_route() -> Result<(Option<String>, String)> {
     bail!("Не найден физический IPv4 default route")
 }
 
-struct Routes {
+pub struct Routes {
     undo: Vec<Vec<String>>,
     dns: Option<(PathBuf, Vec<u8>, Vec<u8>)>,
     events: EventBus,
 }
 
 impl Routes {
-    fn install(
+    pub fn install(
         name: &str,
         dns: &str,
         uid: u32,
@@ -209,6 +210,72 @@ fn dns_content(dns: &str) -> Result<Vec<u8>> {
     Ok(text.into_bytes())
 }
 
+fn tun_config(name: &str) -> Result<tun::Configuration> {
+    if unsafe { libc::geteuid() } != 0 {
+        bail!("Создание Linux TUN требует root/CAP_NET_ADMIN");
+    }
+
+    // На обычных desktop-дистрибутивах модуль tun может ещё не быть
+    // загружен к моменту первого подключения. Пробуем загрузить его до
+    // обращения к /dev/net/tun и возвращаем понятную ошибку, если узла
+    // устройства всё равно нет.
+    if !std::path::Path::new("/dev/net/tun").exists() {
+        let _ = Command::new("modprobe").arg("tun").status();
+    }
+    if !std::path::Path::new("/dev/net/tun").exists() {
+        bail!("/dev/net/tun недоступен; загрузите модуль tun (modprobe tun)");
+    }
+
+    let mut config = tun::Configuration::default();
+    config.name(name);
+    Ok(config)
+}
+
+fn configure_interface(name: &str, address: Ipv4Addr, mtu: u16, events: &EventBus) -> Result<()> {
+    // Конфигурируем и проверяем интерфейс ДО смены default route.
+    // Если хоть один шаг не удался, функция вернёт ошибку, fd закроется и
+    // физическая сеть останется основным маршрутом.
+    ip(&vec![
+        "-4".into(), "addr".into(), "replace".into(),
+        format!("{address}/32"), "dev".into(), name.into(),
+    ]).context("Назначение IPv4-адреса Linux TUN")?;
+    ip(&vec![
+        "link".into(), "set".into(), "dev".into(), name.into(),
+        "mtu".into(), mtu.to_string(), "up".into(),
+    ]).context("Поднятие Linux TUN")?;
+
+    let link = ip(&vec![
+        "-details".into(), "link".into(), "show".into(), "dev".into(), name.into(),
+    ]).context("Проверка созданного Linux TUN")?;
+    if !link.contains("UP") {
+        bail!("Linux TUN {name} создан, но интерфейс не перешёл в состояние UP");
+    }
+    let addr = ip(&vec![
+        "-4".into(), "addr".into(), "show".into(), "dev".into(), name.into(),
+    ]).context("Проверка адреса Linux TUN")?;
+    if !addr.contains(&format!("inet {address}/32")) {
+        bail!("Linux TUN {name} создан без ожидаемого адреса {address}/32");
+    }
+
+    events.emit(Event::log(format!(
+        "[TUN] Linux interface ready: {name} {address}/32 mtu={mtu}"
+    )));
+    Ok(())
+}
+
+pub fn open_tots_fd(name: &str, device_id: &str, mtu: u16, events: &EventBus) -> Result<(OwnedFd, Ipv4Addr)> {
+    use sha2::{Digest, Sha256};
+
+    let id = uuid::Uuid::parse_str(device_id).context("Некорректный ToTS device_id")?;
+    let digest = Sha256::digest(id.as_bytes());
+    let address = Ipv4Addr::new(10, 77, 1 + digest[0] % 253, 1 + digest[1] % 253);
+    let dev = tun::create(&tun_config(name)?).context("Создание ToTS TUN")?;
+    configure_interface(name, address, mtu, events)?;
+    // The device owns the original descriptor. Duplicate it for the child.
+    let fd = unsafe { BorrowedFd::borrow_raw(dev.as_raw_fd()) };
+    Ok((fd.try_clone_to_owned()?, address))
+}
+
 pub struct Session {
     handle: Option<JoinHandle<()>>,
 }
@@ -228,59 +295,11 @@ impl Session {
         full_tunnel: bool,
         bypass: Vec<String>,
     ) -> Result<Self> {
-        if unsafe { libc::geteuid() } != 0 {
-            bail!("Создание Linux TUN требует root/CAP_NET_ADMIN");
-        }
-
-        // На обычных desktop-дистрибутивах модуль tun может ещё не быть
-        // загружен к моменту первого подключения. Пробуем загрузить его до
-        // обращения к /dev/net/tun и возвращаем понятную ошибку, если узла
-        // устройства всё равно нет.
-        if !std::path::Path::new("/dev/net/tun").exists() {
-            let _ = Command::new("modprobe").arg("tun").status();
-        }
-        if !std::path::Path::new("/dev/net/tun").exists() {
-            bail!("/dev/net/tun недоступен; загрузите модуль tun (modprobe tun)");
-        }
-
         let address: Ipv4Addr = address.parse().context("Некорректный адрес TUN")?;
-        let mut config = tun::Configuration::default();
-        // На Linux crate нужен только для открытия fd TUN. Адрес, MTU и UP
-        // задаём через iproute2 ниже: так состояние csqtt0 не зависит от
-        // особенностей применения platform settings в конкретной версии tun.
-        config.name(name);
-
+        let config = tun_config(name)?;
         let dev = tun::create_as_async(&config)
             .context("Создание Linux TUN (нужны root/CAP_NET_ADMIN и /dev/net/tun)")?;
-
-        // Конфигурируем и проверяем интерфейс ДО смены default route.
-        // Если хоть один шаг не удался, функция вернёт ошибку, fd закроется и
-        // физическая сеть останется основным маршрутом.
-        ip(&vec![
-            "-4".into(), "addr".into(), "replace".into(),
-            format!("{address}/32"), "dev".into(), name.into(),
-        ]).context("Назначение IPv4-адреса Linux TUN")?;
-        ip(&vec![
-            "link".into(), "set".into(), "dev".into(), name.into(),
-            "mtu".into(), mtu.to_string(), "up".into(),
-        ]).context("Поднятие Linux TUN")?;
-
-        let link = ip(&vec![
-            "-details".into(), "link".into(), "show".into(), "dev".into(), name.into(),
-        ]).context("Проверка созданного Linux TUN")?;
-        if !link.contains("UP") {
-            bail!("Linux TUN {name} создан, но интерфейс не перешёл в состояние UP");
-        }
-        let addr = ip(&vec![
-            "-4".into(), "addr".into(), "show".into(), "dev".into(), name.into(),
-        ]).context("Проверка адреса Linux TUN")?;
-        if !addr.contains(&format!("inet {address}/32")) {
-            bail!("Linux TUN {name} создан без ожидаемого адреса {address}/32");
-        }
-
-        events.emit(Event::log(format!(
-            "[TUN] Linux interface ready: {name} {address}/32 mtu={mtu}"
-        )));
+        configure_interface(name, address, mtu, &events)?;
 
         let socket = UdpSocket::from_std({
             let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;

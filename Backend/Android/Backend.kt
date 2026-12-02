@@ -1225,7 +1225,7 @@ class Backend(private val context: Context) {
     // ============================================================
 
     private fun normalizeConfigLink(rawLink: String, selectedProtocol: String): Pair<String, String> {
-        val trimmed = rawLink.trim()
+        val trimmed = rawLink.trim().replaceFirst("tots\\://", "tots://", ignoreCase = true)
         val schemes = listOf("csqtt://", "csqttr://", "tots://", "wdtt://")
         val match = schemes.mapNotNull { scheme ->
             val index = trimmed.indexOf(scheme, ignoreCase = true)
@@ -1704,10 +1704,23 @@ class Backend(private val context: Context) {
         // expanding the URI into a long set of legacy CLI flags ourselves.
         val parsed = parseTots(rawLink)
         val cfg = JSONObject(parsed.getJSONObject("totsConfig").toString())
-        val providerNames = listOf("vk", "jazz", "ya-docs", "mail-docs", "cups")
         val primaryFromConfig = cfg.optString("provider", "vk").trim().ifEmpty { "vk" }
+        data class ProviderSetting(
+            val name: String,
+            val enabledKey: String?,
+            val percentKey: String?,
+            val defaultPercent: Int,
+        )
+        val providers = listOf(
+            ProviderSetting("telemost", null, null, if (primaryFromConfig == "telemost") 100 else 0),
+            ProviderSetting("vk", "totsVkEnabled", "totsVkPercent", 100),
+            ProviderSetting("jazz", "totsJazzEnabled", "totsJazzPercent", 0),
+            ProviderSetting("ya-docs", "totsYaDocsEnabled", "totsYaDocsPercent", 0),
+            ProviderSetting("mail-docs", "totsMailDocsEnabled", "totsMailDocsPercent", 0),
+            ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
+        )
         val rawProviderData = JSONObject((cfg.optJSONObject("provider_data") ?: JSONObject()).toString())
-        val isKeyedProviderData = providerNames.any { rawProviderData.has(it) }
+        val isKeyedProviderData = providers.any { rawProviderData.has(it.name) }
         val providerData = if (isKeyedProviderData) {
             rawProviderData
         } else {
@@ -1716,19 +1729,6 @@ class Backend(private val context: Context) {
             JSONObject().apply { put(primaryFromConfig, rawProviderData) }
         }
 
-        data class ProviderSetting(
-            val name: String,
-            val enabledKey: String,
-            val percentKey: String,
-            val defaultPercent: Int,
-        )
-        val providers = listOf(
-            ProviderSetting("vk", "totsVkEnabled", "totsVkPercent", 100),
-            ProviderSetting("jazz", "totsJazzEnabled", "totsJazzPercent", 0),
-            ProviderSetting("ya-docs", "totsYaDocsEnabled", "totsYaDocsPercent", 0),
-            ProviderSetting("mail-docs", "totsMailDocsEnabled", "totsMailDocsPercent", 0),
-            ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
-        )
         fun overrideProvider(name: String, key: String) {
             val text = settings.optString(key, "").trim()
             if (text.isNotEmpty()) {
@@ -1746,7 +1746,7 @@ class Backend(private val context: Context) {
         // ToTS treats every configured provider as a possible fallback. Remove
         // disabled providers *after* applying overrides so a stale override
         // cannot silently re-enable a provider that the user switched off.
-        providers.filter { !settings.optBoolean(it.enabledKey, true) }
+        providers.filter { it.enabledKey != null && !settings.optBoolean(it.enabledKey, true) }
             .forEach { providerData.remove(it.name) }
 
         if (settings.optBoolean("totsVkEnabled", true)) {
@@ -1757,7 +1757,8 @@ class Backend(private val context: Context) {
                     if (value.startsWith("https://") || value.startsWith("http://")) value
                     else "https://vk.ru/call/join/$value"
                 }
-            if (settings.optString("totsVkAuthMode", "manual") == "autoApi") {
+            if ((primaryFromConfig != "telemost" || providerData.has("vk")) &&
+                settings.optString("totsVkAuthMode", "manual") == "autoApi") {
                 val token = readVkToken() ?: throw IllegalArgumentException("Auto API requires VK token")
                 val workers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
                 val count = callCountForWorkers(
@@ -1801,15 +1802,15 @@ class Backend(private val context: Context) {
             providerData.put("jazz", jazz)
         }
 
-        val available = providers.filter {
-            settings.optBoolean(it.enabledKey, true) && providerData.has(it.name)
-        }
+        val available = providers.filter { providerData.has(it.name) }
         require(available.isNotEmpty()) { "ToTS: no enabled provider data" }
         var primary = primaryFromConfig
         if (available.none { it.name == primary }) primary = available.first().name
 
         val rawWeights = available.associate {
-            it.name to settings.optInt(it.percentKey, it.defaultPercent).coerceIn(0, 100)
+            val percent = it.percentKey?.let { key -> settings.optInt(key, it.defaultPercent) }
+                ?: it.defaultPercent
+            it.name to percent.coerceIn(0, 100)
         }
         val positiveSum = rawWeights.values.sum()
         val weights = linkedMapOf<String, Int>()

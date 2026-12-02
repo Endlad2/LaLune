@@ -1,103 +1,46 @@
-# .github/workflows/build-ios.yml
-#
-# Сборка LaLune под iOS (Flutter native + Swift backend + CSQTT / CSQTTR).
-
-name: Build iOS
+name: Build Apple
 
 on:
   workflow_dispatch:
-    inputs:
-      stable_version:
-        description: 'Stable release version in X.Y.Z format, e.g. 0.9.4 (empty uses STABLE-shortsha)'
-        required: false
-        type: string
-  push:
-    branches: [main, master, codex/ios16-7-build-20261129]
-    tags: ['v*']
-  pull_request:
-    branches: [main, master]
 
 permissions:
-  contents: write
+  contents: read
 
-# No `cancel-in-progress`: every observed iOS run was cancelled ~10 seconds in,
-# while the macOS job was still queued with no runner assigned. Cancelling an
-# in-flight IPA build on the next push only produces red runs and no artifact.
 concurrency:
-  group: ios-${{ github.ref }}
+  group: apple-release-${{ github.repository }}
   cancel-in-progress: false
 
 env:
   # Keep a single Flutter version across all workflows: the app code and
   # pubspec are shared, and a mismatch produces different Dart SDKs for the
   # same source tree.
+  RUST_VERSION: stable
+  TOTS_REVISION: 75924d7775251867d4c46be3d31b687b4e9fa3cd
   FLUTTER_VERSION: "3.47.5"
   XCODE_APP: /Applications/Xcode_15.4.app
   CSQTT_IOS_CORE_URL: https://github.com/Endlad2/csqtt-core/releases/latest/download/libcsqtt_ios_core.a
   CSQTTR_IOS_CORE_URL: https://github.com/Endlad2/csqttr-core/releases/latest/download/libcsqttr_ios_core.a
 
 jobs:
-  prepare-version:
-    name: Prepare version before iOS build
+  resolve-release:
     runs-on: ubuntu-latest
     outputs:
-      build_ref: ${{ steps.prepare.outputs.build_ref }}
-      version: ${{ steps.prepare.outputs.version }}
-      manual_stable: ${{ steps.prepare.outputs.manual_stable }}
+      tag: ${{ steps.release.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Stamp, commit and push manual version
-        id: prepare
-        shell: bash
+      - name: Find the latest published release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -n "${{ inputs.stable_version }}" ]]; then
-            VERSION="${{ inputs.stable_version }}"
-            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Stable version must be exactly X.Y.Z, for example 0.9.4." >&2
-              exit 1
-            fi
-            if [[ "${GITHUB_REF_TYPE}" != "branch" ]]; then
-              echo "Manual version stamping must be dispatched from a branch, not ${GITHUB_REF_TYPE}." >&2
-              exit 1
-            fi
-
-            BRANCH="${GITHUB_REF_NAME}"
-            git fetch origin "$BRANCH"
-            git checkout -B "$BRANCH" "origin/$BRANCH"
-            python .github/scripts/stamp_version.py "$VERSION"
-            git diff --check
-
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit --allow-empty -m "chore: sync LaLune version to $VERSION [skip ci]"
-            git push origin "HEAD:$BRANCH"
-
-            BUILD_REF="$(git rev-parse HEAD)"
-            MANUAL_STABLE=true
-          else
-            STABLE_VERSION="$(tr -d '\r\n' < STABLE)"
-            VERSION="${STABLE_VERSION}-$(git rev-parse --short=7 HEAD)"
-            BUILD_REF="$(git rev-parse HEAD)"
-            MANUAL_STABLE=false
-          fi
-
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "build_ref=$BUILD_REF" >> "$GITHUB_OUTPUT"
-          echo "manual_stable=$MANUAL_STABLE" >> "$GITHUB_OUTPUT"
+          TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          test -n "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Attaching Apple assets built from $GITHUB_SHA to $TAG"
 
   build-ios:
     name: Build unsigned IPA
-    needs: prepare-version
+    needs: resolve-release
     # `macos-latest` is the label GitHub always keeps provisioned; the pinned
     # `macos-14` label can stay queued (or get cancelled) on accounts without
     # that image. The "Select Xcode" step picks Xcode 15.4 when present and
@@ -110,46 +53,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ needs.prepare-version.outputs.build_ref }}
+          ref: ${{ github.sha }}
 
       - name: Run iOS tunnel unit tests
         run: bash Backend/iOS/Tests/run-tests.sh
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Resolve release version
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSION="${{ needs.prepare-version.outputs.version }}"
-
-          # Manual stable runs already build from the committed stamped SHA.
-          # For ordinary push/PR/tag builds keep the previous STABLE-shortsha
-          # behavior for the iOS backend without committing source changes.
-          if [[ "${{ needs.prepare-version.outputs.manual_stable }}" != "true" ]]; then
-            python3 - "$VERSION" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-          path = Path('Backend/iOS/Backend.swift')
-          source = path.read_text(encoding='utf-8')
-          updated, count = re.subn(
-              r'private let VERSION = "[^"]*"',
-              f'private let VERSION = "{sys.argv[1]}"',
-              source,
-              count=1,
-          )
-          if count != 1:
-              raise SystemExit('Could not stamp iOS backend version')
-          path.write_text(updated, encoding='utf-8')
-          PY
-          fi
-
-          echo "LALUNE_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "Building iOS version: $VERSION"
 
       - name: Select Xcode
         run: |
@@ -516,35 +423,189 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Attach IPA to GitHub Release
-        # This workflow also builds diagnostic artifacts from feature branches.
-        # Keep those in Actions; publish an IPA only for an explicit version tag.
-        if: github.ref_type == 'tag' && always() && hashFiles('Frontend/ios/build/LaLune.ipa') != ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare-version.outputs.version }}
+  build-desktop-macos:
+    name: Desktop macOS
+    needs: resolve-release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Build universal backend
+        working-directory: Backend/Desktop
         run: |
           set -euo pipefail
-          echo "Release tag: $TAG"
-          if [ -z "$TAG" ]; then
-            echo "::warning::no version output; leaving the IPA as a workflow artifact"
-            exit 0
-          fi
-
-          # The release itself is created by build.yml (create-release), which
-          # runs in parallel and can finish after this workflow. Wait for it
-          # instead of only attaching on tag pushes: otherwise a normal push
-          # publishes a release without the IPA even though the build succeeded.
-          for attempt in $(seq 1 40); do
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" Frontend/ios/build/LaLune.ipa --clobber
-              echo "Uploaded LaLune.ipa to $TAG"
-              gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx 'LaLune.ipa'
-              exit 0
+          # Job logs require admin rights on this repository, so surface the
+          # compiler/linker errors as an annotation instead of "exit code 101".
+          surface() {
+            python3 - "$1" "$2" <<'PY'
+          import pathlib, sys
+          target, path = sys.argv[1], sys.argv[2]
+          text = pathlib.Path(path).read_text(errors="replace")
+          lines = [l for l in text.splitlines() if "error" in l.lower()][:40] or text.splitlines()[-40:]
+          print(f"::error title=build {target} failed::" + "\n".join(lines).replace("%", "%25").replace("\n", "%0A")[:60000])
+          PY
+          }
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            if ! cargo build --release --target "$target" 2>&1 | tee "build-$target.log"; then
+              surface "$target" "build-$target.log"
+              exit 1
             fi
-            echo "release $TAG not found yet (attempt $attempt/40); waiting 30s"
-            sleep 30
+            grep -q "^error" "build-$target.log" && { surface "$target" "build-$target.log"; exit 1; }
+          done
+          mkdir -p ../../dist-macos
+          lipo -create -output ../../dist-macos/lalune-backend \
+            target/x86_64-apple-darwin/release/lalune-backend \
+            target/aarch64-apple-darwin/release/lalune-backend
+
+      - name: Copy shared assets
+        run: |
+          set -euo pipefail
+          rm -rf Frontend/assets
+          mkdir -p Frontend/assets
+          cp -R Assets/. Frontend/assets/
+
+      - name: Build Flutter app
+        working-directory: Frontend
+        run: |
+          set -euo pipefail
+          flutter config --enable-macos-desktop
+          flutter pub get
+          flutter build macos --release
+
+      - name: Checkout ToTS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: ${{ env.TOTS_REVISION }}
+          path: tots-source
+          persist-credentials: false
+
+      - name: Build ToTS for Apple Silicon
+        working-directory: tots-source
+        run: cargo build --locked --release --target aarch64-apple-darwin -p tots-client
+
+      - name: Bundle backend and all published macOS cores
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APP="Frontend/build/macos/Build/Products/Release/lalune.app"
+          cp dist-macos/lalune-backend "$APP/Contents/Resources/lalune-backend"
+          chmod +x "$APP/Contents/Resources/lalune-backend"
+          bash scripts/bundle-macos-cores.sh "$APP/Contents/Resources/cores" \
+            tots-source/target/aarch64-apple-darwin/release/tots-client "$TOTS_REVISION"
+          codesign --force --sign - "$APP/Contents/Resources/lalune-backend"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          mkdir -p Output dist-macos/dmg-root
+          ditto -c -k --keepParent "$APP" Output/LaLune-macOS.zip
+          ditto "$APP" dist-macos/dmg-root/LaLune.app
+          ln -s /Applications dist-macos/dmg-root/Applications
+          hdiutil create -volname LaLune -srcfolder dist-macos/dmg-root -ov -format UDZO Output/LaLune-macOS.dmg
+          cp dist-macos/lalune-backend Output/lalune-backend-macos
+
+      - name: Verify DMG and offline first launch
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d)"
+          MOUNT="$WORK/mount"
+          mkdir -p "$MOUNT" "$WORK/home"
+          PID=""
+          MOUNTED=0
+          cleanup() {
+            if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi
+            if [ "$MOUNTED" = 1 ]; then hdiutil detach "$MOUNT" -quiet || true; fi
+            rm -rf "$WORK"
+          }
+          trap cleanup EXIT
+          hdiutil attach Output/LaLune-macOS.dmg -readonly -nobrowse -mountpoint "$MOUNT" >/dev/null
+          MOUNTED=1
+          APP="$MOUNT/LaLune.app"
+          codesign --verify --deep --strict "$APP"
+          CORES="$APP/Contents/Resources/cores"
+          for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
+            test -s "$CORES/$core" && test -x "$CORES/$core" || exit 1
+            codesign --verify --strict "$CORES/$core"
+          done
+          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR LATEST.ToTS; do
+            test -s "$CORES/$marker"
+          done
+          HOME="$WORK/home" "$APP/Contents/Resources/lalune-backend" >"$WORK/backend.log" 2>&1 &
+          PID=$!
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:1062/ping >/dev/null; then break; fi
+            if ! kill -0 "$PID" 2>/dev/null; then cat "$WORK/backend.log"; exit 1; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:1062/ping >/dev/null || { cat "$WORK/backend.log"; exit 1; }
+          for core in csqtt-core csqtt-219 csqttr-core wdtt-core; do
+            test -x "$WORK/home/.la-lune/$core"
+            cmp "$CORES/$core" "$WORK/home/.la-lune/$core"
+          done
+          if [ "$(uname -m)" = arm64 ]; then
+            test -x "$WORK/home/.la-lune/tots-client"
+            cmp "$CORES/tots-client" "$WORK/home/.la-lune/tots-client"
+            cmp "$CORES/LATEST.ToTS" "$WORK/home/.la-lune/LATEST.ToTS"
+          else
+            test ! -e "$WORK/home/.la-lune/tots-client"
+          fi
+          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR; do
+            cmp "$CORES/$marker" "$WORK/home/.la-lune/$marker"
           done
 
-          echo "::warning::release $TAG never appeared; the IPA stays available as the LaLune-iOS-unsigned artifact"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Output-macOS
+          path: Output/*
+          if-no-files-found: error
+
+  publish:
+    name: Attach Apple builds to the release
+    needs: [resolve-release, build-ios, build-desktop-macos]
+    if: ${{ !cancelled() && (needs.build-ios.result == 'success' || needs.build-desktop-macos.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        if: needs.build-ios.result == 'success'
+        with:
+          name: LaLune-iOS-unsigned
+          path: release/ios
+
+      - uses: actions/download-artifact@v4
+        if: needs.build-desktop-macos.result == 'success'
+        with:
+          name: Output-macOS
+          path: release/macos
+
+      - name: Upload completed builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
+          IOS_RESULT: ${{ needs.build-ios.result }}
+          MACOS_RESULT: ${{ needs.build-desktop-macos.result }}
+        run: |
+          set -euo pipefail
+          assets=()
+          if [[ "$IOS_RESULT" == success ]]; then
+            assets+=(release/ios/LaLune.ipa)
+          fi
+          if [[ "$MACOS_RESULT" == success ]]; then
+            assets+=(release/macos/LaLune-macOS.zip release/macos/LaLune-macOS.dmg)
+          fi
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber

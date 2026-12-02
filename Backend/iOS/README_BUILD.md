@@ -13,7 +13,7 @@ Network Extension entitlement и таргет-расширение **не нуж
 ## Интеграция
 
 1. Скопировать все `Backend/iOS/*.swift` и `LaLuneCoreBridge.h` в target
-   `Runner` (это делает шаг «Copy iOS backend sources» в `build-ios.yml`).
+   `Runner` (это делает шаг «Copy iOS backend sources» в `build-apple.yml`).
 2. `Runner-Bridging-Header.h` должен импортировать `LaLuneCoreBridge.h` —
    иначе Swift не увидит `csqtt_run`/`csqttr_run_extended`.
 3. `Backend.shared.attach(window:)` и `Backend.shared.run()` вызывать из

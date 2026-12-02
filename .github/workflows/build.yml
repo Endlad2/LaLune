@@ -138,152 +138,30 @@ jobs:
       - name: Build (CI mode)
         run: python build.py --ci --target linux
 
+      - name: Checkout ToTS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: 75924d7775251867d4c46be3d31b687b4e9fa3cd
+          path: tots-source
+          persist-credentials: false
+
+      - name: Build and package the Linux ToTS core
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path tots-source/Cargo.toml -p tots-client
+          tar -czf Output/tots-client-x86_64-unknown-linux-gnu.tar.gz \
+            -C tots-source/target/release tots-client \
+            -C "$PWD/tots-source" LICENSE NOTICE Providers/jazz-session/LICENSE
+
       - uses: actions/upload-artifact@v4
         with:
           name: Output-Linux
-          path: Output/*.zip
+          path: |
+            Output/*.zip
+            Output/tots-client-x86_64-unknown-linux-gnu.tar.gz
           if-no-files-found: error
 
-  # ============================================================
-  #  Desktop macOS (СѓРЅРёРІРµСЂСЃР°Р»СЊРЅС‹Р№ Р±СЌРєРµРЅРґ + Flutter .app)
-  #  РќРµ Р±Р»РѕРєРёСЂСѓРµС‚ СЂРµР»РёР·: СЃРѕР±РёСЂР°РµС‚СЃСЏ СЃ continue-on-error.
-  # ============================================================
-  build-desktop-macos:
-    name: Desktop macOS
-    needs: prepare-version
-    runs-on: macos-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare-version.outputs.build_ref }}
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-          targets: x86_64-apple-darwin,aarch64-apple-darwin
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - name: Build universal backend
-        working-directory: Backend/Desktop
-        run: |
-          set -euo pipefail
-          # Job logs require admin rights on this repository, so surface the
-          # compiler/linker errors as an annotation instead of "exit code 101".
-          surface() {
-            python3 - "$1" "$2" <<'PY'
-          import pathlib, sys
-          target, path = sys.argv[1], sys.argv[2]
-          text = pathlib.Path(path).read_text(errors="replace")
-          lines = [l for l in text.splitlines() if "error" in l.lower()][:40] or text.splitlines()[-40:]
-          print(f"::error title=build {target} failed::" + "\n".join(lines).replace("%", "%25").replace("\n", "%0A")[:60000])
-          PY
-          }
-          for target in x86_64-apple-darwin aarch64-apple-darwin; do
-            if ! cargo build --release --target "$target" 2>&1 | tee "build-$target.log"; then
-              surface "$target" "build-$target.log"
-              exit 1
-            fi
-            grep -q "^error" "build-$target.log" && { surface "$target" "build-$target.log"; exit 1; }
-          done
-          mkdir -p ../../dist-macos
-          lipo -create -output ../../dist-macos/lalune-backend \
-            target/x86_64-apple-darwin/release/lalune-backend \
-            target/aarch64-apple-darwin/release/lalune-backend
-
-      - name: Copy shared assets
-        run: |
-          set -euo pipefail
-          rm -rf Frontend/assets
-          mkdir -p Frontend/assets
-          cp -R Assets/. Frontend/assets/
-
-      - name: Build Flutter app
-        working-directory: Frontend
-        run: |
-          set -euo pipefail
-          flutter config --enable-macos-desktop
-          flutter pub get
-          flutter build macos --release
-
-      - name: Bundle backend and all published macOS cores
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          APP="Frontend/build/macos/Build/Products/Release/lalune.app"
-          cp dist-macos/lalune-backend "$APP/Contents/Resources/lalune-backend"
-          chmod +x "$APP/Contents/Resources/lalune-backend"
-          bash scripts/bundle-macos-cores.sh "$APP/Contents/Resources/cores"
-          codesign --force --sign - "$APP/Contents/Resources/lalune-backend"
-          codesign --force --deep --sign - "$APP"
-          codesign --verify --deep --strict "$APP"
-          mkdir -p Output dist-macos/dmg-root
-          ditto -c -k --keepParent "$APP" Output/LaLune-macOS.zip
-          ditto "$APP" dist-macos/dmg-root/LaLune.app
-          ln -s /Applications dist-macos/dmg-root/Applications
-          hdiutil create -volname LaLune -srcfolder dist-macos/dmg-root -ov -format UDZO Output/LaLune-macOS.dmg
-          cp dist-macos/lalune-backend Output/lalune-backend-macos
-
-      - name: Verify DMG and offline first launch
-        run: |
-          set -euo pipefail
-          WORK="$(mktemp -d)"
-          MOUNT="$WORK/mount"
-          mkdir -p "$MOUNT" "$WORK/home"
-          PID=""
-          MOUNTED=0
-          cleanup() {
-            if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi
-            if [ "$MOUNTED" = 1 ]; then hdiutil detach "$MOUNT" -quiet || true; fi
-            rm -rf "$WORK"
-          }
-          trap cleanup EXIT
-          hdiutil attach Output/LaLune-macOS.dmg -readonly -nobrowse -mountpoint "$MOUNT" >/dev/null
-          MOUNTED=1
-          APP="$MOUNT/LaLune.app"
-          codesign --verify --deep --strict "$APP"
-          CORES="$APP/Contents/Resources/cores"
-          for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
-            test -s "$CORES/$core" && test -x "$CORES/$core" || exit 1
-            codesign --verify --strict "$CORES/$core"
-          done
-          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR LATEST.ToTS; do
-            test -s "$CORES/$marker"
-          done
-          HOME="$WORK/home" "$APP/Contents/Resources/lalune-backend" >"$WORK/backend.log" 2>&1 &
-          PID=$!
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:1062/ping >/dev/null; then break; fi
-            if ! kill -0 "$PID" 2>/dev/null; then cat "$WORK/backend.log"; exit 1; fi
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:1062/ping >/dev/null || { cat "$WORK/backend.log"; exit 1; }
-          for core in csqtt-core csqtt-219 csqttr-core wdtt-core; do
-            test -x "$WORK/home/.la-lune/$core"
-            cmp "$CORES/$core" "$WORK/home/.la-lune/$core"
-          done
-          if [ "$(uname -m)" = arm64 ]; then
-            test -x "$WORK/home/.la-lune/tots-client"
-            cmp "$CORES/tots-client" "$WORK/home/.la-lune/tots-client"
-            cmp "$CORES/LATEST.ToTS" "$WORK/home/.la-lune/LATEST.ToTS"
-          else
-            test ! -e "$WORK/home/.la-lune/tots-client"
-          fi
-          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR; do
-            cmp "$CORES/$marker" "$WORK/home/.la-lune/$marker"
-          done
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Output-macOS
-          path: Output/*
-          if-no-files-found: error
   # ============================================================
   #  Desktop Windows
   # ============================================================
@@ -842,24 +720,19 @@ jobs:
           file "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so"
           file "$DEST/x86_64/libcsqttr-android-x86_64.so"
 
-      - name: Refresh ToTS core binaries (jniLibs)
+      - name: Install Telemost-capable ToTS core binaries
         shell: bash
         run: |
           set -euo pipefail
-          TMP_TOTS=$(mktemp -d)
-          URL=https://github.com/Endlad2/ToTS/releases/latest/download/tots-android-multiabi.zip
-          if curl -L --fail --retry 3 -o "$TMP_TOTS/tots-android-multiabi.zip" "$URL"; then
-            unzip -o "$TMP_TOTS/tots-android-multiabi.zip" -d "$TMP_TOTS/extracted"
-            for abi in arm64-v8a armeabi-v7a x86_64; do
-              src="$TMP_TOTS/extracted/jniLibs/$abi/libtots.so"
-              [ -f "$src" ] || { echo "Missing ToTS ABI in release: $abi" >&2; exit 1; }
-              mkdir -p "Frontend/android/app/src/main/jniLibs/$abi"
-              cp "$src" "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
-            done
-          else
-            echo "ToTS multi-ABI release asset is unavailable; using the binaries bundled in the repository."
-          fi
-          rm -rf "$TMP_TOTS"
+          TMP_TOTS="$(mktemp -d)"
+          trap 'rm -rf "$TMP_TOTS"' EXIT
+          URL=https://github.com/Endlad2/ToTS/releases/download/26.02.12.19.44/tots-android-multiabi.zip
+          curl -L --fail --retry 3 -o "$TMP_TOTS/tots-android-multiabi.zip" "$URL"
+          unzip -q "$TMP_TOTS/tots-android-multiabi.zip" -d "$TMP_TOTS"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            install -D -m 755 "$TMP_TOTS/jniLibs/$abi/libtots.so" \
+              "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          done
 
       - name: Refresh WDTToR core binaries (jniLibs)
         shell: bash
@@ -1029,7 +902,6 @@ jobs:
       - prepare-version
       - build-desktop-linux
       - build-desktop-windows
-      - build-desktop-macos
       - build-desktop-openwrt
       - build-openwrt-ramips
       - build-openwrt-multiarch
@@ -1054,12 +926,6 @@ jobs:
         with:
           name: Output-Linux
           path: release/linux
-
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: Output-macOS
-          path: release/macos
 
       - uses: actions/download-artifact@v4
         with:
@@ -1102,6 +968,7 @@ jobs:
           cp release/windows/Installer-Windows.zip release/assets/
           cp release/linux/LaLune-Linux.zip release/assets/
           cp release/linux/Backend-Linux.zip release/assets/
+          cp release/linux/tots-client-x86_64-unknown-linux-gnu.tar.gz release/assets/
           cp release/openwrt/lalune-openwrt-backend release/assets/
           cp release/openwrt/lalune-openwrt-cores-aarch64.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
@@ -1115,8 +982,6 @@ jobs:
             cp "release/openwrt-multi/lalune-openwrt-cores-$abi.zip" release/assets/
           done
           cp release/android/LaLune-Android.apk release/assets/
-          if [ -f release/macos/LaLune-macOS.zip ]; then cp release/macos/LaLune-macOS.zip release/assets/; fi
-          if [ -f release/macos/LaLune-macOS.dmg ]; then cp release/macos/LaLune-macOS.dmg release/assets/; fi
           cp release/token-fetcher/LaLuneTokenFetcher_Windows.zip release/assets/
           cp release/token-fetcher/LaLuneTokenFetcher_Linux.zip release/assets/
 
@@ -1170,6 +1035,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ needs.prepare-version.outputs.build_ref }}
           name: LaLune ${{ steps.version.outputs.tag }}
           make_latest: true
           files: |
@@ -1178,6 +1044,7 @@ jobs:
             release/assets/Installer-Windows.zip
             release/assets/LaLune-Linux.zip
             release/assets/Backend-Linux.zip
+            release/assets/tots-client-x86_64-unknown-linux-gnu.tar.gz
             release/assets/lalune-openwrt-backend
             release/assets/lalune-openwrt-cores-aarch64.zip
             release/assets/lalune-openwrt-backend-ramips
@@ -1207,18 +1074,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Attach macOS build (optional)
-        if: hashFiles('release/assets/LaLune-macOS.zip') != '' || hashFiles('release/assets/LaLune-macOS.dmg') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for asset in release/assets/LaLune-macOS.zip release/assets/LaLune-macOS.dmg; do
-            if [ -f "$asset" ]; then
-              gh release upload "${{ steps.version.outputs.tag }}" "$asset" --clobber
-            fi
-          done
-
       - name: Build and publish updater bundle
         if: ${{ github.event_name == 'workflow_dispatch' }}
         shell: bash
@@ -1227,14 +1082,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-
-          # This step runs only after the GitHub release has been created and
-          # the macOS assets have been attached by the preceding step.
-          RELEASE_ASSETS="$(gh release view "$UPDATE_VERSION" --json assets --jq '.assets[].name')"
-          if ! grep -Eq '^LaLune-macOS\.(dmg|zip)$' <<< "$RELEASE_ASSETS"; then
-            echo "::error::The release exists, but no LaLune-macOS.dmg/.zip was attached. Refusing to publish an incomplete update."
-            exit 1
-          fi
 
           test -s release/assets/Installer-Windows.zip || { echo "::error::Installer-Windows.zip is missing."; exit 1; }
           test -s release/assets/LaLune-Android.apk || { echo "::error::Signed LaLune-Android.apk is missing."; exit 1; }

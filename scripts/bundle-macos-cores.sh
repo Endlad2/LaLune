@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Download the macOS release assets before signing and packaging the app.
+# Bundle the macOS release assets and the ToTS binary built by build-apple.yml.
 set -euo pipefail
 DEST="$1"
+TOTS_BIN="$2"
+TOTS_REVISION="$3"
 mkdir -p "$DEST"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -21,26 +23,21 @@ latest_tag() {
 CSQTT="$(latest_tag csqtt-core)"
 CSQTTR="$(latest_tag csqttr-core)"
 CSQTT_219="2026.09.17.17.36"
-TOTS="$(latest_tag ToTS)"
 WDTT="$(latest_tag wdtt-rslib)"
-for tag in "$CSQTT" "$CSQTTR" "$TOTS" "$WDTT"; do test -n "$tag"; done
+for tag in "$CSQTT" "$CSQTTR" "$WDTT"; do test -n "$tag"; done
 
 download csqtt-core "$CSQTT" client-macos-x86_64 "$DEST/csqtt-core"
 download csqtt-core "$CSQTT_219" client-macos-x86_64 "$DEST/csqtt-219"
 download csqttr-core "$CSQTTR" client-macos-x86_64 "$DEST/csqttr-core"
 download wdtt-rslib "$WDTT" wdtt-core-macos-universal "$DEST/wdtt-core"
-download ToTS "$TOTS" tots-client-aarch64-apple-darwin.tar.gz "$TMP/tots.tar.gz"
-mkdir -p "$TMP/tots"
-tar -xzf "$TMP/tots.tar.gz" -C "$TMP/tots"
-TOTS_BIN="$(find "$TMP/tots" -type f -name tots-client -print -quit)"
-test -n "$TOTS_BIN"
+test -s "$TOTS_BIN"
 cp "$TOTS_BIN" "$DEST/tots-client"
 
 printf '%s\n' "$CSQTT" > "$DEST/LATEST.Csqtt"
 printf '%s\n' "$CSQTT_219" > "$DEST/LATEST.CSQTT-2.1.9"
 printf '%s\n' "$CSQTTR" > "$DEST/LATEST.Csqttr"
-# The desktop API uses the literal "latest" for these two protocols.
-printf '%s\n' latest > "$DEST/LATEST.ToTS"
+# The ToTS revision identifies the bundled binary even when there is no upstream macOS asset.
+printf '%s\n' "$TOTS_REVISION" > "$DEST/LATEST.ToTS"
 printf '%s\n' latest > "$DEST/LATEST.WDTToR"
 
 for core in csqtt-core csqtt-219 csqttr-core; do

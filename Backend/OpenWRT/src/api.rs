@@ -551,15 +551,29 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     let Some(kind) = Core::supported(&config.protocol) else {
         return err(400, "Протокол не поддерживается этой сборкой");
     };
-    // ToTS получает всё из ссылки tots://, а WDTToR/CSQTT — адрес и пароль.
-    if kind != Core::Tots && (config.peer.trim().is_empty() || config.password.is_empty()) {
-        return err(400, "Укажите адрес и пароль в профиле");
-    }
-    if kind == Core::Tots && config.raw_link.trim().is_empty() {
-        return err(400, "ToTS-профиль должен содержать ссылку tots://");
-    }
+    let tots_config = if kind == Core::Tots {
+        match crate::tots::parse_uri(&config.raw_link) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => return err(400, format!("Некорректный ToTS-профиль: {error}")),
+        }
+    } else {
+        if config.peer.trim().is_empty() || config.password.is_empty() {
+            return err(400, "Укажите адрес и пароль в профиле");
+        }
+        None
+    };
     let settings = state.settings.read().clone();
-    let mut token = if matches!(settings.auth_mode.as_str(), "autoApi" | "autoVk") {
+    let wants_auto_api = match kind {
+        Core::Tots => settings.tots_vk_enabled && settings.tots_vk_auth_mode == "autoApi"
+            && tots_config.as_ref().is_some_and(|parsed| {
+                parsed.provider != "telemost" || parsed.provider_data.contains_key("vk")
+            }),
+        Core::Wdtt => settings.wdtt_vk_auth_mode == "autoApi",
+        _ => settings.auth_mode == "autoApi",
+    };
+    let mut token = if wants_auto_api
+        || (matches!(kind, Core::Csqtt | Core::Csqttr | Core::Legacy) && settings.auth_mode == "autoVk")
+    {
         match vk::read_token(&state.app_dir) {
             Some(token) => Some(token),
             None => return err(400, "Импортируйте VK-токен для автоматического режима"),
@@ -589,7 +603,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     }
 
     let mut runtime_config = config.clone();
-    if settings.auth_mode == "externalHashes" {
+    if matches!(kind, Core::Csqtt | Core::Csqttr | Core::Legacy) && settings.auth_mode == "externalHashes" {
         if settings.external_hashes_url.trim().is_empty() {
             return err(400, "external hashes URL is empty");
         }
@@ -617,12 +631,19 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
         state.log(format!("[VPN] Автоматический выбор воркеров: {workers}"));
     }
 
-    // АвтоAPI создаёт VK-звонки перед запуском ядра. У ToTS и WDTToR свой
-    // переключатель, у CSQTT — общий authMode.
-    let wants_auto_api = match kind {
-        Core::Tots => settings.tots_vk_enabled && settings.tots_vk_auth_mode == "autoApi",
-        Core::Wdtt => settings.wdtt_vk_auth_mode == "autoApi",
-        _ => settings.auth_mode == "autoApi",
+    let (tun_fd, tots_tun) = match &tots_config {
+        Some(parsed) => {
+            let mtu = settings.tots_mtu.clamp(576, 1400) as u16;
+            match crate::linux_tun::open_tots_fd(vpn::TUN_NAME, &parsed.device_id, mtu, &state.events) {
+                Ok((fd, address)) => (Some(fd), Some(vpn::TunConf {
+                    ip: address.to_string(),
+                    dns: vpn::DEFAULT_DNS.into(),
+                    mtu,
+                })),
+                Err(error) => return err(500, format!("Не удалось открыть ToTS TUN: {error:#}")),
+            }
+        }
+        None => (None, None),
     };
     let auto_calls = if wants_auto_api {
         state.log("[VK] AutoAPI: запрашиваю хеши звонков");
@@ -651,7 +672,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     }
     let core_path = bundle_core.as_ref().map(|core| core.path()).unwrap_or(&state.core_path);
     let core = match CoreProcess::spawn(core_path, &args, state.core_logs.clone(), state.events.clone(),
-        kind.password_env().then_some(runtime_config.password.as_str()), token.as_deref()).await {
+        kind.password_env().then_some(runtime_config.password.as_str()), token.as_deref(), tun_fd).await {
         Ok(c) => c, Err(e) => return err(500, format!("spawn failed: {}", e)),
     };
     drop(bundle_core);
@@ -682,12 +703,23 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
         while tokio::time::Instant::now() < deadline && !tun_started {
             if core_stopped(&state2) { break; }
 
-            let ready = readiness.lock().ready_params();
-            if let Some((ip, dns)) = ready {
+            let legacy_params = if tots_tun.is_none() {
+                readiness.lock().ready_params()
+            } else {
+                None
+            };
+            let tots_ready = tots_tun.is_some() && readiness.lock().tots_ready();
+            if tots_ready || legacy_params.is_some() {
                 let _operation = state2.vpn.operation.lock().await;
-                state2.log(format!("[VPN] TUN params: ip={} dns={}", ip, dns));
-
-                if let Err(e) = vpn::start_tun(state2.vpn.clone(), ip, dns, state2.events.clone()) {
+                if core_stopped(&state2) { break; }
+                let result = if let Some(conf) = &tots_tun {
+                    vpn::start_tots_routing(&state2.vpn, conf.clone(), state2.events.clone())
+                } else {
+                    let (ip, dns) = legacy_params.expect("legacy TUN is ready");
+                    state2.log(format!("[VPN] TUN params: ip={} dns={}", ip, dns));
+                    vpn::start_tun(state2.vpn.clone(), ip, dns, state2.events.clone())
+                };
+                if let Err(e) = result {
                     state2.log(format!("[VPN] tun start failed: {e:#}"));
                     state2.events.emit(Event::error(format!("tun start failed: {e:#}")));
                     finish_vpn(&state2).await;
@@ -703,7 +735,12 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
         }
 
         if !tun_started {
-            state2.log("[VPN] timeout: 3 consecutive Активных>0 ticks not seen within 90s");
+            let reason = if kind == Core::Tots {
+                "[VPN] ToTS did not report a ready tunnel and healthy worker"
+            } else {
+                "[VPN] timeout: 3 consecutive Активных>0 ticks not seen within 90s"
+            };
+            state2.log(reason);
             state2.events.emit(Event::status(false));
         }
         if tun_started {

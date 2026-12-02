@@ -31,7 +31,13 @@ DetectedConfigInput? detectConfigInput(String raw) {
   }
 
   final lower = input.toLowerCase();
-  const schemes = <String>['csqttr://', 'csqtt://', 'tots://', 'wdtt://'];
+  const schemes = <String>[
+    'csqttr://',
+    'csqtt://',
+    'tots://',
+    r'tots\://',
+    'wdtt://',
+  ];
   int? schemeIndex;
   String? scheme;
   for (final candidate in schemes) {
@@ -75,7 +81,7 @@ DetectedConfigInput? detectConfigInput(String raw) {
     default:
       if (scheme == 'csqttr://') {
         protocol = 'CSQTTR';
-      } else if (scheme == 'tots://') {
+      } else if (scheme == 'tots://' || scheme == r'tots\://') {
         protocol = 'ToTS';
       } else if (scheme == 'wdtt://') {
         protocol = 'WDTToR';
@@ -89,9 +95,11 @@ DetectedConfigInput? detectConfigInput(String raw) {
       }
   }
 
-  final payload = scheme == 'csqttr://'
-      ? 'csqtt://${uri.substring('csqttr://'.length)}'
-      : uri;
+  final payload = switch (scheme) {
+    'csqttr://' => 'csqtt://${uri.substring(scheme.length)}',
+    r'tots\://' => 'tots://${uri.substring(scheme.length)}',
+    _ => uri,
+  };
   return DetectedConfigInput(
     protocol: protocol,
     payload: payload,

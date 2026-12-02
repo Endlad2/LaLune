@@ -191,10 +191,22 @@ pub struct CoreProcess {
 pub struct CoreReadiness {
     params: Option<(String, String)>,
     active_ticks: u8,
+    tots_tun_connected: bool,
+    tots_workers: u32,
 }
 
 impl CoreReadiness {
     fn observe(&mut self, line: &str) {
+        if line.contains("ToTS TUN connected") {
+            self.tots_tun_connected = true;
+        }
+        if line.contains("ToTS status") {
+            if let Some(workers) = line.split_whitespace().find_map(|field| {
+                field.strip_prefix("workers=")?.parse::<u32>().ok()
+            }) {
+                self.tots_workers = workers;
+            }
+        }
         if let Some(params) = crate::vpn::parse_tunconf(line) {
             self.params = Some(params);
         }
@@ -205,6 +217,10 @@ impl CoreReadiness {
                 0
             };
         }
+    }
+
+    pub fn tots_ready(&self) -> bool {
+        self.tots_tun_connected && self.tots_workers > 0
     }
 
     pub fn ready_params(&self) -> Option<(String, String)> {
@@ -314,6 +330,7 @@ impl CoreProcess {
         events: EventBus,
         password_env: Option<&str>,
         vk_token: Option<&str>,
+        tun_fd: Option<std::os::fd::OwnedFd>,
     ) -> Result<Self> {
         let bootstrap = vk_token.map(vk_bootstrap);
         let secrets = core_secrets(args, password_env.into_iter().chain(vk_token)
@@ -324,7 +341,12 @@ impl CoreProcess {
         if let Some(password) = password_env {
             cmd.env("CSQTT_PASSWORD", password);
         }
-        cmd.stdin(if bootstrap.is_some() { Stdio::piped() } else { Stdio::null() })
+        let stdin = match (&bootstrap, tun_fd) {
+            (Some(_), _) => Stdio::piped(),
+            (None, Some(fd)) => Stdio::from(fd),
+            (None, None) => Stdio::null(),
+        };
+        cmd.stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
@@ -650,7 +672,7 @@ fn build_tots_args(
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups"]
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost"]
             .into_iter()
             .find(|name| provider_data.contains_key(*name))
             .unwrap_or("vk")
@@ -658,6 +680,7 @@ fn build_tots_args(
     };
 
     let percentages = crate::tots::normalize_percentages(&[
+        ("telemost", true, if provider == "telemost" { 100 } else { 0 }, provider_data.contains_key("telemost")),
         ("vk", settings.tots_vk_enabled, settings.tots_vk_percent, provider_data.contains_key("vk")),
         ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, provider_data.contains_key("jazz")),
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, provider_data.contains_key("ya-docs")),
@@ -675,9 +698,8 @@ fn build_tots_args(
         "--provider-data".into(), serde_json::Value::Object(provider_data).to_string(),
         "--n".into(), workers.to_string(),
         "--mtu".into(), settings.tots_mtu.clamp(576, 1400).to_string(),
-        // Интерфейс создаёт само ядро: на роутере есть root и /dev/net/tun.
-        "--tun-name".into(), crate::vpn::TOTS_TUN_NAME.into(),
-        "--tun-default-route".into(),
+        "--tun-name".into(), crate::vpn::TUN_NAME.into(),
+        "--tun-fd".into(), "0".into(),
     ];
     if let Some(pct) = percentages {
         args.push("--workers_percent".into());
@@ -702,6 +724,39 @@ mod log_tests {
             pattern.replace_all("secret.key token-value another", "[redacted]"),
             "[redacted] [redacted] [redacted]"
         );
+    }
+
+    #[test]
+    fn telemost_profile_import_passes_provider_and_waits_for_a_worker() {
+        use base64::Engine as _;
+        use crate::bundled_cores::Core;
+        let data = serde_json::json!({
+            "version": 1,
+            "peer": "203.0.113.1",
+            "webrtc_port": 7800,
+            "turn_port": 7801,
+            "password": "fixture-password",
+            "device_id": "00000000-0000-4000-8000-000000000001",
+            "provider": "telemost",
+            "provider_data": {"telemost": {"join_link": "https://telemost.yandex.com/j/123"}}
+        });
+        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data.to_string());
+        let (link, core) = crate::config::normalize_for_core(
+            &format!(r"ToTS: tots\://{encoded}"), Core::Csqtt,
+        );
+        assert_eq!(core, Core::Tots);
+        let config = crate::config::parse_for_core(&link, core).unwrap();
+        let args = build_tots_args(&config, &crate::settings::Settings::default());
+        assert_eq!(config.peer, "203.0.113.1");
+        assert!(args.windows(2).any(|p| p == ["--provider", "telemost"]));
+        assert!(args.windows(2).any(|p| p == ["--workers_percent", r#"{"telemost":100}"#]));
+        assert!(args.windows(2).any(|p| p == ["--tun-fd", "0"]));
+
+        let mut readiness = CoreReadiness::default();
+        readiness.observe("ToTS TUN connected without changing system default routes workers=0");
+        assert!(!readiness.tots_ready());
+        readiness.observe("ToTS status tun_tx_mb=0.0 workers=1 workers_telemost=1");
+        assert!(readiness.tots_ready());
     }
 
     #[test]

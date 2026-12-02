@@ -74,7 +74,7 @@ pub fn app_dir() -> Result<PathBuf> {
 
 // Install packaged cores into the same data directory used by the download API.
 // Run in the backend (not the unprivileged GUI), so HOME is resolved consistently.
-// Never overwrite a previously installed or manually updated binary.
+// Refresh an old ToTS binary when the bundle carries the compatible revision.
 #[cfg(target_os = "macos")]
 fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
     use std::fs;
@@ -98,10 +98,15 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
             continue; // Only the arm64 ToTS release exists.
         }
         let dest = app_dir.join(name);
-        if dest.exists() {
+        let source = bundled.join(name);
+        let marker_path = app_dir.join(marker);
+        if dest.exists() && (name != "tots-client"
+            || fs::read_to_string(&marker_path).is_ok_and(|version| {
+                version.trim() == crate::core_manager::TOTS_CORE_VERSION
+            }))
+        {
             continue;
         }
-        let source = bundled.join(name);
         let version = fs::read(bundled.join(marker))?;
         if version.is_empty() || fs::metadata(&source)?.len() == 0 {
             anyhow::bail!("empty bundled core or version: {}", name);
@@ -113,7 +118,7 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
             fs::copy(&source, &staging)?;
             fs::set_permissions(&staging, fs::Permissions::from_mode(0o755))?;
             fs::rename(&staging, &dest)?;
-            fs::write(app_dir.join(marker), &version)?;
+            fs::write(&marker_path, &version)?;
             Ok(())
         })();
         if install.is_err() {

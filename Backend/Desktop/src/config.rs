@@ -189,6 +189,9 @@ pub fn parse_link_for_protocol(link: &str, protocol: &str) -> Result<ConfigItem>
     }
     let lower = link.to_ascii_lowercase();
 
+    if lower.starts_with("tots://") || lower.starts_with(r"tots\://") {
+        return parse_tots(link);
+    }
     log::info!("[PARSE] scheme-detect link={}", short_link(link));
 
     if lower.starts_with("csqtt://") {
@@ -204,8 +207,6 @@ pub fn parse_link_for_protocol(link: &str, protocol: &str) -> Result<ConfigItem>
         Ok(config)
     } else if lower.starts_with("olcrtc://") {
         parse_generic(link, "OLCRTC", "olcrtc://")
-    } else if lower.starts_with("tots://") {
-        parse_tots(link)
     } else if lower.starts_with("wdtt://") {
         parse_wdtt(link)
     } else {
@@ -422,7 +423,8 @@ fn parse_tots(link: &str) -> Result<ConfigItem> {
     cfg.peer = parsed.peer.clone();
     cfg.password = parsed.password;
     cfg.name = format!("ToTS · {}", parsed.peer);
-    cfg.raw_link = link.trim().to_string();
+    let (_, payload) = link.trim().split_once("://").expect("validated ToTS scheme");
+    cfg.raw_link = format!("tots://{}", payload.trim());
     Ok(cfg)
 }
 

@@ -729,7 +729,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final decoded = jsonDecode(utf8.decode(base64Decode(payload)));
       if (decoded is Map && decoded['provider_data'] is Map) {
         final data = Map<String, dynamic>.from(decoded['provider_data'] as Map);
-        const providerKeys = {'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups'};
+        const providerKeys = {'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost'};
         if (data.keys.any(providerKeys.contains)) return data;
         final primary = (decoded['provider'] ?? 'vk').toString();
         return <String, dynamic>{primary: data};

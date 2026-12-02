@@ -272,20 +272,25 @@ fn default_tots_mtu() -> u16 { 1200 }
 
 pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
     let trimmed = link.trim();
-    let payload = trimmed.strip_prefix("tots://")
-        .or_else(|| trimmed.strip_prefix("ToTS://"))
+    let (scheme, payload) = trimmed.split_once("://")
         .ok_or_else(|| anyhow!("invalid ToTS scheme"))?;
+    if !scheme.trim_end_matches('\\').eq_ignore_ascii_case("tots") {
+        return Err(anyhow!("invalid ToTS scheme"));
+    }
     let encoded = payload.trim();
     let bytes = URL_SAFE_NO_PAD.decode(encoded)
         .or_else(|_| URL_SAFE.decode(encoded))
         .map_err(|e| anyhow!("invalid ToTS base64: {e}"))?;
-    let cfg: TotsUriConfig = serde_json::from_slice(&bytes)
+    let mut cfg: TotsUriConfig = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow!("invalid ToTS JSON: {e}"))?;
     if cfg.version != 1 { return Err(anyhow!("unsupported ToTS version {}", cfg.version)); }
     if cfg.peer.trim().is_empty() || cfg.password.is_empty() || cfg.device_id.trim().is_empty() {
         return Err(anyhow!("incomplete ToTS config"));
     }
     if !(576..=1400).contains(&cfg.mtu) { return Err(anyhow!("invalid ToTS MTU")); }
+    if cfg.provider == "telemost" && cfg.provider_data.get("join_link").is_some() {
+        cfg.provider_data = serde_json::json!({"telemost": cfg.provider_data});
+    }
     Ok(cfg)
 }
 
@@ -429,12 +434,13 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups"].into_iter()
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost"].into_iter()
             .find(|name| provider_data.contains_key(*name)).unwrap_or("vk").to_string()
     };
 
     let has = |name: &str| provider_data.contains_key(name);
     let percentages = normalize_worker_percentages(&[
+        ("telemost", true, if provider == "telemost" { 100 } else { 0 }, has("telemost")),
         ("vk", settings.tots_vk_enabled, settings.tots_vk_percent, has("vk")),
         ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, has("jazz")),
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, has("ya-docs")),
@@ -460,6 +466,9 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     if settings.tots_relay_only { args.push("--relay-only".into()); }
     args.push("--tun-name".into());
     args.push(crate::vpn::TOTS_TUN_NAME.into());
+    #[cfg(target_os = "linux")]
+    args.extend(["--tun-fd".into(), "0".into()]);
+    #[cfg(target_os = "windows")]
     args.push("--tun-default-route".into());
     Ok(args)
 }
@@ -575,6 +584,37 @@ pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
     }
 }
 
+
+#[cfg(test)]
+mod tots_tests {
+    use super::*;
+    use base64::Engine as _;
+
+    #[test]
+    fn imports_escaped_telemost_profile_and_passes_provider_to_core() {
+        let data = serde_json::json!({
+            "version": 1,
+            "peer": "203.0.113.1",
+            "webrtc_port": 7800,
+            "turn_port": 7801,
+            "password": "fixture-password",
+            "device_id": "00000000-0000-4000-8000-000000000001",
+            "provider": "telemost",
+            "provider_data": {"telemost": {"join_link": "https://telemost.yandex.com/j/123"}},
+            "mtu": 1200
+        });
+        let link = format!(r"ToTS\://{}", URL_SAFE_NO_PAD.encode(data.to_string()));
+        let config = crate::config::parse_link(&link).unwrap();
+        assert_eq!(config.protocol, "ToTS");
+        assert!(config.raw_link.starts_with("tots://"));
+
+        let args = build_tots_args(&config, &Settings::default()).unwrap();
+        assert!(args.windows(2).any(|p| p == ["--provider", "telemost"]));
+        assert!(args.windows(2).any(|p| p == ["--workers_percent", r#"{"telemost":100}"#]));
+        assert_eq!(args.iter().any(|arg| arg == "--tun-default-route"), cfg!(windows));
+        assert_eq!(args.iter().any(|arg| arg == "--tun-fd"), cfg!(target_os = "linux"));
+    }
+}
 
 #[cfg(test)]
 mod jazz_pool_validation_tests {

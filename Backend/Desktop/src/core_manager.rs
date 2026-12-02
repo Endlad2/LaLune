@@ -23,8 +23,22 @@ pub const CSQTTR_URL_TEMPLATE: &str =
 pub const CSQTT_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/csqtt-core/releases/download/{VER}/{FILE}";
 pub const CSQTT_219_RELEASE: &str = "2026.09.17.17.36";
-pub const TOTS_URL_TEMPLATE: &str =
+#[cfg(target_os = "linux")]
+const TOTS_URL_TEMPLATE: &str =
+    "https://github.com/Endlad2/LaLune/releases/latest/download/{FILE}";
+#[cfg(target_os = "windows")]
+const TOTS_URL_TEMPLATE: &str =
+    "https://github.com/Endlad2/ToTS/releases/download/26.02.12.19.44/{FILE}";
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+const TOTS_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/ToTS/releases/latest/download/{FILE}";
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub const TOTS_CORE_VERSION: &str = "75924d7775251867d4c46be3d31b687b4e9fa3cd";
+#[cfg(target_os = "windows")]
+pub const TOTS_CORE_VERSION: &str = "26.02.12.19.44";
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub const TOTS_CORE_VERSION: &str = "latest";
 
 pub const PROXY_URL: &str = "http://31.77.148.203:8855/?url=";
 pub const USER_AGENT_BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -249,11 +263,28 @@ pub async fn download_tots(
     dest: &Path,
     events: &EventBus,
 ) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    if let Some(bundled) = std::env::current_exe()?.parent().map(|path| path.join("cores/tots-client")) {
+        if bundled.is_file() {
+            let tmp = dest.with_file_name(format!(".tots-client-{}.tmp", uuid::Uuid::new_v4()));
+            let install = async {
+                tokio::fs::copy(&bundled, &tmp).await?;
+                tokio::fs::rename(&tmp, dest).await?;
+                let version = tokio::fs::read(bundled.with_file_name("LATEST.ToTS")).await?;
+                tokio::fs::write(dest.with_file_name("LATEST.ToTS"), version).await
+            }.await;
+            if install.is_err() { let _ = tokio::fs::remove_file(&tmp).await; }
+            install?;
+            return Ok(());
+        }
+    }
+
     let asset = tots_asset_name();
     if asset == "tots-client-unsupported" {
         return Err(anyhow!("ToTS desktop binary is not published for this platform/architecture"));
     }
     let url = TOTS_URL_TEMPLATE.replace("{FILE}", asset);
+    if let Some(parent) = dest.parent() { tokio::fs::create_dir_all(parent).await?; }
     let urls = [
         url.clone(),
         format!("{}{}", PROXY_URL, urlencode(&url)),
@@ -272,16 +303,31 @@ pub async fn download_tots(
                 let reader = std::io::Cursor::new(bytes.as_ref());
                 let mut archive = zip::ZipArchive::new(reader)?;
                 let mut found = None;
+                let mut wintun = None;
                 for idx in 0..archive.len() {
                     let mut entry = archive.by_index(idx)?;
-                    if entry.name().replace('\\', "/").ends_with("tots-client.exe") {
-                        let mut out = Vec::new();
-                        std::io::Read::read_to_end(&mut entry, &mut out)?;
-                        found = Some(out);
-                        break;
+                    let name = entry.name().rsplit(['/', '\\']).next().unwrap_or("");
+                    let out = match name {
+                        "tots-client.exe" => &mut found,
+                        "wintun.dll" => &mut wintun,
+                        _ => continue,
+                    };
+                    let mut data = Vec::new();
+                    std::io::Read::read_to_end(&mut entry, &mut data)?;
+                    *out = Some(data);
+                }
+                let exe = found.ok_or_else(|| anyhow!("tots-client.exe missing in ToTS archive"))?;
+                let dll = wintun.ok_or_else(|| anyhow!("wintun.dll missing in ToTS archive"))?;
+                let dll_path = dest.with_file_name("wintun.dll");
+                if !dll_path.is_file() {
+                    let tmp = dll_path.with_file_name(format!(".wintun-{}.tmp", uuid::Uuid::new_v4()));
+                    tokio::fs::write(&tmp, dll).await?;
+                    if let Err(error) = tokio::fs::rename(&tmp, &dll_path).await {
+                        let _ = tokio::fs::remove_file(&tmp).await;
+                        return Err(error.into());
                     }
                 }
-                found.ok_or_else(|| anyhow!("tots-client.exe missing in ToTS archive"))?
+                exe
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -301,8 +347,7 @@ pub async fn download_tots(
                 found.ok_or_else(|| anyhow!("tots-client missing in ToTS archive"))?
             }
         };
-        if let Some(parent) = dest.parent() { tokio::fs::create_dir_all(parent).await?; }
-        let tmp = dest.with_extension("tmp");
+        let tmp = dest.with_file_name(format!(".tots-client-{}.tmp", uuid::Uuid::new_v4()));
         tokio::fs::write(&tmp, &extracted).await?;
         #[cfg(unix)]
         {
@@ -311,8 +356,8 @@ pub async fn download_tots(
             perms.set_mode(0o755);
             tokio::fs::set_permissions(&tmp, perms).await?;
         }
-        if dest.exists() { let _ = tokio::fs::remove_file(dest).await; }
         tokio::fs::rename(&tmp, dest).await?;
+        tokio::fs::write(dest.with_file_name("LATEST.ToTS"), TOTS_CORE_VERSION).await?;
         events.emit(Event::log(format!("[DOWNLOAD][ToTS] OK ({} bytes) → {}", extracted.len(), dest.display())));
         return Ok(());
     }
@@ -468,6 +513,8 @@ impl CoreProcess {
         log_file: &Path,
         events: EventBus,
         isolate_network: bool,
+        stdin: Stdio,
+        env: Vec<(&str, String)>,
     ) -> Result<Self> {
         if let Some(parent) = log_file.parent() {
             tokio::fs::create_dir_all(parent).await?;
@@ -484,7 +531,7 @@ impl CoreProcess {
         #[cfg(not(target_os = "linux"))]
         { let _ = isolate_network; cmd.args(args); }
 
-        cmd.stdin(Stdio::null())
+        cmd.envs(env).stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
@@ -578,7 +625,9 @@ mod windows_lifecycle_tests {
             "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(),
             "[Console]::Out.WriteLine('CORE-STDOUT-READY'); [Console]::Error.WriteLine('CORE-STDERR-READY'); Start-Sleep -Seconds 30".into(),
         ];
-        let mut core = CoreProcess::spawn(&executable, &args, &log_file, EventBus::new(64), true)
+        let mut core = CoreProcess::spawn(
+            &executable, &args, &log_file, EventBus::new(64), true, Stdio::null(), Vec::new(),
+        )
             .await.unwrap();
         let ready = tokio::time::timeout(Duration::from_secs(10), async {
             loop {

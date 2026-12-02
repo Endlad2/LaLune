@@ -4,17 +4,17 @@
 
 | Файл ↕▾ | Что делает ↕▾ |
 |---|---|
-| `build.yml` | Desktop (Windows + Linux + macOS), OpenWRT, Android APK, Token Fetcher, Release |
-| `build-ios.yml` | iOS IPA (unsigned, для AltStore/Scarlet) |
+| `build.yml` | Desktop (Windows + Linux), OpenWRT, Android APK, Token Fetcher, Release |
+| `build-apple.yml` | Ручная сборка macOS ZIP/DMG и iOS IPA (unsigned, для AltStore/Scarlet) |
 | `deploy-site.yml` | Flutter Web → GitHub Pages |
 
 ## Триггеры
 
 Сборочные workflow запускаются:
 
-- при `push` в `main` / `release` (`build-ios` — ещё `master`)
+- при `push` в `main` / `release`
 - вручную через **Actions → Run workflow**
-- `build-ios` дополнительно на теги `v*` (для аттача IPA к релизу)
+- `build-apple.yml` запускается вручную, собирает выбранную ветку или тег. Файлы загружаются в последний опубликованный релиз, определённый в начале запуска.
 
 ## Как работает `build.yml`
 
@@ -110,10 +110,10 @@ GitHub Release с тегом вида `26.10.03.15.30`.
 - `LaLuneTokenFetcher_Windows.zip`
 - `LaLuneTokenFetcher_Linux.zip`
 
-## Как работает `build-ios.yml`
+## Как собирается IPA в `build-apple.yml`
 
 ```
-macos-14
+macos-latest
 ├── Xcode 15.4
 ├── flutter 3.29.0
 ├── xcodegen

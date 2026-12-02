@@ -36,16 +36,17 @@ fn default_mtu() -> u16 {
 /// Разбирает и проверяет `tots://` ссылку.
 pub fn parse_uri(link: &str) -> Result<TotsUri> {
     let trimmed = link.trim();
-    let payload = trimmed
-        .strip_prefix("tots://")
-        .or_else(|| trimmed.strip_prefix("ToTS://"))
+    let (scheme, payload) = trimmed.split_once("://")
         .ok_or_else(|| anyhow!("invalid ToTS scheme"))?;
+    if !scheme.trim_end_matches('\\').eq_ignore_ascii_case("tots") {
+        return Err(anyhow!("invalid ToTS scheme"));
+    }
     let encoded = payload.trim();
     let bytes = URL_SAFE_NO_PAD
         .decode(encoded)
         .or_else(|_| URL_SAFE.decode(encoded))
         .map_err(|e| anyhow!("invalid ToTS base64: {e}"))?;
-    let uri: TotsUri =
+    let mut uri: TotsUri =
         serde_json::from_slice(&bytes).map_err(|e| anyhow!("invalid ToTS JSON: {e}"))?;
     if uri.version != 1 {
         return Err(anyhow!("unsupported ToTS version {}", uri.version));
@@ -55,6 +56,10 @@ pub fn parse_uri(link: &str) -> Result<TotsUri> {
     }
     if !(576..=1400).contains(&uri.mtu) {
         return Err(anyhow!("invalid ToTS MTU"));
+    }
+    if uri.provider == "telemost" && uri.provider_data.contains_key("join_link") {
+        let data = Value::Object(std::mem::take(&mut uri.provider_data));
+        uri.provider_data.insert("telemost".into(), data);
     }
     Ok(uri)
 }

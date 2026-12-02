@@ -21,8 +21,6 @@ use std::time::Instant;
 use crate::events::{Event, EventBus};
 
 pub const CORE_LISTEN_PORT: u16 = 52230;
-/// ToTS создаёт и владеет своим интерфейсом (как и на десктопе).
-pub const TOTS_TUN_NAME: &str = "tots0";
 /// WDTToR создаёт и владеет своим интерфейсом.
 pub const WDTT_TUN_NAME: &str = "wdtt0";
 pub const TUN_NAME: &str = "lalune0";
@@ -248,6 +246,17 @@ pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, even
         "[TUN] {} ready; iptables mark={} -> table={} -> {}",
         TUN_NAME, VPN_MARK, ROUTE_TABLE, TUN_NAME
     )));
+    Ok(())
+}
+
+pub fn start_tots_routing(runtime: &VpnRuntime, config: TunConf, events: EventBus) -> Result<()> {
+    let uid = runtime.core_uid.load(Ordering::Acquire);
+    let routing = OpenWrtRouting::install(TUN_NAME, &config.dns, uid, events)?;
+    *runtime.tun_conf.lock() = Some(config);
+    *runtime.routing.lock() = Some(routing);
+    *runtime.started_at.lock() = Some(Instant::now());
+    *runtime.session_id.lock() = uuid::Uuid::new_v4().to_string();
+    runtime.running.store(true, Ordering::Release);
     Ok(())
 }
 

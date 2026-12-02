@@ -24,8 +24,10 @@ use crate::events::{Event, EventBus};
 pub const CORE_LISTEN_PORT: u16 = 1080;
 /// CSQTT/CSQTTR TUN interface created by LaLune itself.
 pub const CSQTT_TUN_NAME: &str = "csqtt0";
-/// ToTS creates and owns its own TUN interface.
+#[cfg(not(target_os = "macos"))]
 pub const TOTS_TUN_NAME: &str = "tots0";
+#[cfg(target_os = "macos")]
+pub const TOTS_TUN_NAME: &str = "utun106";
 /// WDTToR creates and owns its own TUN interface.
 pub const WDTT_TUN_NAME: &str = "wdtt0";
 pub const TUN_MTU: u16 = 1400;
@@ -133,6 +135,10 @@ pub struct VpnRuntime {
     pub handle: Mutex<Option<crate::linux_tun::Session>>,
     #[cfg(target_os = "linux")]
     pub core_uid: AtomicU32,
+    #[cfg(target_os = "linux")]
+    tots_routes: Mutex<Option<crate::linux_tun::Routes>>,
+    #[cfg(target_os = "macos")]
+    tots_routes: Mutex<Option<crate::macos_tun::Routes>>,
 
     #[cfg(target_os = "macos")]
     pub handle: Mutex<Option<crate::macos_tun::Session>>,
@@ -187,6 +193,8 @@ impl VpnRuntime {
             handle: Mutex::new(None),
             #[cfg(target_os = "linux")]
             core_uid: AtomicU32::new(0),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            tots_routes: Mutex::new(None),
 
             #[cfg(target_os = "macos")]
             handle: Mutex::new(None),
@@ -327,6 +335,8 @@ impl VpnRuntime {
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
+            let routes = { self.tots_routes.lock().take() };
+            drop(routes);
             let session = { self.handle.lock().take() };
             if let Some(session) = session { session.stop().await; }
         }
@@ -1200,6 +1210,34 @@ pub fn parse_tots_worker_status(line: &str) -> Option<(u64, u64)> {
         .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
         .unwrap_or(workers);
     Some((workers, target))
+}
+
+#[cfg(target_os = "linux")]
+pub fn start_tots_routing(runtime: &VpnRuntime, events: &EventBus) -> Result<()> {
+    let routes = crate::linux_tun::Routes::install(
+        TOTS_TUN_NAME,
+        DEFAULT_DNS,
+        runtime.core_uid.load(Ordering::Acquire),
+        true,
+        &runtime.bypass_routes.lock().clone(),
+        events.clone(),
+    )?;
+    *runtime.tots_routes.lock() = Some(routes);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn start_tots_routing(runtime: &VpnRuntime, events: &EventBus) -> Result<()> {
+    let routes = crate::macos_tun::install_tots_routes(
+        TOTS_TUN_NAME,
+        DEFAULT_DNS,
+        runtime.core_pid.load(Ordering::Acquire),
+        &runtime.core_peer.lock(),
+        &runtime.bypass_routes.lock().clone(),
+        events.clone(),
+    )?;
+    *runtime.tots_routes.lock() = Some(routes);
+    Ok(())
 }
 
 /// The pool-ready log is not enough: TUN and default routes are established

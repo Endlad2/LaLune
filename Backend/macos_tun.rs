@@ -109,7 +109,7 @@ fn network_services() -> Vec<String> {
         .unwrap_or_default()
 }
 
-struct Routes {
+pub struct Routes {
     undo: Vec<Vec<String>>,
     /// (service, прежние DNS, установленные DNS; пусто = автоматические)
     dns: Vec<(String, Vec<String>, Vec<String>)>,
@@ -225,6 +225,30 @@ impl Drop for Routes {
             }
         }
     }
+}
+
+pub fn tots_egress_env() -> Result<Vec<(&'static str, String)>> {
+    let (_, iface) = physical_default_route()?;
+    let name = std::ffi::CString::new(iface.as_str())?;
+    // if_nametoindex only reads the NUL-terminated interface name.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    if index == 0 {
+        bail!("Не найден индекс физического интерфейса {iface}");
+    }
+    Ok(vec![("TOTS_EGRESS_INTERFACE", iface), ("TOTS_EGRESS_INTERFACE_INDEX", index.to_string())])
+}
+
+pub fn install_tots_routes(
+    utun: &str, dns: &str, pid: u32, peer: &str, bypass: &[String], events: EventBus,
+) -> Result<Routes> {
+    let mut peers = core_remote_ips(pid);
+    if let Some(ip) = resolve_peer_ipv4(peer) {
+        let ip = ip.to_string();
+        if !peers.contains(&ip) {
+            peers.push(ip);
+        }
+    }
+    Routes::install(utun, dns, &peers, bypass, true, events)
 }
 
 pub struct Session {

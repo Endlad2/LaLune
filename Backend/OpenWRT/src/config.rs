@@ -151,8 +151,8 @@ pub fn parse_link(link: &str) -> Result<ConfigItem> {
         parse_csqtt(link)
     } else if lower.starts_with("olcrtc://") {
         parse_generic(link, "OLCRTC", "olcrtc://")
-    } else if lower.starts_with("tots://") {
-        parse_generic(link, "TOTS", "tots://")
+    } else if lower.starts_with("tots://") || lower.starts_with(r"tots\://") {
+        parse_tots(link)
     } else {
         Err(anyhow!("unsupported scheme"))
     }
@@ -170,7 +170,7 @@ pub fn normalize_for_core(
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
     let mut best: Option<(usize, &str)> = None;
-    for scheme in ["csqttr://", "csqtt://", "olcrtc://", "tots://"] {
+    for scheme in ["csqttr://", "csqtt://", "olcrtc://", "tots://", r"tots\://"] {
         if let Some(i) = lower.find(scheme) {
             if best.map_or(true, |(b, _)| i < b) {
                 best = Some((i, scheme));
@@ -196,7 +196,9 @@ pub fn normalize_for_core(
         _ => None,
     };
     let opaque_csqtt = scheme == "csqtt://" && !after_scheme.to_ascii_lowercase().starts_with("connect?");
-    let effective = explicit.unwrap_or(if scheme == "csqttr://" {
+    let effective = explicit.unwrap_or(if scheme == "tots://" || scheme == r"tots\://" {
+        Core::Tots
+    } else if scheme == "csqttr://" {
         Core::Csqttr
     } else if opaque_csqtt && selected == Core::Legacy {
         // Legacy 2.1.9 only understands plain links; an opaque (encrypted)
@@ -215,6 +217,9 @@ pub fn normalize_for_core(
 
 pub fn parse_for_core(link: &str, core: crate::bundled_cores::Core) -> Result<ConfigItem> {
     let link = link.trim();
+    if core == crate::bundled_cores::Core::Tots {
+        return parse_tots(link);
+    }
     if !link.starts_with("csqtt://") {
         return Err(anyhow!("Для этого ядра нужна ссылка csqtt://"));
     }
@@ -225,6 +230,18 @@ pub fn parse_for_core(link: &str, core: crate::bundled_cores::Core) -> Result<Co
     };
     config.protocol = core.id().into();
     Ok(config)
+}
+
+fn parse_tots(link: &str) -> Result<ConfigItem> {
+    let parsed = crate::tots::parse_uri(link)?;
+    Ok(ConfigItem {
+        protocol: crate::bundled_cores::Core::Tots.id().into(),
+        name: format!("ToTS · {}", parsed.peer),
+        peer: parsed.peer,
+        password: parsed.password,
+        raw_link: format!("tots://{}", link.split_once("://").expect("validated ToTS scheme").1.trim()),
+        ..ConfigItem::default()
+    })
 }
 
 /// CSQTT: csqtt-link → Lua → нативный fallback.
