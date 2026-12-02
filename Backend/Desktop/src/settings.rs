@@ -46,11 +46,15 @@ pub struct Settings {
     pub tots_ya_docs_enabled: bool,
     pub tots_mail_docs_enabled: bool,
     pub tots_cups_enabled: bool,
+    pub tots_max_enabled: bool,
+    pub tots_telemost_enabled: bool,
     pub tots_vk_percent: i32,
     pub tots_jazz_percent: i32,
     pub tots_ya_docs_percent: i32,
     pub tots_mail_docs_percent: i32,
     pub tots_cups_percent: i32,
+    pub tots_max_percent: i32,
+    pub tots_telemost_percent: i32,
     pub tots_vk_auth_mode: String,
     pub tots_vk_call_links: String,
     pub tots_jazz_room_name: String,
@@ -59,6 +63,8 @@ pub struct Settings {
     pub tots_ya_docs_data: String,
     pub tots_mail_docs_data: String,
     pub tots_cups_data: String,
+    pub tots_max_data: String,
+    pub tots_telemost_data: String,
 
     // -------- WDTToR (WDTT) --------
     /// Число сессий-воркеров (кратно 9).
@@ -120,11 +126,15 @@ impl Default for Settings {
             tots_ya_docs_enabled: true,
             tots_mail_docs_enabled: true,
             tots_cups_enabled: true,
+            tots_max_enabled: true,
+            tots_telemost_enabled: true,
             tots_vk_percent: 100,
             tots_jazz_percent: 0,
             tots_ya_docs_percent: 0,
             tots_mail_docs_percent: 0,
             tots_cups_percent: 0,
+            tots_max_percent: 0,
+            tots_telemost_percent: 0,
             tots_vk_auth_mode: "manual".into(),
             tots_vk_call_links: String::new(),
             tots_jazz_room_name: String::new(),
@@ -133,6 +143,8 @@ impl Default for Settings {
             tots_ya_docs_data: String::new(),
             tots_mail_docs_data: String::new(),
             tots_cups_data: String::new(),
+            tots_max_data: String::new(),
+            tots_telemost_data: String::new(),
             wdtt_workers: 9,
             wdtt_obfs: "audio".into(),
             wdtt_vk_auth_mode: "manual".into(),
@@ -164,6 +176,8 @@ impl Settings {
         self.tots_ya_docs_percent = self.tots_ya_docs_percent.clamp(0, 100);
         self.tots_mail_docs_percent = self.tots_mail_docs_percent.clamp(0, 100);
         self.tots_cups_percent = self.tots_cups_percent.clamp(0, 100);
+        self.tots_max_percent = self.tots_max_percent.clamp(0, 100);
+        self.tots_telemost_percent = self.tots_telemost_percent.clamp(0, 100);
         if self.tots_vk_auth_mode != "autoApi" { self.tots_vk_auth_mode = "manual".into(); }
 
         // WDTToR: воркеры кратны 9 (одна группа), обфускация — audio/video,

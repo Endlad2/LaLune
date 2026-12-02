@@ -601,6 +601,8 @@ fn build_tots_args(
         ("ya-docs", settings.tots_ya_docs_enabled),
         ("mail-docs", settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_enabled),
+        ("max", settings.tots_max_enabled),
+        ("telemost", settings.tots_telemost_enabled),
     ] {
         if !enabled {
             provider_data.remove(name);
@@ -625,6 +627,8 @@ fn build_tots_args(
         ("ya-docs", settings.tots_ya_docs_data.as_str(), settings.tots_ya_docs_enabled),
         ("mail-docs", settings.tots_mail_docs_data.as_str(), settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_data.as_str(), settings.tots_cups_enabled),
+        ("max", settings.tots_max_data.as_str(), settings.tots_max_enabled),
+        ("telemost", settings.tots_telemost_data.as_str(), settings.tots_telemost_enabled),
     ] {
         if enabled {
             if let Some(value) = crate::tots::parse_json_object(raw) {
@@ -650,7 +654,7 @@ fn build_tots_args(
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups"]
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "max", "telemost"]
             .into_iter()
             .find(|name| provider_data.contains_key(*name))
             .unwrap_or("vk")
@@ -663,6 +667,8 @@ fn build_tots_args(
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, provider_data.contains_key("ya-docs")),
         ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, provider_data.contains_key("mail-docs")),
         ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, provider_data.contains_key("cups")),
+        ("max", settings.tots_max_enabled, settings.tots_max_percent, provider_data.contains_key("max")),
+        ("telemost", settings.tots_telemost_enabled, settings.tots_telemost_percent, provider_data.contains_key("telemost")),
     ]);
 
     let mut args: Vec<String> = vec![

@@ -65,12 +65,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _totsYaDocsPercentCtl = TextEditingController();
   final _totsMailDocsPercentCtl = TextEditingController();
   final _totsCupsPercentCtl = TextEditingController();
+  final _totsMaxPercentCtl = TextEditingController();
+  final _totsTelemostPercentCtl = TextEditingController();
   final _totsVkLinksCtl = TextEditingController();
   final _totsJazzRoomCtl = TextEditingController();
   final _totsJazzDataCtl = TextEditingController();
   final _totsYaDocsDataCtl = TextEditingController();
   final _totsMailDocsDataCtl = TextEditingController();
   final _totsCupsDataCtl = TextEditingController();
+  final _totsMaxDataCtl = TextEditingController();
+  final _totsTelemostDataCtl = TextEditingController();
 
   // WDTToR
   final _wdttWorkersCtl = TextEditingController();
@@ -122,12 +126,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsYaDocsPercentCtl.dispose();
     _totsMailDocsPercentCtl.dispose();
     _totsCupsPercentCtl.dispose();
+    _totsMaxPercentCtl.dispose();
+    _totsTelemostPercentCtl.dispose();
     _totsVkLinksCtl.dispose();
     _totsJazzRoomCtl.dispose();
     _totsJazzDataCtl.dispose();
     _totsYaDocsDataCtl.dispose();
     _totsMailDocsDataCtl.dispose();
     _totsCupsDataCtl.dispose();
+    _totsMaxDataCtl.dispose();
+    _totsTelemostDataCtl.dispose();
     _wdttWorkersCtl.dispose();
     _wdttLocalPortCtl.dispose();
     _wdttDeviceIdCtl.dispose();
@@ -186,27 +194,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsYaDocsPercentCtl.text = s.totsYaDocsPercent.toString();
     _totsMailDocsPercentCtl.text = s.totsMailDocsPercent.toString();
     _totsCupsPercentCtl.text = s.totsCupsPercent.toString();
+    _totsMaxPercentCtl.text = s.totsMaxPercent.toString();
+    _totsTelemostPercentCtl.text = s.totsTelemostPercent.toString();
     _totsVkLinksCtl.text = s.totsVkCallLinks;
     _totsJazzRoomCtl.text = s.totsJazzRoomName;
     _totsJazzDataCtl.text = s.totsJazzData;
     _totsYaDocsDataCtl.text = s.totsYaDocsData;
     _totsMailDocsDataCtl.text = s.totsMailDocsData;
     _totsCupsDataCtl.text = s.totsCupsData;
+    _totsMaxDataCtl.text = s.totsMaxData;
+    _totsTelemostDataCtl.text = s.totsTelemostData;
 
     _wdttWorkersCtl.text = s.wdttWorkers.toString();
     _wdttLocalPortCtl.text = s.wdttLocalPort.toString();
     _wdttDeviceIdCtl.text = s.wdttDeviceId;
-    if (_isTots) {
-      // A provider cannot be visually enabled when there is no data to put into
-      // ToTS provider_data. This also makes the switch state match launch behavior.
-      _s = _s.copyWith(
-        totsVkEnabled: s.totsVkEnabled && _totsHasData('vk'),
-        totsJazzEnabled: s.totsJazzEnabled && _totsHasData('jazz'),
-        totsYaDocsEnabled: s.totsYaDocsEnabled && _totsHasData('ya-docs'),
-        totsMailDocsEnabled: s.totsMailDocsEnabled && _totsHasData('mail-docs'),
-        totsCupsEnabled: s.totsCupsEnabled && _totsHasData('cups'),
-      );
-    }
+
 
 
     setState(() => _loading = false);
@@ -304,6 +306,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       totsYaDocsData: _totsYaDocsDataCtl.text.trim(),
       totsMailDocsData: _totsMailDocsDataCtl.text.trim(),
       totsCupsData: _totsCupsDataCtl.text.trim(),
+      totsMaxData: _totsMaxDataCtl.text.trim(),
+      totsTelemostData: _totsTelemostDataCtl.text.trim(),
       wdttWorkers: _normalizedWdttWorkers(),
       wdttLocalPort:
           (int.tryParse(_wdttLocalPortCtl.text.trim()) ?? 9000).clamp(1024, 65535).toInt(),
@@ -729,7 +733,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final decoded = jsonDecode(utf8.decode(base64Decode(payload)));
       if (decoded is Map && decoded['provider_data'] is Map) {
         final data = Map<String, dynamic>.from(decoded['provider_data'] as Map);
-        const providerKeys = {'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups'};
+        const providerKeys = {'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'max', 'telemost'};
         if (data.keys.any(providerKeys.contains)) return data;
         final primary = (decoded['provider'] ?? 'vk').toString();
         return <String, dynamic>{primary: data};
@@ -746,6 +750,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       case 'ya-docs': return _totsYaDocsDataCtl.text.trim().isNotEmpty;
       case 'mail-docs': return _totsMailDocsDataCtl.text.trim().isNotEmpty;
       case 'cups': return _totsCupsDataCtl.text.trim().isNotEmpty;
+      case 'max': return _totsMaxDataCtl.text.trim().isNotEmpty;
+      case 'telemost': return _totsTelemostDataCtl.text.trim().isNotEmpty;
     }
     return false;
   }
@@ -766,6 +772,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         case 'ya-docs': _s = _s.copyWith(totsYaDocsEnabled: value); break;
         case 'mail-docs': _s = _s.copyWith(totsMailDocsEnabled: value); break;
         case 'cups': _s = _s.copyWith(totsCupsEnabled: value); break;
+        case 'max': _s = _s.copyWith(totsMaxEnabled: value); break;
+        case 'telemost': _s = _s.copyWith(totsTelemostEnabled: value); break;
       }
     });
     _markDirty();
@@ -863,7 +871,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               if (info != null) ...[const SizedBox(width: 5), info],
               const Spacer(),
               Switch(
-                value: enabled,
+                value: enabled && _totsHasData(provider),
                 onChanged: (v) => _setTotsProviderEnabled(provider, v),
                 activeColor: const Color(0xFFE5484D),
               ),
@@ -994,6 +1002,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onPercent: (v) => setState(() => _s = _s.copyWith(totsCupsPercent: v)),
           children: [_totsJsonField('Cups provider data', _totsCupsDataCtl,
               '{"room_id":"..."}')],
+        ),
+        _totsProviderFrame(
+          provider: 'max', title: 'MAX', enabled: _s.totsMaxEnabled,
+          percent: _s.totsMaxPercent, percentController: _totsMaxPercentCtl,
+          onPercent: (v) => setState(() => _s = _s.copyWith(totsMaxPercent: v)),
+          children: [_totsJsonField('MAX provider data', _totsMaxDataCtl,
+              '{"access_token":"..."}')],
+        ),
+        _totsProviderFrame(
+          provider: 'telemost', title: 'Yandex Telemost', enabled: _s.totsTelemostEnabled,
+          percent: _s.totsTelemostPercent, percentController: _totsTelemostPercentCtl,
+          onPercent: (v) => setState(() => _s = _s.copyWith(totsTelemostPercent: v)),
+          children: [_totsJsonField('Telemost provider data', _totsTelemostDataCtl,
+              '{"join_link":"https://telemost.yandex.ru/j/..."}')],
         ),
       ],
     );

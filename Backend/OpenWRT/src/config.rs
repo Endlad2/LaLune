@@ -152,7 +152,14 @@ pub fn parse_link(link: &str) -> Result<ConfigItem> {
     } else if lower.starts_with("olcrtc://") {
         parse_generic(link, "OLCRTC", "olcrtc://")
     } else if lower.starts_with("tots://") {
-        parse_generic(link, "TOTS", "tots://")
+        let parsed = crate::tots::parse_uri(link)?;
+        let mut cfg = ConfigItem::default();
+        cfg.protocol = "TOTS".into();
+        cfg.peer = parsed.peer.clone();
+        cfg.password = parsed.password;
+        cfg.name = format!("ToTS · {}", parsed.peer);
+        cfg.raw_link = link.to_string();
+        Ok(cfg)
     } else {
         Err(anyhow!("unsupported scheme"))
     }

@@ -36,16 +36,15 @@ fn default_mtu() -> u16 {
 /// Разбирает и проверяет `tots://` ссылку.
 pub fn parse_uri(link: &str) -> Result<TotsUri> {
     let trimmed = link.trim();
-    let payload = trimmed
-        .strip_prefix("tots://")
-        .or_else(|| trimmed.strip_prefix("ToTS://"))
+    let (_, payload) = trimmed.split_once("://")
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("tots"))
         .ok_or_else(|| anyhow!("invalid ToTS scheme"))?;
     let encoded = payload.trim();
     let bytes = URL_SAFE_NO_PAD
         .decode(encoded)
         .or_else(|_| URL_SAFE.decode(encoded))
         .map_err(|e| anyhow!("invalid ToTS base64: {e}"))?;
-    let uri: TotsUri =
+    let mut uri: TotsUri =
         serde_json::from_slice(&bytes).map_err(|e| anyhow!("invalid ToTS JSON: {e}"))?;
     if uri.version != 1 {
         return Err(anyhow!("unsupported ToTS version {}", uri.version));
@@ -55,6 +54,19 @@ pub fn parse_uri(link: &str) -> Result<TotsUri> {
     }
     if !(576..=1400).contains(&uri.mtu) {
         return Err(anyhow!("invalid ToTS MTU"));
+    }
+    const PROVIDERS: [&str; 7] = ["vk", "jazz", "ya-docs", "mail-docs", "cups", "max", "telemost"];
+    if !PROVIDERS.contains(&uri.provider.as_str()) {
+        return Err(anyhow!("unsupported ToTS provider"));
+    }
+    let data = &mut uri.provider_data;
+    if !PROVIDERS.iter().any(|name| data.contains_key(*name)) {
+        let flat = std::mem::take(data);
+        data.insert(uri.provider.clone(), Value::Object(flat));
+    }
+    if !data.get(&uri.provider).is_some_and(Value::is_object)
+        || data.iter().any(|(name, value)| !PROVIDERS.contains(&name.as_str()) || !value.is_object()) {
+        return Err(anyhow!("invalid ToTS provider_data"));
     }
     Ok(uri)
 }
@@ -226,5 +238,19 @@ mod tests {
                 "https://vk.ru/call/join/ghi".to_string(),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod telemost_uri_tests {
+    use super::*;
+    #[test]
+    fn flat_telemost_data_is_normalized() {
+        let json = serde_json::json!({"version":1,"peer":"192.0.2.1",
+            "webrtc_port":7800,"turn_port":7801,"password":"test-password",
+            "device_id":"0f0e0d0c-0b0a-4908-8706-050403020100",
+            "provider":"telemost","provider_data":{"join_link":"https://telemost.yandex.ru/j/123"}});
+        let uri = parse_uri(&format!("TOTS://{}", URL_SAFE_NO_PAD.encode(json.to_string()))).unwrap();
+        assert_eq!(uri.provider_data["telemost"]["join_link"], "https://telemost.yandex.ru/j/123");
     }
 }

@@ -601,6 +601,8 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                               _ProviderWorkers(label: 'Ya Docs', count: vpn.workersYaDocs),
                               _ProviderWorkers(label: 'Mail', count: vpn.workersMailDocs),
                               _ProviderWorkers(label: 'Cups', count: vpn.workersCups),
+                              _ProviderWorkers(label: 'MAX', count: vpn.workersMax),
+                              _ProviderWorkers(label: 'Yandex Telemost', count: vpn.workersTelemost),
                             ],
                           ),
                         ],

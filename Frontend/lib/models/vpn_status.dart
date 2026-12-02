@@ -17,6 +17,8 @@ class VpnStatus {
   final int workersYaDocs;
   final int workersMailDocs;
   final int workersCups;
+  final int workersMax;
+  final int workersTelemost;
   final int activeSessions;
 
   const VpnStatus({
@@ -36,6 +38,8 @@ class VpnStatus {
     this.workersYaDocs = 0,
     this.workersMailDocs = 0,
     this.workersCups = 0,
+    this.workersMax = 0,
+    this.workersTelemost = 0,
     this.activeSessions = 0,
   });
 
@@ -56,6 +60,8 @@ class VpnStatus {
         workersYaDocs: ((j['workersYaDocs'] ?? 0) as num).toInt(),
         workersMailDocs: ((j['workersMailDocs'] ?? 0) as num).toInt(),
         workersCups: ((j['workersCups'] ?? 0) as num).toInt(),
+        workersMax: ((j['workersMax'] ?? 0) as num).toInt(),
+        workersTelemost: ((j['workersTelemost'] ?? 0) as num).toInt(),
         activeSessions: ((j['activeSessions'] ?? 0) as num).toInt(),
       );
 
@@ -76,6 +82,8 @@ class VpnStatus {
     int? workersYaDocs,
     int? workersMailDocs,
     int? workersCups,
+    int? workersMax,
+    int? workersTelemost,
     int? activeSessions,
   }) =>
       VpnStatus(
@@ -95,6 +103,8 @@ class VpnStatus {
         workersYaDocs: workersYaDocs ?? this.workersYaDocs,
         workersMailDocs: workersMailDocs ?? this.workersMailDocs,
         workersCups: workersCups ?? this.workersCups,
+        workersMax: workersMax ?? this.workersMax,
+        workersTelemost: workersTelemost ?? this.workersTelemost,
         activeSessions: activeSessions ?? this.activeSessions,
       );
 

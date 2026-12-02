@@ -421,7 +421,7 @@ fn parse_tots(link: &str) -> Result<ConfigItem> {
     cfg.protocol = "ToTS".into();
     cfg.peer = parsed.peer.clone();
     cfg.password = parsed.password;
-    cfg.name = format!("ToTS · {}", parsed.peer);
+    cfg.name = format!("ToTS · {} · {}", if parsed.provider == "telemost" { "Yandex Telemost" } else { parsed.provider.as_str() }, parsed.peer);
     cfg.raw_link = link.trim().to_string();
     Ok(cfg)
 }
