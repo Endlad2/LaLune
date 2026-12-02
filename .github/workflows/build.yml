@@ -211,17 +211,73 @@ jobs:
           flutter pub get
           flutter build macos --release
 
-      - name: Bundle backend into the app and zip
+      - name: Bundle backend and all published macOS cores
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           APP="Frontend/build/macos/Build/Products/Release/lalune.app"
           cp dist-macos/lalune-backend "$APP/Contents/Resources/lalune-backend"
           chmod +x "$APP/Contents/Resources/lalune-backend"
+          bash scripts/bundle-macos-cores.sh "$APP/Contents/Resources/cores"
+          codesign --force --sign - "$APP/Contents/Resources/lalune-backend"
           codesign --force --deep --sign - "$APP"
-          mkdir -p Output
+          codesign --verify --deep --strict "$APP"
+          mkdir -p Output dist-macos/dmg-root
           ditto -c -k --keepParent "$APP" Output/LaLune-macOS.zip
-          hdiutil create -volname LaLune -srcfolder "$APP" -ov -format UDZO Output/LaLune-macOS.dmg
+          ditto "$APP" dist-macos/dmg-root/LaLune.app
+          ln -s /Applications dist-macos/dmg-root/Applications
+          hdiutil create -volname LaLune -srcfolder dist-macos/dmg-root -ov -format UDZO Output/LaLune-macOS.dmg
           cp dist-macos/lalune-backend Output/lalune-backend-macos
+
+      - name: Verify DMG and offline first launch
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d)"
+          MOUNT="$WORK/mount"
+          mkdir -p "$MOUNT" "$WORK/home"
+          PID=""
+          MOUNTED=0
+          cleanup() {
+            if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi
+            if [ "$MOUNTED" = 1 ]; then hdiutil detach "$MOUNT" -quiet || true; fi
+            rm -rf "$WORK"
+          }
+          trap cleanup EXIT
+          hdiutil attach Output/LaLune-macOS.dmg -readonly -nobrowse -mountpoint "$MOUNT" >/dev/null
+          MOUNTED=1
+          APP="$MOUNT/LaLune.app"
+          codesign --verify --deep --strict "$APP"
+          CORES="$APP/Contents/Resources/cores"
+          for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
+            test -s "$CORES/$core" && test -x "$CORES/$core" || exit 1
+            codesign --verify --strict "$CORES/$core"
+          done
+          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR LATEST.ToTS; do
+            test -s "$CORES/$marker"
+          done
+          HOME="$WORK/home" "$APP/Contents/Resources/lalune-backend" >"$WORK/backend.log" 2>&1 &
+          PID=$!
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:1062/ping >/dev/null; then break; fi
+            if ! kill -0 "$PID" 2>/dev/null; then cat "$WORK/backend.log"; exit 1; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:1062/ping >/dev/null || { cat "$WORK/backend.log"; exit 1; }
+          for core in csqtt-core csqtt-219 csqttr-core wdtt-core; do
+            test -x "$WORK/home/.la-lune/$core"
+            cmp "$CORES/$core" "$WORK/home/.la-lune/$core"
+          done
+          if [ "$(uname -m)" = arm64 ]; then
+            test -x "$WORK/home/.la-lune/tots-client"
+            cmp "$CORES/tots-client" "$WORK/home/.la-lune/tots-client"
+            cmp "$CORES/LATEST.ToTS" "$WORK/home/.la-lune/LATEST.ToTS"
+          else
+            test ! -e "$WORK/home/.la-lune/tots-client"
+          fi
+          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR; do
+            cmp "$CORES/$marker" "$WORK/home/.la-lune/$marker"
+          done
 
       - uses: actions/upload-artifact@v4
         with:

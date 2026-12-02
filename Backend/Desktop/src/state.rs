@@ -72,6 +72,59 @@ pub fn app_dir() -> Result<PathBuf> {
     }
 }
 
+// Install packaged cores into the same data directory used by the download API.
+// Run in the backend (not the unprivileged GUI), so HOME is resolved consistently.
+// Never overwrite a previously installed or manually updated binary.
+#[cfg(target_os = "macos")]
+fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let exe = std::env::current_exe()?;
+    let Some(resources) = exe.parent() else { return Ok(()); };
+    let bundled = resources.join("cores");
+    if !bundled.is_dir() {
+        return Ok(()); // Standalone backend and old bundles remain supported.
+    }
+
+    for (name, marker) in [
+        ("csqtt-core", "LATEST.Csqtt"),
+        ("csqtt-219", "LATEST.CSQTT-2.1.9"),
+        ("csqttr-core", "LATEST.Csqttr"),
+        ("wdtt-core", "LATEST.WDTToR"),
+        ("tots-client", "LATEST.ToTS"),
+    ] {
+        if name == "tots-client" && !cfg!(target_arch = "aarch64") {
+            continue; // Only the arm64 ToTS release exists.
+        }
+        let dest = app_dir.join(name);
+        if dest.exists() {
+            continue;
+        }
+        let source = bundled.join(name);
+        let version = fs::read(bundled.join(marker))?;
+        if version.is_empty() || fs::metadata(&source)?.len() == 0 {
+            anyhow::bail!("empty bundled core or version: {}", name);
+        }
+        // Stage before publishing the executable so a failed copy cannot
+        // leave a partial binary that would be treated as installed.
+        let staging = app_dir.join(format!(".{}-{}.tmp", name, uuid::Uuid::new_v4()));
+        let install = (|| -> Result<()> {
+            fs::copy(&source, &staging)?;
+            fs::set_permissions(&staging, fs::Permissions::from_mode(0o755))?;
+            fs::rename(&staging, &dest)?;
+            fs::write(app_dir.join(marker), &version)?;
+            Ok(())
+        })();
+        if install.is_err() {
+            let _ = fs::remove_file(&staging);
+        }
+        install?;
+        log::info!("[CORE] installed bundled macOS core: {}", name);
+    }
+    Ok(())
+}
+
 pub fn core_path_for(app_dir: &PathBuf, protocol_id: &str) -> PathBuf {
     if protocol_id.trim().eq_ignore_ascii_case("CSQTT 2.1.9") {
         #[cfg(target_os = "windows")]
@@ -115,6 +168,8 @@ impl AppState {
     pub async fn new() -> Result<Self> {
         let app_dir = app_dir()?;
         std::fs::create_dir_all(&app_dir)?;
+        #[cfg(target_os = "macos")]
+        seed_macos_cores(&app_dir)?;
 
         let configs_path = app_dir.join("configs.db");
         let settings_path = app_dir.join("settings.json");
