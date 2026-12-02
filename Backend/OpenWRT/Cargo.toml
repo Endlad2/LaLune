@@ -1,6 +1,6 @@
 [package]
 name = "lalune-openwrt-backend"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "LaLune backend daemon for OpenWRT (axum + tun), binds 0.0.0.0:1062"
 license = "Apache-2.0"
