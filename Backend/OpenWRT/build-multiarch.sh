@@ -182,7 +182,7 @@ build_core() (
     if [ "$patch_atomics" = 1 ]; then
         python3 "$backend_dir/ramips-core-portability.py" .
     fi
-    python3 "$backend_dir/musl-core-portability.py" .
+    python3 "$backend_dir/musl-core-portability.py" . "$name"
     export CARGO_TARGET_DIR="$cache/target-cores-$abi/$repo-$commit"
     build --bin client
     install -m 755 "$CARGO_TARGET_DIR/$rust_target/release/client" "$work/$name"

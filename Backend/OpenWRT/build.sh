@@ -89,7 +89,7 @@ build_core() (
     fetch "https://github.com/Endlad2/$repo/archive/$commit.zip" "$source_zip" "$expected_sha"
     unzip -q "$source_zip" -d "$work"
     cd "$work/$repo-$commit/rust-client"
-    python3 "$backend_dir/musl-core-portability.py" .
+    python3 "$backend_dir/musl-core-portability.py" . "$name"
     export CARGO_TARGET_DIR="$cache/target-cores-aarch64/$repo-$commit"
     cargo build --locked --release --target "$rust_target" --bin client
     install -m 755 "$CARGO_TARGET_DIR/$rust_target/release/client" "$work/$name"

@@ -6,12 +6,28 @@ libc 0.2.189 changed the musl recvmmsg/sendmmsg flags argument to c_uint
 and made padding fields of msghdr private. Older pinned clients still use
 c_int and struct-literal construction, so patch the extracted source before
 cross-compiling for OpenWRT.
+
+Keep fatal exits in CSQTT 2.1.9 visible even if its asynchronous logger
+cannot deliver the last message before the process exits.
 """
 
 from pathlib import Path
 import sys
 
 client = Path(sys.argv[1])
+if sys.argv[2:] == ["csqtt-219"]:
+    main = client / "main.rs"
+    source = main.read_text(encoding="utf-8")
+    queued_error = '''        crate::log_error!("[ФАТАЛ] {failure}");
+        let _ = logging::shutdown(Duration::from_secs(1));'''
+    direct_error = '''        let _ = logging::shutdown(Duration::from_secs(1));
+        eprintln!("[ФАТАЛ] {failure}");'''
+    if source.count(queued_error) == 1:
+        main.write_text(source.replace(queued_error, direct_error, 1), encoding="utf-8")
+        print(f"[musl-portability] patched fatal output in {main}")
+    elif source.count(direct_error) != 1:
+        raise SystemExit(f"unexpected CSQTT 2.1.9 fatal error path in {main}")
+
 udp_batch = client / "udp_batch.rs"
 
 if not udp_batch.is_file():
