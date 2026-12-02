@@ -145,6 +145,7 @@ class Backend(private val context: Context) {
             val state = intent?.getStringExtra(LaLuneVpnService.EXTRA_STATE)
                 ?: if (connected) "connected" else "disconnected"
             val message = intent?.getStringExtra(LaLuneVpnService.EXTRA_MESSAGE).orEmpty()
+            if (!connected && state != "connecting") totsProviderWorkers = emptyMap()
             vpnConnected = connected
             vpnState = state
             vpnMessage = message
@@ -524,6 +525,13 @@ class Backend(private val context: Context) {
                         "sessionId" to if (sessionBefore == sessionAfter) sessionBefore else "",
                         "rxRate" to rxRate, "txRate" to txRate,
                         "activeSessions" to if (vpnConnected) LaLuneVpnService.snapshotActiveSessions else 0,
+                        "workersVk" to (totsProviderWorkers["vk"] ?: 0),
+                        "workersJazz" to (totsProviderWorkers["jazz"] ?: 0),
+                        "workersYaDocs" to (totsProviderWorkers["ya_docs"] ?: 0),
+                        "workersMailDocs" to (totsProviderWorkers["mail_docs"] ?: 0),
+                        "workersCups" to (totsProviderWorkers["cups"] ?: 0),
+                        "workersMax" to (totsProviderWorkers["max"] ?: 0),
+                        "workersTelemost" to (totsProviderWorkers["telemost"] ?: 0),
                         "socks5Port" to socks5Port
                     )
                 }
@@ -835,12 +843,12 @@ class Backend(private val context: Context) {
                 put("keys", JSONArray(listOf(
                     "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
                     "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
-                    "totsMailDocsEnabled", "totsCupsEnabled",
+                    "totsMailDocsEnabled", "totsCupsEnabled", "totsMaxEnabled", "totsTelemostEnabled",
                     "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
-                    "totsMailDocsPercent", "totsCupsPercent",
+                    "totsMailDocsPercent", "totsCupsPercent", "totsMaxPercent", "totsTelemostPercent",
                     "totsVkAuthMode", "totsVkCallLinks",
                     "totsJazzRoomName", "totsJazzRandomName",
-                    "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
+                    "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData", "totsMaxData", "totsTelemostData",
                     "shareVpn", "showCoreLogs"
                 )))
                 put("linkPlaceholder", "tots://eyJ2ZXJzaW9uIjoxLC4uLn0")
@@ -920,7 +928,15 @@ class Backend(private val context: Context) {
         luaRuntime?.onLog(line)
     }
 
+    @Volatile private var totsProviderWorkers: Map<String, Int> = emptyMap()
+
     private fun addCoreLog(raw: String) {
+        if (raw.contains("ToTS status")) {
+            totsProviderWorkers = listOf("vk", "jazz", "ya_docs", "mail_docs", "cups", "max", "telemost")
+                .associateWith { key ->
+                    Regex("""\bworkers_${key}=(\d+)\b""").find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                }
+        }
         val line = LogRedactor.redact(raw)
         Log.d(TAG, "[core] $line")
         val tagged = CORE_PREFIX + line
@@ -1021,11 +1037,15 @@ class Backend(private val context: Context) {
         put("totsYaDocsEnabled", true)
         put("totsMailDocsEnabled", true)
         put("totsCupsEnabled", true)
+        put("totsMaxEnabled", true)
+        put("totsTelemostEnabled", true)
         put("totsVkPercent", 100)
         put("totsJazzPercent", 0)
         put("totsYaDocsPercent", 0)
         put("totsMailDocsPercent", 0)
         put("totsCupsPercent", 0)
+        put("totsMaxPercent", 0)
+        put("totsTelemostPercent", 0)
         put("totsVkAuthMode", "manual")
         put("totsVkCallLinks", "")
         put("totsJazzRoomName", "")
@@ -1034,6 +1054,8 @@ class Backend(private val context: Context) {
         put("totsYaDocsData", "")
         put("totsMailDocsData", "")
         put("totsCupsData", "")
+        put("totsMaxData", "")
+        put("totsTelemostData", "")
         put("enableSmartTunnel", false)
         put(LaLuneVpnService.SETTING_AUTO_SLEEP, true)
         put("showCoreLogs", false)
@@ -1056,7 +1078,7 @@ class Backend(private val context: Context) {
         s.put("autoApiWorkers", aw)
         s.put("totsWorkers", s.optInt("totsWorkers", 1).coerceIn(1, 256))
         s.put("totsMtu", s.optInt("totsMtu", 1200).coerceIn(576, 1400))
-        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent").forEach { key ->
+        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent", "totsMaxPercent", "totsTelemostPercent").forEach { key ->
             s.put(key, s.optInt(key, if (key == "totsVkPercent") 100 else 0).coerceIn(0, 100))
         }
         if (s.optString("totsVkAuthMode", "manual") != "autoApi") s.put("totsVkAuthMode", "manual")
@@ -1299,6 +1321,24 @@ class Backend(private val context: Context) {
         require(peer.isNotEmpty()) { "ToTS config has no peer" }
         val version = cfg.optInt("version", 0)
         require(version == 1) { "unsupported ToTS config version: $version" }
+        val primary = cfg.optString("provider", "")
+        val providers = setOf("vk", "jazz", "ya-docs", "mail-docs", "cups", "max", "telemost")
+        require(primary in providers) { "unsupported ToTS provider" }
+        val data = cfg.optJSONObject("provider_data")
+            ?: throw IllegalArgumentException("ToTS provider_data must be an object")
+        val normalized = if (providers.any { data.has(it) }) data
+            else JSONObject().put(primary, data)
+        require(normalized.optJSONObject(primary) != null &&
+            normalized.keys().asSequence().all { it in providers && normalized.optJSONObject(it) != null }) {
+            "invalid ToTS provider_data"
+        }
+        cfg.put("provider_data", normalized)
+        require(cfg.optString("password").isNotEmpty() &&
+            cfg.optInt("webrtc_port") in 1..65535 && cfg.optInt("turn_port") in 1..65535 &&
+            cfg.optInt("mtu", 1200) in 576..1400) { "invalid ToTS connection fields" }
+        try { java.util.UUID.fromString(cfg.optString("device_id")) } catch (_: Exception) {
+            throw IllegalArgumentException("invalid ToTS device_id")
+        }
         return JSONObject().apply {
             put("protocol", PROTO_TOTS)
             put("peer", peer)
@@ -1704,7 +1744,7 @@ class Backend(private val context: Context) {
         // expanding the URI into a long set of legacy CLI flags ourselves.
         val parsed = parseTots(rawLink)
         val cfg = JSONObject(parsed.getJSONObject("totsConfig").toString())
-        val providerNames = listOf("vk", "jazz", "ya-docs", "mail-docs", "cups")
+        val providerNames = listOf("vk", "jazz", "ya-docs", "mail-docs", "cups", "max", "telemost")
         val primaryFromConfig = cfg.optString("provider", "vk").trim().ifEmpty { "vk" }
         val rawProviderData = JSONObject((cfg.optJSONObject("provider_data") ?: JSONObject()).toString())
         val isKeyedProviderData = providerNames.any { rawProviderData.has(it) }
@@ -1728,6 +1768,8 @@ class Backend(private val context: Context) {
             ProviderSetting("ya-docs", "totsYaDocsEnabled", "totsYaDocsPercent", 0),
             ProviderSetting("mail-docs", "totsMailDocsEnabled", "totsMailDocsPercent", 0),
             ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
+            ProviderSetting("max", "totsMaxEnabled", "totsMaxPercent", 0),
+            ProviderSetting("telemost", "totsTelemostEnabled", "totsTelemostPercent", 0),
         )
         fun overrideProvider(name: String, key: String) {
             val text = settings.optString(key, "").trim()
@@ -1742,6 +1784,8 @@ class Backend(private val context: Context) {
         overrideProvider("ya-docs", "totsYaDocsData")
         overrideProvider("mail-docs", "totsMailDocsData")
         overrideProvider("cups", "totsCupsData")
+        overrideProvider("max", "totsMaxData")
+        overrideProvider("telemost", "totsTelemostData")
 
         // ToTS treats every configured provider as a possible fallback. Remove
         // disabled providers *after* applying overrides so a stale override
@@ -1814,7 +1858,7 @@ class Backend(private val context: Context) {
         val positiveSum = rawWeights.values.sum()
         val weights = linkedMapOf<String, Int>()
         if (positiveSum <= 0) {
-            available.forEachIndexed { index, p -> weights[p.name] = if (index == 0) 100 else 0 }
+            available.forEach { p -> weights[p.name] = if (p.name == primary) 100 else 0 }
         } else {
             var used = 0
             available.forEachIndexed { index, p ->

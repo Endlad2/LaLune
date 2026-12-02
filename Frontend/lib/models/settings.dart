@@ -40,11 +40,15 @@ class Settings {
   final bool totsYaDocsEnabled;
   final bool totsMailDocsEnabled;
   final bool totsCupsEnabled;
+  final bool totsMaxEnabled;
+  final bool totsTelemostEnabled;
   final int totsVkPercent;
   final int totsJazzPercent;
   final int totsYaDocsPercent;
   final int totsMailDocsPercent;
   final int totsCupsPercent;
+  final int totsMaxPercent;
+  final int totsTelemostPercent;
   final String totsVkAuthMode;
   final String totsVkCallLinks;
   final String totsJazzRoomName;
@@ -53,6 +57,8 @@ class Settings {
   final String totsYaDocsData;
   final String totsMailDocsData;
   final String totsCupsData;
+  final String totsMaxData;
+  final String totsTelemostData;
 
 
   // WDTToR (WDTT)
@@ -104,11 +110,15 @@ class Settings {
     this.totsYaDocsEnabled = true,
     this.totsMailDocsEnabled = true,
     this.totsCupsEnabled = true,
+    this.totsMaxEnabled = true,
+    this.totsTelemostEnabled = true,
     this.totsVkPercent = 100,
     this.totsJazzPercent = 0,
     this.totsYaDocsPercent = 0,
     this.totsMailDocsPercent = 0,
     this.totsCupsPercent = 0,
+    this.totsMaxPercent = 0,
+    this.totsTelemostPercent = 0,
     this.totsVkAuthMode = 'manual',
     this.totsVkCallLinks = '',
     this.totsJazzRoomName = '',
@@ -117,6 +127,8 @@ class Settings {
     this.totsYaDocsData = '',
     this.totsMailDocsData = '',
     this.totsCupsData = '',
+    this.totsMaxData = '',
+    this.totsTelemostData = '',
     this.wdttWorkers = 9,
     this.wdttObfs = 'audio',
     this.wdttVkAuthMode = 'manual',
@@ -171,11 +183,15 @@ class Settings {
       totsYaDocsEnabled: (j['totsYaDocsEnabled'] ?? true) as bool,
       totsMailDocsEnabled: (j['totsMailDocsEnabled'] ?? true) as bool,
       totsCupsEnabled: (j['totsCupsEnabled'] ?? true) as bool,
+      totsMaxEnabled: (j['totsMaxEnabled'] ?? true) as bool,
+      totsTelemostEnabled: (j['totsTelemostEnabled'] ?? true) as bool,
       totsVkPercent: ((j['totsVkPercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
       totsJazzPercent: ((j['totsJazzPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
       totsYaDocsPercent: ((j['totsYaDocsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
       totsMailDocsPercent: ((j['totsMailDocsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
       totsCupsPercent: ((j['totsCupsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
+      totsMaxPercent: ((j['totsMaxPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
+      totsTelemostPercent: ((j['totsTelemostPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
       totsVkAuthMode: (j['totsVkAuthMode'] ?? 'manual') as String,
       totsVkCallLinks: (j['totsVkCallLinks'] ?? '') as String,
       totsJazzRoomName: (j['totsJazzRoomName'] ?? '') as String,
@@ -184,6 +200,8 @@ class Settings {
       totsYaDocsData: (j['totsYaDocsData'] ?? '') as String,
       totsMailDocsData: (j['totsMailDocsData'] ?? '') as String,
       totsCupsData: (j['totsCupsData'] ?? '') as String,
+      totsMaxData: (j['totsMaxData'] ?? '') as String,
+      totsTelemostData: (j['totsTelemostData'] ?? '') as String,
       wdttWorkers: ((j['wdttWorkers'] ?? 9) as num).toInt().clamp(9, 108).toInt(),
       wdttObfs: (j['wdttObfs'] ?? 'audio') as String,
       wdttVkAuthMode: (j['wdttVkAuthMode'] ?? 'manual') as String,
@@ -230,11 +248,15 @@ class Settings {
         'totsYaDocsEnabled': totsYaDocsEnabled,
         'totsMailDocsEnabled': totsMailDocsEnabled,
         'totsCupsEnabled': totsCupsEnabled,
+        'totsMaxEnabled': totsMaxEnabled,
+        'totsTelemostEnabled': totsTelemostEnabled,
         'totsVkPercent': totsVkPercent,
         'totsJazzPercent': totsJazzPercent,
         'totsYaDocsPercent': totsYaDocsPercent,
         'totsMailDocsPercent': totsMailDocsPercent,
         'totsCupsPercent': totsCupsPercent,
+        'totsMaxPercent': totsMaxPercent,
+        'totsTelemostPercent': totsTelemostPercent,
         'totsVkAuthMode': totsVkAuthMode,
         'totsVkCallLinks': totsVkCallLinks,
         'totsJazzRoomName': totsJazzRoomName,
@@ -243,6 +265,8 @@ class Settings {
         'totsYaDocsData': totsYaDocsData,
         'totsMailDocsData': totsMailDocsData,
         'totsCupsData': totsCupsData,
+        'totsMaxData': totsMaxData,
+        'totsTelemostData': totsTelemostData,
       'wdttWorkers': wdttWorkers,
       'wdttObfs': wdttObfs,
       'wdttVkAuthMode': wdttVkAuthMode,
@@ -288,11 +312,15 @@ class Settings {
     bool? totsYaDocsEnabled,
     bool? totsMailDocsEnabled,
     bool? totsCupsEnabled,
+    bool? totsMaxEnabled,
+    bool? totsTelemostEnabled,
     int? totsVkPercent,
     int? totsJazzPercent,
     int? totsYaDocsPercent,
     int? totsMailDocsPercent,
     int? totsCupsPercent,
+    int? totsMaxPercent,
+    int? totsTelemostPercent,
     String? totsVkAuthMode,
     String? totsVkCallLinks,
     String? totsJazzRoomName,
@@ -301,6 +329,8 @@ class Settings {
     String? totsYaDocsData,
     String? totsMailDocsData,
     String? totsCupsData,
+    String? totsMaxData,
+    String? totsTelemostData,
     int? wdttWorkers,
     String? wdttObfs,
     String? wdttVkAuthMode,
@@ -346,11 +376,15 @@ class Settings {
         totsYaDocsEnabled: totsYaDocsEnabled ?? this.totsYaDocsEnabled,
         totsMailDocsEnabled: totsMailDocsEnabled ?? this.totsMailDocsEnabled,
         totsCupsEnabled: totsCupsEnabled ?? this.totsCupsEnabled,
+        totsMaxEnabled: totsMaxEnabled ?? this.totsMaxEnabled,
+        totsTelemostEnabled: totsTelemostEnabled ?? this.totsTelemostEnabled,
         totsVkPercent: totsVkPercent ?? this.totsVkPercent,
         totsJazzPercent: totsJazzPercent ?? this.totsJazzPercent,
         totsYaDocsPercent: totsYaDocsPercent ?? this.totsYaDocsPercent,
         totsMailDocsPercent: totsMailDocsPercent ?? this.totsMailDocsPercent,
         totsCupsPercent: totsCupsPercent ?? this.totsCupsPercent,
+        totsMaxPercent: totsMaxPercent ?? this.totsMaxPercent,
+        totsTelemostPercent: totsTelemostPercent ?? this.totsTelemostPercent,
         totsVkAuthMode: totsVkAuthMode ?? this.totsVkAuthMode,
         totsVkCallLinks: totsVkCallLinks ?? this.totsVkCallLinks,
         totsJazzRoomName: totsJazzRoomName ?? this.totsJazzRoomName,
@@ -359,6 +393,8 @@ class Settings {
         totsYaDocsData: totsYaDocsData ?? this.totsYaDocsData,
         totsMailDocsData: totsMailDocsData ?? this.totsMailDocsData,
         totsCupsData: totsCupsData ?? this.totsCupsData,
+        totsMaxData: totsMaxData ?? this.totsMaxData,
+        totsTelemostData: totsTelemostData ?? this.totsTelemostData,
         wdttWorkers: wdttWorkers ?? this.wdttWorkers,
         wdttObfs: wdttObfs ?? this.wdttObfs,
         wdttVkAuthMode: wdttVkAuthMode ?? this.wdttVkAuthMode,

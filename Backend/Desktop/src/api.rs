@@ -664,6 +664,8 @@ fn update_tots_metrics_from_line(state: &AppState, line: &str) {
                 "workersYaDocs": metrics.workers_ya_docs,
                 "workersMailDocs": metrics.workers_mail_docs,
                 "workersCups": metrics.workers_cups,
+                "workersMax": metrics.workers_max,
+                "workersTelemost": metrics.workers_telemost,
             }),
         ));
     }
@@ -1415,6 +1417,8 @@ async fn vpn_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "workersYaDocs": stats.workers_ya_docs,
         "workersMailDocs": stats.workers_mail_docs,
         "workersCups": stats.workers_cups,
+        "workersMax": stats.workers_max,
+        "workersTelemost": stats.workers_telemost,
         "activeSessions": stats.active_sessions,
         "socks5Port": socks5_port,
         "socks5Host": socks5_host,
@@ -1448,6 +1452,8 @@ async fn vpn_stats(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "workersYaDocs": s.workers_ya_docs,
         "workersMailDocs": s.workers_mail_docs,
         "workersCups": s.workers_cups,
+        "workersMax": s.workers_max,
+        "workersTelemost": s.workers_telemost,
         "socks5Port": socks5_port,
     }))
 }

@@ -66,7 +66,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => "Оригинальный протокол на базе VK Calls, TURN и WRAP.",
             Self::Csqttr => "CSQTTR 2.5.2.",
-            Self::Tots => "ToTS: multi-provider transport (VK, Jazz, Ya Docs, Mail Docs, Cups).",
+            Self::Tots => "ToTS: multi-provider transport (VK, Jazz, Ya Docs, Mail Docs, Cups, MAX, Yandex Telemost).",
             Self::Wdtt => "WDTToR: WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
         }
     }
@@ -156,12 +156,12 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
         ProtocolKind::Tots => vec![
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
-            "totsMailDocsEnabled", "totsCupsEnabled",
+            "totsMailDocsEnabled", "totsCupsEnabled", "totsMaxEnabled", "totsTelemostEnabled",
             "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
-            "totsMailDocsPercent", "totsCupsPercent",
+            "totsMailDocsPercent", "totsCupsPercent", "totsMaxPercent", "totsTelemostPercent",
             "totsVkAuthMode", "totsVkCallLinks",
             "totsJazzRoomName", "totsJazzRandomName",
-            "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
+            "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData", "totsMaxData", "totsTelemostData",
             "showCoreLogs", "ipRoutingMode", "ipRoutingIps",
         ],
         ProtocolKind::Wdtt => vec![
@@ -272,20 +272,34 @@ fn default_tots_mtu() -> u16 { 1200 }
 
 pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
     let trimmed = link.trim();
-    let payload = trimmed.strip_prefix("tots://")
-        .or_else(|| trimmed.strip_prefix("ToTS://"))
+    let (_, payload) = trimmed.split_once("://")
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("tots"))
         .ok_or_else(|| anyhow!("invalid ToTS scheme"))?;
     let encoded = payload.trim();
     let bytes = URL_SAFE_NO_PAD.decode(encoded)
         .or_else(|_| URL_SAFE.decode(encoded))
         .map_err(|e| anyhow!("invalid ToTS base64: {e}"))?;
-    let cfg: TotsUriConfig = serde_json::from_slice(&bytes)
+    let mut cfg: TotsUriConfig = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow!("invalid ToTS JSON: {e}"))?;
     if cfg.version != 1 { return Err(anyhow!("unsupported ToTS version {}", cfg.version)); }
     if cfg.peer.trim().is_empty() || cfg.password.is_empty() || cfg.device_id.trim().is_empty() {
         return Err(anyhow!("incomplete ToTS config"));
     }
     if !(576..=1400).contains(&cfg.mtu) { return Err(anyhow!("invalid ToTS MTU")); }
+    const PROVIDERS: [&str; 7] = ["vk", "jazz", "ya-docs", "mail-docs", "cups", "max", "telemost"];
+    if !PROVIDERS.contains(&cfg.provider.as_str()) {
+        return Err(anyhow!("unsupported ToTS provider"));
+    }
+    let data = cfg.provider_data.as_object_mut()
+        .ok_or_else(|| anyhow!("ToTS provider_data must be an object"))?;
+    if !PROVIDERS.iter().any(|name| data.contains_key(*name)) {
+        let flat = std::mem::take(data);
+        data.insert(cfg.provider.clone(), Value::Object(flat));
+    }
+    if !data.get(&cfg.provider).is_some_and(Value::is_object)
+        || data.iter().any(|(name, value)| !PROVIDERS.contains(&name.as_str()) || !value.is_object()) {
+        return Err(anyhow!("invalid ToTS provider_data"));
+    }
     Ok(cfg)
 }
 
@@ -388,6 +402,8 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("ya-docs", settings.tots_ya_docs_enabled),
         ("mail-docs", settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_enabled),
+        ("max", settings.tots_max_enabled),
+        ("telemost", settings.tots_telemost_enabled),
     ];
     for (name, is_enabled) in enabled {
         if !is_enabled { provider_data.remove(name); }
@@ -409,6 +425,8 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("ya-docs", settings.tots_ya_docs_data.as_str(), settings.tots_ya_docs_enabled),
         ("mail-docs", settings.tots_mail_docs_data.as_str(), settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_data.as_str(), settings.tots_cups_enabled),
+        ("max", settings.tots_max_data.as_str(), settings.tots_max_enabled),
+        ("telemost", settings.tots_telemost_data.as_str(), settings.tots_telemost_enabled),
     ] {
         if is_enabled {
             if let Some(value) = parse_json_object(raw) { provider_data.insert(name.into(), value); }
@@ -429,7 +447,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups"].into_iter()
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "max", "telemost"].into_iter()
             .find(|name| provider_data.contains_key(*name)).unwrap_or("vk").to_string()
     };
 
@@ -440,6 +458,8 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, has("ya-docs")),
         ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, has("mail-docs")),
         ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, has("cups")),
+        ("max", settings.tots_max_enabled, settings.tots_max_percent, has("max")),
+        ("telemost", settings.tots_telemost_enabled, settings.tots_telemost_percent, has("telemost")),
     ]);
 
     let mut args = vec![
@@ -775,5 +795,29 @@ mod wdtt_tests {
         assert_eq!(settings.wdtt_obfs, "audio");
         assert_eq!(settings.wdtt_vk_auth_mode, "manual");
         assert_eq!(settings.wdtt_local_port, 1024);
+    }
+}
+
+#[cfg(test)]
+mod tots_uri_regression {
+    use super::*;
+    #[test]
+    fn telemost_keyed_and_legacy_flat_links() {
+        for data in [
+            serde_json::json!({"telemost":{"join_link":"https://telemost.yandex.ru/j/123"}}),
+            serde_json::json!({"join_link":"https://telemost.yandex.ru/j/123"}),
+        ] {
+            let payload = serde_json::json!({"version":1,"peer":"192.0.2.1",
+                "webrtc_port":7800,"turn_port":7801,"password":"test-password",
+                "device_id":"0f0e0d0c-0b0a-4908-8706-050403020100",
+                "provider":"telemost","provider_data":data});
+            let link = format!("TOTS://{}", URL_SAFE_NO_PAD.encode(payload.to_string()));
+            let parsed = parse_tots_uri(&link).unwrap();
+            assert_eq!(parsed.provider_data["telemost"]["join_link"], "https://telemost.yandex.ru/j/123");
+            let mut cfg = ConfigItem::default();
+            cfg.raw_link = link;
+            let args = build_tots_args(&cfg, &Settings::default()).unwrap();
+            assert_eq!(args[args.iter().position(|v| v == "--provider").unwrap()+1], "telemost");
+        }
     }
 }

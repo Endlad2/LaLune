@@ -71,6 +71,8 @@ pub struct VpnStats {
     pub workers_ya_docs: u64,
     pub workers_mail_docs: u64,
     pub workers_cups: u64,
+    pub workers_max: u64,
+    pub workers_telemost: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -84,6 +86,8 @@ pub struct TotsMetrics {
     pub workers_ya_docs: u64,
     pub workers_mail_docs: u64,
     pub workers_cups: u64,
+    pub workers_max: u64,
+    pub workers_telemost: u64,
 }
 
 struct RateSample {
@@ -113,6 +117,8 @@ pub struct VpnRuntime {
     pub workers_ya_docs: Arc<AtomicU64>,
     pub workers_mail_docs: Arc<AtomicU64>,
     pub workers_cups: Arc<AtomicU64>,
+    pub workers_max: Arc<AtomicU64>,
+    pub workers_telemost: Arc<AtomicU64>,
     rate_sample: Mutex<RateSample>,
     pub session_id: Mutex<String>,
     pub active_config_id: Mutex<i64>,
@@ -160,6 +166,8 @@ impl VpnRuntime {
             workers_ya_docs: Arc::new(AtomicU64::new(0)),
             workers_mail_docs: Arc::new(AtomicU64::new(0)),
             workers_cups: Arc::new(AtomicU64::new(0)),
+            workers_max: Arc::new(AtomicU64::new(0)),
+            workers_telemost: Arc::new(AtomicU64::new(0)),
             rate_sample: Mutex::new(RateSample {
                 sampled_at: Instant::now(),
                 rx_bytes: 0,
@@ -233,6 +241,8 @@ impl VpnRuntime {
         self.workers_ya_docs.store(0, Ordering::Relaxed);
         self.workers_mail_docs.store(0, Ordering::Relaxed);
         self.workers_cups.store(0, Ordering::Relaxed);
+        self.workers_max.store(0, Ordering::Relaxed);
+        self.workers_telemost.store(0, Ordering::Relaxed);
         *self.rate_sample.lock() = RateSample {
             sampled_at: Instant::now(),
             rx_bytes: 0,
@@ -257,6 +267,8 @@ impl VpnRuntime {
         self.workers_ya_docs.store(metrics.workers_ya_docs, Ordering::Relaxed);
         self.workers_mail_docs.store(metrics.workers_mail_docs, Ordering::Relaxed);
         self.workers_cups.store(metrics.workers_cups, Ordering::Relaxed);
+        self.workers_max.store(metrics.workers_max, Ordering::Relaxed);
+        self.workers_telemost.store(metrics.workers_telemost, Ordering::Relaxed);
     }
 
     pub fn stats(&self) -> VpnStats {
@@ -269,6 +281,8 @@ impl VpnRuntime {
         let workers_ya_docs = self.workers_ya_docs.load(Ordering::Relaxed);
         let workers_mail_docs = self.workers_mail_docs.load(Ordering::Relaxed);
         let workers_cups = self.workers_cups.load(Ordering::Relaxed);
+        let workers_max = self.workers_max.load(Ordering::Relaxed);
+        let workers_telemost = self.workers_telemost.load(Ordering::Relaxed);
         let mut sample = self.rate_sample.lock();
         let elapsed = sample.sampled_at.elapsed().as_secs_f64();
         // Keep the last measured rate between ToTS's 5-second status lines.
@@ -304,6 +318,8 @@ impl VpnRuntime {
             workers_ya_docs,
             workers_mail_docs,
             workers_cups,
+            workers_max,
+            workers_telemost,
         }
     }
 
@@ -1137,6 +1153,8 @@ pub fn wdtt_metrics(active: i32, up: u64, down: u64) -> TotsMetrics {
         workers_ya_docs: 0,
         workers_mail_docs: 0,
         workers_cups: 0,
+        workers_max: 0,
+        workers_telemost: 0,
     }
 }
 
@@ -1181,6 +1199,8 @@ pub fn parse_tots_status(line: &str) -> Option<TotsMetrics> {
         workers_ya_docs: parse_worker("workers_ya_docs"),
         workers_mail_docs: parse_worker("workers_mail_docs"),
         workers_cups: parse_worker("workers_cups"),
+        workers_max: parse_worker("workers_max"),
+        workers_telemost: parse_worker("workers_telemost"),
     })
 }
 
@@ -1299,7 +1319,7 @@ mod tots_log_tests {
 
     #[test]
     fn parses_tots_status_counters_and_workers() {
-        let line = "2026-11-20T10:00:00Z INFO tots_client::workers: ToTS status tun_tx_mb=1.5 tun_rx_mb=2.25 workers=7 workers_target=10 workers_vk=3 workers_jazz=2 workers_ya_docs=1 workers_mail_docs=1 workers_cups=0 rtt_min_ms=12.0";
+        let line = "2026-11-20T10:00:00Z INFO tots_client::workers: ToTS status tun_tx_mb=1.5 tun_rx_mb=2.25 workers=7 workers_target=10 workers_vk=3 workers_jazz=2 workers_ya_docs=1 workers_mail_docs=1 workers_cups=0 workers_max=1 workers_telemost=2 rtt_min_ms=12.0";
         let stats = parse_tots_status(line).expect("ToTS status line should parse");
         assert_eq!(stats.tx_bytes, 1_572_864);
         assert_eq!(stats.rx_bytes, 2_359_296);
@@ -1310,6 +1330,8 @@ mod tots_log_tests {
         assert_eq!(stats.workers_ya_docs, 1);
         assert_eq!(stats.workers_mail_docs, 1);
         assert_eq!(stats.workers_cups, 0);
+        assert_eq!(stats.workers_max, 1);
+        assert_eq!(stats.workers_telemost, 2);
     }
 
     #[test]
