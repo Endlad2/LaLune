@@ -169,6 +169,7 @@ where F: FnMut(&str),
     // ToTS client
     log("Кладу ToTS client");
     write_file(&appdata.join("tots-client.exe"), TOTS_CLIENT)?;
+    write_file(&appdata.join("LATEST.ToTS"), include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.ToTS")))?;
 
     // LATEST
     log("Кладу LATEST.Csqtt + LATEST.CSQTT-2.1.9 + LATEST.CSQTTR");

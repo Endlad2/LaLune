@@ -27,7 +27,7 @@ const URL_LATEST_CSQTT: &str =
 const URL_ICON: &str =
     "https://raw.githubusercontent.com/Endlad2/LaLune/refs/heads/main/icon.ico";
 const URL_TOTS_ZIP: &str =
-    "https://github.com/Endlad2/ToTS/releases/latest/download/tots-client-x86_64-pc-windows-msvc.zip";
+    "https://github.com/Endlad2/LaLune/releases/latest/download/tots-client-x86_64-pc-windows-msvc.zip";
 
 const WINTUN_SOURCES: &[&str] = &[
     "https://raw.githubusercontent.com/Endlad2/Endlad2.github.io/refs/heads/main/wintun.zip",
@@ -168,9 +168,17 @@ fn main() -> Result<()> {
     download(&client, URL_LATEST_CSQTTR, &out.join("LATEST.CSQTTR"))?;
     download(&client, URL_LATEST_CSQTT, &out.join("LATEST.Csqtt"))?;
     download(&client, URL_ICON, &out.join("icon.ico"))?;
-    let tots_zip = out.join("tots-client-x86_64-pc-windows-msvc.zip");
-    download(&client, URL_TOTS_ZIP, &tots_zip)?;
-    extract_tots_client(&tots_zip, &out)?;
+    println!("cargo:rerun-if-env-changed=LALUNE_TOTS_CLIENT");
+    println!("cargo:rerun-if-env-changed=TOTS_REVISION");
+    if let Some(local) = std::env::var_os("LALUNE_TOTS_CLIENT") {
+        println!("cargo:rerun-if-changed={}", PathBuf::from(&local).display());
+        fs::copy(local, out.join("tots-client.exe"))?;
+    } else {
+        let tots_zip = out.join("tots-client-x86_64-pc-windows-msvc.zip");
+        download(&client, URL_TOTS_ZIP, &tots_zip)?;
+        extract_tots_client(&tots_zip, &out)?;
+    }
+    fs::write(out.join("LATEST.ToTS"), std::env::var("TOTS_REVISION").unwrap_or_default())?;
 
     let zip_bytes = load_wintun_zip(&client)?;
     extract_wintun_dll(zip_bytes, &out)?;

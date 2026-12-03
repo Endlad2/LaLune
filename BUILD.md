@@ -109,6 +109,7 @@ python build.py --ci --target linux
 
 - **Python 3.8+**
 - **Flutter** в `PATH`
+- **Go 1.22+** в `PATH` для локальной сборки десктопного помощника входа
 - **Rust** (`cargo`) в `PATH`
 - **Windows-таргет** — только на Windows-хосте (для сборки нативных exe)
 

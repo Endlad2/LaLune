@@ -61,6 +61,10 @@ pub fn parse_uri(link: &str) -> Result<TotsUri> {
         let data = Value::Object(std::mem::take(&mut uri.provider_data));
         uri.provider_data.insert("telemost".into(), data);
     }
+    if uri.provider == "wb-chat" && uri.provider_data.contains_key("client_user_id") {
+        let data = Value::Object(std::mem::take(&mut uri.provider_data));
+        uri.provider_data.insert("wb-chat".into(), data);
+    }
     Ok(uri)
 }
 
@@ -176,6 +180,18 @@ mod tests {
         assert_eq!(uri.turn_port, 56001);
         assert_eq!(uri.provider, "vk");
         assert!(uri.provider_data.contains_key("vk"));
+    }
+
+    #[test]
+    fn normalizes_single_provider_wb_chat_data() {
+        let mut config: Value = serde_json::from_str(valid_json()).unwrap();
+        let accounts = serde_json::json!({"client_user_id": "client", "server_user_id": "server"});
+        config["provider"] = Value::String("wb-chat".into());
+        config["provider_data"] = accounts.clone();
+
+        let profile = parse_uri(&link(&config.to_string())).unwrap();
+        assert_eq!(profile.provider, "wb-chat");
+        assert_eq!(profile.provider_data["wb-chat"], accounts);
     }
 
     #[test]

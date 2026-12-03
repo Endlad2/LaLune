@@ -74,7 +74,8 @@ static bool run_with_gui_sudo(const std::string& cmd) {
   }
 
   if (g_find_program_in_path("xterm") != nullptr) {
-    std::string term_cmd = "xterm -e sudo sh -c '" + cmd + "'";
+    g_autofree char* quoted_cmd = g_shell_quote(cmd.c_str());
+    std::string term_cmd = std::string("xterm -e sudo sh -c ") + quoted_cmd;
     int rc = system(term_cmd.c_str());
     return rc == 0;
   }
@@ -104,7 +105,9 @@ static void start_backend() {
     return;
   }
 
-  std::string cmd =
+  const std::string wb_session = lalune_home() + "/.la-lune/session.wb-session";
+  g_autofree char* quoted_session = g_shell_quote(wb_session.c_str());
+  std::string cmd = std::string("TOTS_WB_CHAT_SESSION_FILE=") + quoted_session + " " +
       "'" + mgr + "'"
       " >'" + manager_log_path() + "' 2>&1 &"
       " echo $! >'" + manager_pid_path() + "'";

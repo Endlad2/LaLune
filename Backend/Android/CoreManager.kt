@@ -69,7 +69,7 @@ class CoreManager(private val context: Context) {
         const val CSQTT_URL_TEMPLATE =
             "https://github.com/Endlad2/csqtt-core/releases/download/%s/%s"
         const val TOTS_ANDROID_URL =
-            "https://github.com/Endlad2/ToTS/releases/latest/download/tots-android-multiabi.zip"
+            "https://github.com/Endlad2/LaLune/releases/latest/download/tots-android-multiabi.zip"
         const val WDTT_ANDROID_URL =
             "https://github.com/Endlad2/wdtt-rslib/releases/latest/download/wdtt-android-multiabi.zip"
 
@@ -421,6 +421,10 @@ class CoreManager(private val context: Context) {
             val pb = ProcessBuilder(finalArgs)
             if (protocol.equals(PROTO_CSQTTR, ignoreCase = true)) {
                 pb.environment()["CSQTT_PASSWORD"] = password
+            }
+            if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
+                val session = File(context.filesDir, "la-lune/session.wb-session")
+                if (session.isFile) pb.environment()["TOTS_WB_CHAT_SESSION_FILE"] = session.absolutePath
             }
             pb.redirectErrorStream(true)
             pb.directory(coreDir)

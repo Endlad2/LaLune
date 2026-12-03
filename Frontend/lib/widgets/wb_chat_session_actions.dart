@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import 'package:flutter/material.dart';
+
+import '../utils/wb_chat_session.dart';
+import 'toast.dart';
+
+class WbChatSessionActions extends StatefulWidget {
+  const WbChatSessionActions({super.key, this.forRouter = false});
+
+  final bool forRouter;
+
+  @override
+  State<WbChatSessionActions> createState() => _WbChatSessionActionsState();
+}
+
+class _WbChatSessionActionsState extends State<WbChatSessionActions> {
+  String? _account;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    String? account;
+    try {
+      account = await wbChatAccount();
+    } catch (_) {
+      // The import button is available when the current session cannot be read.
+    }
+    if (mounted) setState(() => _account = account);
+  }
+
+  Future<void> _run(
+    Future<bool> Function() action, {
+    String? success,
+    required String error,
+  }) async {
+    setState(() => _busy = true);
+    try {
+      if (await action()) {
+        await _refresh();
+        if (mounted && success != null) Toast.show(context, success);
+      }
+    } on FormatException {
+      if (mounted) {
+        Toast.show(context, 'Файл сессии ВБ Чата не подходит', isError: true);
+      }
+    } catch (_) {
+      if (mounted) Toast.show(context, error, isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      FilledButton.icon(
+        onPressed:
+            _busy
+                ? null
+                : () => _run(
+                  openWbChatLogin,
+                  error: 'Не удалось открыть окно входа в ВБ Чат.',
+                ),
+        icon: const Icon(Icons.login),
+        label: const Text('Войти в аккаунт ВБ'),
+      ),
+      OutlinedButton.icon(
+        onPressed:
+            _busy || _account == null
+                ? null
+                : () => _run(
+                  exportWbChatSession,
+                  success: 'Сессия экспортирована',
+                  error: 'Не удалось сохранить файл сессии',
+                ),
+        icon: const Icon(Icons.save_alt),
+        label: const Text('Экспорт сессии'),
+      ),
+      TextButton.icon(
+        onPressed:
+            _busy
+                ? null
+                : () => _run(
+                  importWbChatSession,
+                  success: 'Сессия ВБ Чата импортирована',
+                  error: 'Не удалось импортировать сессию ВБ Чата',
+                ),
+        icon: const Icon(Icons.file_open_outlined),
+        label: const Text('Импорт сессии'),
+      ),
+      if (_busy) const LinearProgressIndicator(),
+      Text(
+        _account == null
+            ? 'Можно импортировать файл .wb-session из ToTS.'
+            : 'Сессия сохранена для аккаунта $_account.',
+      ),
+      if (widget.forRouter)
+        const Text(
+          'Для подключения с роутера сохраните session.wb-session '
+          'в каталог данных LaLune на роутере.',
+        ),
+    ],
+  );
+}

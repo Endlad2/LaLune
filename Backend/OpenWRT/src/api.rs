@@ -563,10 +563,24 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
         None
     };
     let settings = state.settings.read().clone();
+    let wb_session = if settings.tots_wb_chat_enabled && tots_config.as_ref()
+        .is_some_and(|parsed| parsed.provider_data.contains_key("wb-chat"))
+    {
+        let path = std::env::var_os("TOTS_WB_CHAT_SESSION_FILE")
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| state.app_dir.join("session.wb-session"));
+        if !path.is_file() {
+            return err(400, "Сохраните session.wb-session в каталог данных LaLune на роутере");
+        }
+        Some(path)
+    } else {
+        None
+    };
     let wants_auto_api = match kind {
         Core::Tots => settings.tots_vk_enabled && settings.tots_vk_auth_mode == "autoApi"
             && tots_config.as_ref().is_some_and(|parsed| {
-                parsed.provider != "telemost" || parsed.provider_data.contains_key("vk")
+                !matches!(parsed.provider.as_str(), "telemost" | "wb-chat") || parsed.provider_data.contains_key("vk")
             }),
         Core::Wdtt => settings.wdtt_vk_auth_mode == "autoApi",
         _ => settings.auth_mode == "autoApi",
@@ -672,7 +686,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     }
     let core_path = bundle_core.as_ref().map(|core| core.path()).unwrap_or(&state.core_path);
     let core = match CoreProcess::spawn(core_path, &args, state.core_logs.clone(), state.events.clone(),
-        kind.password_env().then_some(runtime_config.password.as_str()), token.as_deref(), tun_fd).await {
+        kind.password_env().then_some(runtime_config.password.as_str()), token.as_deref(), tun_fd, wb_session.as_deref()).await {
         Ok(c) => c, Err(e) => return err(500, format!("spawn failed: {}", e)),
     };
     drop(bundle_core);

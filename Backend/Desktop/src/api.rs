@@ -834,7 +834,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     }
 
     let tots_auto_api = tots_config.as_ref().is_some_and(|parsed| {
-        parsed.provider != "telemost" || parsed.provider_data.get("vk").is_some()
+        !matches!(parsed.provider.as_str(), "telemost" | "wb-chat") || parsed.provider_data.get("vk").is_some()
     }) && settings.tots_vk_enabled
         && settings.tots_vk_auth_mode == "autoApi";
     // WDTToR: режим «АвтоAPI» создаёт звонки так же, как CSQTT, и подставляет
@@ -956,6 +956,22 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // Arguments may contain passwords, VK hashes, tokens and profile URLs.
     state.log(format!("[VPN] core starting ({} arguments)", args.len()));
 
+    let wb_session = if settings.tots_wb_chat_enabled && tots_config.as_ref()
+        .is_some_and(|parsed| parsed.provider_data.get("wb-chat").is_some())
+    {
+        let path = std::env::var_os("TOTS_WB_CHAT_SESSION_FILE")
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| state.app_dir.join("session.wb-session"));
+        if !path.is_file() {
+            stop_vk_calls(&state, auto_api_call_ids).await;
+            return err(400, "Войдите в ВБ Чат или импортируйте сессию в настройках ToTS");
+        }
+        Some(path)
+    } else {
+        None
+    };
+
     #[cfg(target_os = "linux")]
     let stdin = match &tots_config {
         Some(parsed) => match crate::linux_tun::open_tots_fd(
@@ -994,6 +1010,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Tots),
         stdin,
         env,
+        wb_session.as_deref(),
     )
         .await
     {

@@ -50,7 +50,10 @@ class AppDelegate: FlutterAppDelegate {
     // Бэкенд должен работать под root (utun, route, networksetup): запрашиваем пароль
     // администратора штатным диалогом macOS.
     let quoted = binary.replacingOccurrences(of: "'", with: "'\\''")
-    let shell = "'\(quoted)' >/tmp/lalune-backend.log 2>&1 &"
+    let wbSession = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".la-lune/session.wb-session").path
+      .replacingOccurrences(of: "'", with: "'\\''")
+    let shell = "TOTS_WB_CHAT_SESSION_FILE='\(wbSession)' '\(quoted)' >/tmp/lalune-backend.log 2>&1 &"
     let script = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")

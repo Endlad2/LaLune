@@ -156,9 +156,9 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
         ProtocolKind::Tots => vec![
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
-            "totsMailDocsEnabled", "totsCupsEnabled",
+            "totsMailDocsEnabled", "totsCupsEnabled", "totsWbChatEnabled",
             "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
-            "totsMailDocsPercent", "totsCupsPercent",
+            "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
             "totsVkAuthMode", "totsVkCallLinks",
             "totsJazzRoomName", "totsJazzRandomName",
             "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
@@ -291,6 +291,9 @@ pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
     if cfg.provider == "telemost" && cfg.provider_data.get("join_link").is_some() {
         cfg.provider_data = serde_json::json!({"telemost": cfg.provider_data});
     }
+    if cfg.provider == "wb-chat" && cfg.provider_data.get("client_user_id").is_some() {
+        cfg.provider_data = serde_json::json!({"wb-chat": cfg.provider_data});
+    }
     Ok(cfg)
 }
 
@@ -393,6 +396,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("ya-docs", settings.tots_ya_docs_enabled),
         ("mail-docs", settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_enabled),
+        ("wb-chat", settings.tots_wb_chat_enabled),
     ];
     for (name, is_enabled) in enabled {
         if !is_enabled { provider_data.remove(name); }
@@ -434,7 +438,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost"].into_iter()
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat"].into_iter()
             .find(|name| provider_data.contains_key(*name)).unwrap_or("vk").to_string()
     };
 
@@ -445,6 +449,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, has("jazz")),
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, has("ya-docs")),
         ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, has("mail-docs")),
+        ("wb-chat", settings.tots_wb_chat_enabled, settings.tots_wb_chat_percent, provider_data.contains_key("wb-chat")),
         ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, has("cups")),
     ]);
 
@@ -614,6 +619,42 @@ mod tots_tests {
         assert_eq!(args.iter().any(|arg| arg == "--tun-default-route"), cfg!(windows));
         assert_eq!(args.iter().any(|arg| arg == "--tun-fd"), cfg!(target_os = "linux"));
     }
+    #[test]
+    fn wb_chat_profile_preserves_account_ids_and_can_be_disabled() {
+        let data = serde_json::json!({
+            "version": 1,
+            "peer": "203.0.113.1",
+            "webrtc_port": 7800,
+            "turn_port": 7801,
+            "password": "fixture-password",
+            "device_id": "00000000-0000-4000-8000-000000000001",
+            "provider": "wb-chat",
+            "provider_data": {
+                "wb-chat": {"client_user_id": "client", "server_user_id": "server"},
+                "telemost": {"join_link": "https://telemost.yandex.com/j/123"}
+            },
+            "mtu": 1200
+        });
+        let link = format!("tots://{}", URL_SAFE_NO_PAD.encode(data.to_string()));
+        let config = crate::config::parse_link(&link).unwrap();
+        let mut settings = Settings::default();
+
+        let args = build_tots_args(&config, &settings).unwrap();
+        assert!(args.windows(2).any(|p| p == ["--provider", "wb-chat"]));
+        assert!(args.windows(2).any(|p| p == [
+            "--workers_percent", r#"{"telemost":0,"wb-chat":100}"#
+        ]));
+        let provider_data = args.windows(2).find(|p| p[0] == "--provider-data").unwrap();
+        let providers: Value = serde_json::from_str(&provider_data[1]).unwrap();
+        assert_eq!(providers["wb-chat"]["client_user_id"], "client");
+        assert_eq!(providers["wb-chat"]["server_user_id"], "server");
+
+        settings.tots_wb_chat_enabled = false;
+        let args = build_tots_args(&config, &settings).unwrap();
+        assert!(args.windows(2).any(|p| p == ["--provider", "telemost"]));
+        assert!(args.iter().all(|arg| !arg.contains("wb-chat")));
+    }
+
 }
 
 #[cfg(test)]

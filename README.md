@@ -224,6 +224,23 @@ xcodebuild -project Runner.xcodeproj -scheme Runner \
 csqtt://connect?v=2&host=HOST&peer=PORT&password=PASSWORD&hashes=H1+H2+H3
 ```
 
+### ВБ Чат для ToTS
+
+В настройках профиля `tots://` откройте «ВБ Чат». Профиль должен содержать
+`provider_data["wb-chat"]` с идентификаторами `client_user_id` и `server_user_id`.
+На Windows, Linux и macOS кнопка «Войти в аккаунт ВБ» открывает страницу
+в отдельном профиле Chromium через Go-помощник Playwright. При первом запуске
+Playwright может скачать Chromium. На Android страница открывается в WebView
+внутри LaLune. На iOS используется внешний браузер. Для подключения ToTS
+добавьте готовый файл кнопкой «Импорт сессии».
+
+«Экспорт сессии» открывает системный диалог сохранения файла `session.wb-session`
+на Android, iOS, Linux, macOS и Windows. Файл содержит токен аккаунта.
+Для подключения с OpenWRT положите его с правами `0600` в каталог данных
+LaLune на роутере или задайте серверному процессу LaLune путь через
+`TOTS_WB_CHAT_SESSION_FILE`. На iOS импорт и экспорт доступны в настройках
+приложения. Подключение ToTS на iOS пока недоступно.
+
 ### Файлы данных
 
 Все платформы работают с одинаковой структурой в `<appDir>`:

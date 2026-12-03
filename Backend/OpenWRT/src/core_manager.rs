@@ -331,6 +331,7 @@ impl CoreProcess {
         password_env: Option<&str>,
         vk_token: Option<&str>,
         tun_fd: Option<std::os::fd::OwnedFd>,
+        wb_session: Option<&Path>,
     ) -> Result<Self> {
         let bootstrap = vk_token.map(vk_bootstrap);
         let secrets = core_secrets(args, password_env.into_iter().chain(vk_token)
@@ -338,6 +339,9 @@ impl CoreProcess {
         let user = crate::linux_core::CoreUser::prepare(core_path)?;
         let mut cmd = Command::new(user.executable());
         user.configure(&mut cmd, args)?;
+        if let Some(path) = wb_session {
+            cmd.env("TOTS_WB_CHAT_SESSION_FILE", user.stage_wb_session(path)?);
+        }
         if let Some(password) = password_env {
             cmd.env("CSQTT_PASSWORD", password);
         }
@@ -623,6 +627,7 @@ fn build_tots_args(
         ("ya-docs", settings.tots_ya_docs_enabled),
         ("mail-docs", settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_enabled),
+        ("wb-chat", settings.tots_wb_chat_enabled),
     ] {
         if !enabled {
             provider_data.remove(name);
@@ -672,7 +677,7 @@ fn build_tots_args(
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost"]
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat"]
             .into_iter()
             .find(|name| provider_data.contains_key(*name))
             .unwrap_or("vk")
@@ -685,6 +690,7 @@ fn build_tots_args(
         ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, provider_data.contains_key("jazz")),
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, provider_data.contains_key("ya-docs")),
         ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, provider_data.contains_key("mail-docs")),
+        ("wb-chat", settings.tots_wb_chat_enabled, settings.tots_wb_chat_percent, provider_data.contains_key("wb-chat")),
         ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, provider_data.contains_key("cups")),
     ]);
 

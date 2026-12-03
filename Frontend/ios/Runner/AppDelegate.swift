@@ -16,15 +16,68 @@ import BackgroundTasks
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate {
 
     private var backend: Backend?
     private var watchdogTimer: Timer?
+    private var sessionExport: (directory: URL, result: FlutterResult)?
 
     /// Called by SceneDelegate once the real Flutter window exists.
     func attach(window: UIWindow) {
         self.window = window
         backend?.attach(window: window)
+        guard let controller = window.rootViewController as? FlutterViewController else { return }
+        let channel = FlutterMethodChannel(
+            name: "com.lalune/wb-chat-session", binaryMessenger: controller.binaryMessenger
+        )
+        channel.setMethodCallHandler { [weak self, weak controller] call, result in
+            guard call.method == "export" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            guard let self, let controller, let bytes = call.arguments as? FlutterStandardTypedData else {
+                result(FlutterError(code: "invalid_session", message: nil, details: nil))
+                return
+            }
+            self.exportWbSession(bytes.data, from: controller, result: result)
+        }
+    }
+
+    private func exportWbSession(_ data: Data, from controller: UIViewController, result: @escaping FlutterResult) {
+        guard sessionExport == nil, controller.presentedViewController == nil else {
+            result(FlutterError(code: "export_busy", message: nil, details: nil))
+            return
+        }
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let file = directory.appendingPathComponent("session.wb-session")
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: false)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+        } catch {
+            try? files.removeItem(at: directory)
+            result(FlutterError(code: "export_failed", message: nil, details: nil))
+            return
+        }
+        sessionExport = (directory, result)
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        picker.delegate = self
+        controller.present(picker, animated: true)
+    }
+
+    private func finishSessionExport(saved: Bool) {
+        guard let export = sessionExport else { return }
+        sessionExport = nil
+        try? FileManager.default.removeItem(at: export.directory)
+        export.result(saved)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finishSessionExport(saved: !urls.isEmpty)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finishSessionExport(saved: false)
     }
 
     private let API_URL = URL(string: "http://127.0.0.1:1062/ping")!

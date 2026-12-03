@@ -32,6 +32,7 @@
 #   * Installer/launcher:  cargo clean  (только если собирали)
 
 import argparse
+import gzip
 import os
 import platform
 import shutil
@@ -305,7 +306,21 @@ def build_frontend(target_os: str) -> Path:
     # ── Гарантируем имя бинарника LaLune[.exe] ───────────────
     if target_os != "macos":
         rename_to_laLune(result_dir, target_os)
+    bundle_web_login(result_dir, target_os)
     return result_dir
+
+def bundle_web_login(result_dir: Path, target_os: str) -> None:
+    suffix = ".exe" if target_os == "windows" else ""
+    directory = result_dir / "Contents" / "Resources" if target_os == "macos" else result_dir
+    destination = directory / f"lalune-web-login{suffix}"
+    asset = BACKEND_DESKTOP / "assets" / f"token-fetcher-{target_os}-amd64{suffix}.gz"
+    if os.environ.get("GITHUB_ACTIONS") == "true" and asset.is_file():
+        with gzip.open(asset, "rb") as source, destination.open("wb") as target:
+            shutil.copyfileobj(source, target)
+    else:
+        run(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", str(destination), "."],
+            cwd=ROOT / "Core" / "TokenFetcher", label="build desktop login helper")
+    destination.chmod(0o755)
 
 def rename_to_laLune(result_dir: Path, target_os: str) -> None:
     """
@@ -392,7 +407,7 @@ def package_macos(app_dir: Path, backend_bin: Path) -> None:
     bundled = resources / "lalune-backend"
     shutil.copy2(backend_bin, bundled)
     bundled.chmod(0o755)
-    run(["codesign", "--force", "--deep", "--sign", "-", str(app_dir)],
+    run(["codesign", "--force", "--deep", "--preserve-metadata=entitlements", "--sign", "-", str(app_dir)],
         cwd=app_dir.parent, label="codesign (ad-hoc)")
     lalune_zip = OUTPUT / "LaLune-macOS.zip"
     status("INFO", f"packaging {lalune_zip.name}…")

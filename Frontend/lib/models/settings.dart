@@ -40,11 +40,13 @@ class Settings {
   final bool totsYaDocsEnabled;
   final bool totsMailDocsEnabled;
   final bool totsCupsEnabled;
+  final bool totsWbChatEnabled;
   final int totsVkPercent;
   final int totsJazzPercent;
   final int totsYaDocsPercent;
   final int totsMailDocsPercent;
   final int totsCupsPercent;
+  final int totsWbChatPercent;
   final String totsVkAuthMode;
   final String totsVkCallLinks;
   final String totsJazzRoomName;
@@ -104,11 +106,13 @@ class Settings {
     this.totsYaDocsEnabled = true,
     this.totsMailDocsEnabled = true,
     this.totsCupsEnabled = true,
+    this.totsWbChatEnabled = true,
     this.totsVkPercent = 100,
     this.totsJazzPercent = 0,
     this.totsYaDocsPercent = 0,
     this.totsMailDocsPercent = 0,
     this.totsCupsPercent = 0,
+    this.totsWbChatPercent = 100,
     this.totsVkAuthMode = 'manual',
     this.totsVkCallLinks = '',
     this.totsJazzRoomName = '',
@@ -171,11 +175,13 @@ class Settings {
       totsYaDocsEnabled: (j['totsYaDocsEnabled'] ?? true) as bool,
       totsMailDocsEnabled: (j['totsMailDocsEnabled'] ?? true) as bool,
       totsCupsEnabled: (j['totsCupsEnabled'] ?? true) as bool,
+      totsWbChatEnabled: (j['totsWbChatEnabled'] ?? true) as bool,
       totsVkPercent: ((j['totsVkPercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
       totsJazzPercent: ((j['totsJazzPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
       totsYaDocsPercent: ((j['totsYaDocsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
       totsMailDocsPercent: ((j['totsMailDocsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
       totsCupsPercent: ((j['totsCupsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
+      totsWbChatPercent: ((j['totsWbChatPercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
       totsVkAuthMode: (j['totsVkAuthMode'] ?? 'manual') as String,
       totsVkCallLinks: (j['totsVkCallLinks'] ?? '') as String,
       totsJazzRoomName: (j['totsJazzRoomName'] ?? '') as String,
@@ -230,11 +236,13 @@ class Settings {
         'totsYaDocsEnabled': totsYaDocsEnabled,
         'totsMailDocsEnabled': totsMailDocsEnabled,
         'totsCupsEnabled': totsCupsEnabled,
+        'totsWbChatEnabled': totsWbChatEnabled,
         'totsVkPercent': totsVkPercent,
         'totsJazzPercent': totsJazzPercent,
         'totsYaDocsPercent': totsYaDocsPercent,
         'totsMailDocsPercent': totsMailDocsPercent,
         'totsCupsPercent': totsCupsPercent,
+        'totsWbChatPercent': totsWbChatPercent,
         'totsVkAuthMode': totsVkAuthMode,
         'totsVkCallLinks': totsVkCallLinks,
         'totsJazzRoomName': totsJazzRoomName,
@@ -288,11 +296,13 @@ class Settings {
     bool? totsYaDocsEnabled,
     bool? totsMailDocsEnabled,
     bool? totsCupsEnabled,
+    bool? totsWbChatEnabled,
     int? totsVkPercent,
     int? totsJazzPercent,
     int? totsYaDocsPercent,
     int? totsMailDocsPercent,
     int? totsCupsPercent,
+    int? totsWbChatPercent,
     String? totsVkAuthMode,
     String? totsVkCallLinks,
     String? totsJazzRoomName,
@@ -346,11 +356,13 @@ class Settings {
         totsYaDocsEnabled: totsYaDocsEnabled ?? this.totsYaDocsEnabled,
         totsMailDocsEnabled: totsMailDocsEnabled ?? this.totsMailDocsEnabled,
         totsCupsEnabled: totsCupsEnabled ?? this.totsCupsEnabled,
+        totsWbChatEnabled: totsWbChatEnabled ?? this.totsWbChatEnabled,
         totsVkPercent: totsVkPercent ?? this.totsVkPercent,
         totsJazzPercent: totsJazzPercent ?? this.totsJazzPercent,
         totsYaDocsPercent: totsYaDocsPercent ?? this.totsYaDocsPercent,
         totsMailDocsPercent: totsMailDocsPercent ?? this.totsMailDocsPercent,
         totsCupsPercent: totsCupsPercent ?? this.totsCupsPercent,
+        totsWbChatPercent: totsWbChatPercent ?? this.totsWbChatPercent,
         totsVkAuthMode: totsVkAuthMode ?? this.totsVkAuthMode,
         totsVkCallLinks: totsVkCallLinks ?? this.totsVkCallLinks,
         totsJazzRoomName: totsJazzRoomName ?? this.totsJazzRoomName,

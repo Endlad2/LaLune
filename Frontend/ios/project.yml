@@ -70,6 +70,8 @@ targets:
           - "$(inherited)"
           - "$(PROJECT_DIR)/Flutter/Release/Flutter.xcframework/ios-arm64"
           - "$(PROJECT_DIR)/Flutter/Release/App.xcframework/ios-arm64"
+          - "$(PROJECT_DIR)/Flutter/Release/file_picker.xcframework/ios-arm64"
+          - "$(PROJECT_DIR)/Flutter/Release/url_launcher_ios.xcframework/ios-arm64"
           - "$(PROJECT_DIR)/Flutter/Release/mobile_scanner.xcframework/ios-arm64"
           - "$(PROJECT_DIR)/Flutter/Release/share_plus.xcframework/ios-arm64"
           - "$(PROJECT_DIR)/Flutter/Release/shared_preferences_foundation.xcframework/ios-arm64"
@@ -87,6 +89,10 @@ targets:
           - "Flutter"
           - "-framework"
           - "App"
+          - "-framework"
+          - "file_picker"
+          - "-framework"
+          - "url_launcher_ios"
           - "-framework"
           - "mobile_scanner"
           - "-framework"
@@ -117,7 +123,7 @@ targets:
           FW_DST="${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}"
           mkdir -p "$FW_DST"
 
-          for fw in Flutter App mobile_scanner share_plus shared_preferences_foundation; do
+          for fw in Flutter App file_picker url_launcher_ios mobile_scanner share_plus shared_preferences_foundation; do
             SRC="${SRCROOT}/Flutter/Release/${fw}.xcframework/ios-arm64/${fw}.framework"
             if [ -d "$SRC" ]; then
               rm -rf "$FW_DST/${fw}.framework"

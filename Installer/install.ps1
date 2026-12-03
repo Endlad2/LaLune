@@ -18,7 +18,6 @@ $ErrorActionPreference = 'Stop'
 $REPO_LALUNE   = 'Endlad2/LaLune'
 $REPO_CSQTT    = 'Endlad2/csqtt-core'
 $REPO_CSQTTR = 'Endlad2/csqttr-core'
-$REPO_TOTS = 'Endlad2/ToTS'
 
 $URL_LALUNE_ZIP     = "https://github.com/$REPO_LALUNE/releases/latest/download/LaLune-Windows.zip"
 $URL_BACKEND_ZIP    = "https://github.com/$REPO_LALUNE/releases/latest/download/Backend-Windows.zip"
@@ -29,7 +28,7 @@ $URL_CSQTTR_LATEST  = "https://raw.githubusercontent.com/$REPO_CSQTTR/refs/heads
 $URL_CSQTT_LATEST   = "https://raw.githubusercontent.com/$REPO_CSQTT/refs/heads/main/LATEST"
 $URL_ICON           = "https://raw.githubusercontent.com/$REPO_LALUNE/refs/heads/main/icon.ico"
 $URL_WINTUN_ZIP     = "https://endlad2.github.io/wintun.zip"
-$URL_TOTS_ZIP       = "https://github.com/$REPO_TOTS/releases/latest/download/tots-client-x86_64-pc-windows-msvc.zip"
+$URL_TOTS_ZIP       = "https://github.com/$REPO_LALUNE/releases/latest/download/tots-client-x86_64-pc-windows-msvc.zip"
 
 $APPDATA_DIR  = Join-Path $env:APPDATA '.la-lune'
 $APP_DIR      = Join-Path $APPDATA_DIR 'app'
@@ -143,6 +142,10 @@ function Extract-TotsClient {
         $dest = Join-Path $DestDir 'tots-client.exe'
         if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force }
         [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+        $marker = $zip.GetEntry('LATEST.ToTS')
+        if ($marker) {
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($marker, (Join-Path $DestDir 'LATEST.ToTS'), $true)
+        }
         Write-Ok "ToTS → $dest"
     } finally { $zip.Dispose() }
 }

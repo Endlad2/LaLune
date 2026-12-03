@@ -23,22 +23,9 @@ pub const CSQTTR_URL_TEMPLATE: &str =
 pub const CSQTT_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/csqtt-core/releases/download/{VER}/{FILE}";
 pub const CSQTT_219_RELEASE: &str = "2026.09.17.17.36";
-#[cfg(target_os = "linux")]
 const TOTS_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/{FILE}";
-#[cfg(target_os = "windows")]
-const TOTS_URL_TEMPLATE: &str =
-    "https://github.com/Endlad2/ToTS/releases/download/26.02.12.19.44/{FILE}";
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-const TOTS_URL_TEMPLATE: &str =
-    "https://github.com/Endlad2/ToTS/releases/latest/download/{FILE}";
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub const TOTS_CORE_VERSION: &str = "75924d7775251867d4c46be3d31b687b4e9fa3cd";
-#[cfg(target_os = "windows")]
-pub const TOTS_CORE_VERSION: &str = "26.02.12.19.44";
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-pub const TOTS_CORE_VERSION: &str = "latest";
+pub const TOTS_CORE_VERSION: &str = "5150eac6a17d8e55b4c1052412663f686e8238ff";
 
 pub const PROXY_URL: &str = "http://31.77.148.203:8855/?url=";
 pub const USER_AGENT_BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -514,7 +501,8 @@ impl CoreProcess {
         events: EventBus,
         isolate_network: bool,
         stdin: Stdio,
-        env: Vec<(&str, String)>,
+        mut env: Vec<(&str, String)>,
+        wb_session: Option<&Path>,
     ) -> Result<Self> {
         if let Some(parent) = log_file.parent() {
             tokio::fs::create_dir_all(parent).await?;
@@ -531,6 +519,18 @@ impl CoreProcess {
         #[cfg(not(target_os = "linux"))]
         { let _ = isolate_network; cmd.args(args); }
 
+        if let Some(path) = wb_session {
+            #[cfg(target_os = "linux")]
+            let staged;
+            #[cfg(target_os = "linux")]
+            let path = if let Some(user) = &user {
+                staged = user.stage_wb_session(path)?;
+                staged.as_path()
+            } else {
+                path
+            };
+            env.push(("TOTS_WB_CHAT_SESSION_FILE", path.to_string_lossy().into_owned()));
+        }
         cmd.envs(env).stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -626,7 +626,7 @@ mod windows_lifecycle_tests {
             "[Console]::Out.WriteLine('CORE-STDOUT-READY'); [Console]::Error.WriteLine('CORE-STDERR-READY'); Start-Sleep -Seconds 30".into(),
         ];
         let mut core = CoreProcess::spawn(
-            &executable, &args, &log_file, EventBus::new(64), true, Stdio::null(), Vec::new(),
+            &executable, &args, &log_file, EventBus::new(64), true, Stdio::null(), Vec::new(), None,
         )
             .await.unwrap();
         let ready = tokio::time::timeout(Duration::from_secs(10), async {

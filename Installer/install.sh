@@ -12,14 +12,13 @@ set -euo pipefail
 REPO_LALUNE="Endlad2/LaLune"
 REPO_CSQTT="Endlad2/csqtt-core"
 REPO_CSQTTR="Endlad2/csqttr-core"
-REPO_TOTS="Endlad2/ToTS"
 
 URL_LALUNE_ZIP="https://github.com/${REPO_LALUNE}/releases/latest/download/LaLune-Linux.zip"
 URL_BACKEND_ZIP="https://github.com/${REPO_LALUNE}/releases/latest/download/Backend-Linux.zip"
 URL_LATEST_CSQTT="https://raw.githubusercontent.com/${REPO_CSQTT}/refs/heads/main/LATEST"
 URL_CSQTTR_LATEST="https://raw.githubusercontent.com/${REPO_CSQTTR}/refs/heads/main/LATEST"
 URL_ICON="https://raw.githubusercontent.com/${REPO_LALUNE}/refs/heads/main/icon.ico"
-URL_TOTS_LINUX="https://github.com/${REPO_TOTS}/releases/latest/download/tots-client-x86_64-unknown-linux-gnu.tar.gz"
+URL_TOTS_LINUX="https://github.com/${REPO_LALUNE}/releases/latest/download/tots-client-x86_64-unknown-linux-gnu.tar.gz"
 
 HOME_DIR="${HOME}"
 APPDATA_DIR="${HOME_DIR}/.la-lune"
@@ -209,6 +208,9 @@ main() {
         [ -n "$tots_bin" ] || { fail "tots-client не найден в архиве"; exit 1; }
         cp -f "$tots_bin" "${APPDATA_DIR}/tots-client"
         chmod +x "${APPDATA_DIR}/tots-client"
+        if [ -f "$tots_unpack/LATEST.ToTS" ]; then
+            cp -f "$tots_unpack/LATEST.ToTS" "${APPDATA_DIR}/LATEST.ToTS"
+        fi
     fi
 
     step "Кладу LATEST-файлы"

@@ -26,6 +26,24 @@ func TestParseFlagsDefaults(t *testing.T) {
 	}
 }
 
+func TestWbChatUsesItsOwnBrowserProfile(t *testing.T) {
+	env := pathEnv{GOOS: "linux", Home: "/home/user"}
+	var out bytes.Buffer
+	opts, err := parseFlags([]string{"--wb-chat"}, &out, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resolvePaths(&opts, env); err != nil {
+		t.Fatal(err)
+	}
+	if !opts.wbChat || opts.tokenPath != "" || opts.userDataDir != "/home/user/.la-lune/wb-chat-profile" {
+		t.Fatalf("unexpected WB Chat options: %+v", opts)
+	}
+	if _, err := parseFlags([]string{"--wb-chat", "--headless"}, &out, env); err == nil {
+		t.Fatal("WB Chat login must open a visible browser")
+	}
+}
+
 func TestParseFlagsOverrides(t *testing.T) {
 	var out bytes.Buffer
 	args := []string{

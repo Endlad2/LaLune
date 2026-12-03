@@ -3,6 +3,7 @@
 use anyhow::{bail, Context, Result};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
@@ -131,6 +132,41 @@ impl CoreUser {
     }
     pub fn workdir(&self) -> PathBuf {
         self.directory.join("work")
+    }
+
+    pub fn stage_wb_session(&self, source: &Path) -> Result<PathBuf> {
+        const MAX_SESSION_SIZE: u64 = 32 * 1024;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(source)
+            .context("Не удалось открыть сессию ВБ Чата")?;
+        if !file.metadata()?.is_file() {
+            bail!("Укажите обычный файл сессии ВБ Чата");
+        }
+        let mut contents = Vec::new();
+        file.take(MAX_SESSION_SIZE + 1).read_to_end(&mut contents)?;
+        if contents.len() as u64 > MAX_SESSION_SIZE {
+            bail!("Файл сессии ВБ Чата слишком большой");
+        }
+        let data: serde_json::Value = serde_json::from_slice(&contents)
+            .map_err(|_| anyhow::anyhow!("Некорректный файл сессии ВБ Чата"))?;
+        if data.get("version").and_then(serde_json::Value::as_u64) != Some(1)
+            || ["user_id", "access_token"].iter().any(|key| {
+                data.get(*key).and_then(serde_json::Value::as_str).is_none_or(str::is_empty)
+            })
+        {
+            bail!("Некорректный файл сессии ВБ Чата");
+        }
+        let destination = self.workdir().join("session.wb-session");
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&destination)?
+            .write_all(&contents)?;
+        std::os::unix::fs::chown(&destination, Some(self.uid), Some(self.uid))?;
+        Ok(destination)
     }
 
     pub fn configure(&self, command: &mut tokio::process::Command, args: &[String]) -> Result<()> {

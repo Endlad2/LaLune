@@ -20,6 +20,7 @@ env:
   PYTHONUTF8: "1"
   FLUTTER_VERSION: "3.47.5"
   RUST_VERSION: "stable"
+  TOTS_REVISION: 5150eac6a17d8e55b4c1052412663f686e8238ff
   LALUNE_VERSION: ${{ inputs.stable_version }}
 
 jobs:
@@ -135,23 +136,27 @@ jobs:
       - name: Generate icons
         run: python make_icons.py
 
-      - name: Build (CI mode)
-        run: python build.py --ci --target linux
-
       - name: Checkout ToTS
         uses: actions/checkout@v4
         with:
           repository: Endlad2/ToTS
-          ref: 75924d7775251867d4c46be3d31b687b4e9fa3cd
+          ref: ${{ env.TOTS_REVISION }}
           path: tots-source
           persist-credentials: false
 
-      - name: Build and package the Linux ToTS core
+      - name: Build Linux ToTS core
+        working-directory: tots-source
+        run: cargo build --locked --release -p tots-client
+
+      - name: Build (CI mode)
+        run: python build.py --ci --target linux
+
+      - name: Package Linux ToTS core
         run: |
           set -euo pipefail
-          cargo build --locked --release --manifest-path tots-source/Cargo.toml -p tots-client
+          printf '%s\n' "$TOTS_REVISION" > tots-source/target/release/LATEST.ToTS
           tar -czf Output/tots-client-x86_64-unknown-linux-gnu.tar.gz \
-            -C tots-source/target/release tots-client \
+            -C tots-source/target/release tots-client LATEST.ToTS \
             -C "$PWD/tots-source" LICENSE NOTICE Providers/jazz-session/LICENSE
 
       - uses: actions/upload-artifact@v4
@@ -239,9 +244,41 @@ jobs:
       - name: Flutter doctor (diagnostics)
         run: flutter doctor -v
 
+      - name: Checkout ToTS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: ${{ env.TOTS_REVISION }}
+          path: tots-source
+          persist-credentials: false
+
+      - name: Build Windows ToTS core
+        working-directory: tots-source
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p tots-client
+          "LALUNE_TOTS_CLIENT=$PWD/target/x86_64-pc-windows-msvc/release/tots-client.exe" >> $env:GITHUB_ENV
+
       - name: Build (CI mode)
         shell: cmd
         run: python build.py --ci --target windows
+
+      - name: Package Windows ToTS core
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'wintun.zip'
+          Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') {
+            throw 'Wintun SHA-256 mismatch'
+          }
+          Expand-Archive $archive (Join-Path $env:RUNNER_TEMP 'wintun-dist') -Force
+          $stage = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'tots-windows')
+          Copy-Item $env:LALUNE_TOTS_CLIENT, tots-source/LICENSE, tots-source/NOTICE $stage
+          Copy-Item tots-source/Providers/jazz-session/LICENSE (Join-Path $stage 'JAZZ-SESSION-LICENSE')
+          Copy-Item "$env:RUNNER_TEMP/wintun-dist/wintun/bin/amd64/wintun.dll" $stage
+          Copy-Item "$env:RUNNER_TEMP/wintun-dist/wintun/LICENSE.txt" (Join-Path $stage 'WINTUN-LICENSE.txt')
+          Set-Content -LiteralPath (Join-Path $stage 'LATEST.ToTS') -Value $env:TOTS_REVISION -Encoding ascii
+          Compress-Archive -Path "$stage/*" -DestinationPath Output/tots-client-x86_64-pc-windows-msvc.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -720,19 +757,37 @@ jobs:
           file "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so"
           file "$DEST/x86_64/libcsqttr-android-x86_64.so"
 
-      - name: Install Telemost-capable ToTS core binaries
+      - name: Checkout ToTS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: ${{ env.TOTS_REVISION }}
+          path: tots-source
+          persist-credentials: false
+
+      - name: Build and package Android ToTS core
         shell: bash
         run: |
           set -euo pipefail
-          TMP_TOTS="$(mktemp -d)"
-          trap 'rm -rf "$TMP_TOTS"' EXIT
-          URL=https://github.com/Endlad2/ToTS/releases/download/26.02.12.19.44/tots-android-multiabi.zip
-          curl -L --fail --retry 3 -o "$TMP_TOTS/tots-android-multiabi.zip" "$URL"
-          unzip -q "$TMP_TOTS/tots-android-multiabi.zip" -d "$TMP_TOTS"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            install -D -m 755 "$TMP_TOTS/jniLibs/$abi/libtots.so" \
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+          staging="$(mktemp -d)"
+          trap 'rm -rf "$staging"' EXIT
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+            case "$target" in
+              aarch64-*) abi=arm64-v8a ;;
+              armv7-*) abi=armeabi-v7a ;;
+              x86_64-*) abi=x86_64 ;;
+            esac
+            bash tots-source/scripts/build-android.sh "$target"
+            install -D -m 755 "tots-source/dist/android/$abi/libtots.so" \
+              "$staging/jniLibs/$abi/libtots.so"
+            install -D -m 755 "$staging/jniLibs/$abi/libtots.so" \
               "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
           done
+          install -m 644 tots-source/LICENSE tots-source/NOTICE "$staging/"
+          install -D -m 644 tots-source/Providers/jazz-session/LICENSE "$staging/Providers/jazz-session/LICENSE"
+          artifact="$PWD/tots-android-multiabi.zip"
+          (cd "$staging" && zip -qr "$artifact" .)
 
       - name: Refresh WDTToR core binaries (jniLibs)
         shell: bash
@@ -807,7 +862,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Output-Android
-          path: Output/LaLune-Android.apk
+          path: |
+            Output/LaLune-Android.apk
+            tots-android-multiabi.zip
           if-no-files-found: error
 
       - name: Remove temporary Android signing material
@@ -969,6 +1026,8 @@ jobs:
           cp release/linux/LaLune-Linux.zip release/assets/
           cp release/linux/Backend-Linux.zip release/assets/
           cp release/linux/tots-client-x86_64-unknown-linux-gnu.tar.gz release/assets/
+          cp release/windows/tots-client-x86_64-pc-windows-msvc.zip release/assets/
+          cp release/android/tots-android-multiabi.zip release/assets/
           cp release/openwrt/lalune-openwrt-backend release/assets/
           cp release/openwrt/lalune-openwrt-cores-aarch64.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
@@ -1045,6 +1104,8 @@ jobs:
             release/assets/LaLune-Linux.zip
             release/assets/Backend-Linux.zip
             release/assets/tots-client-x86_64-unknown-linux-gnu.tar.gz
+            release/assets/tots-client-x86_64-pc-windows-msvc.zip
+            release/assets/tots-android-multiabi.zip
             release/assets/lalune-openwrt-backend
             release/assets/lalune-openwrt-cores-aarch64.zip
             release/assets/lalune-openwrt-backend-ramips

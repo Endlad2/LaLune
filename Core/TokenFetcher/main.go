@@ -36,6 +36,7 @@ type options struct {
 	browsersPath string
 	timeout      time.Duration
 	headless     bool
+	wbChat       bool
 }
 
 func main() {
@@ -88,6 +89,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
+	if opts.wbChat {
+		if err := openWbChat(ctx, pw, opts.userDataDir); err != nil {
+			fmt.Fprintf(stderr, "[LaLune] Не удалось открыть ВБ Чат: %v\n", err)
+			return exitError
+		}
+		return exitOK
+	}
+
 	token, err := fetchToken(ctx, pw, opts.userDataDir, opts.headless, logf)
 	if err != nil {
 		if errors.Is(err, errTokenNotReceived) {
@@ -126,12 +135,16 @@ func parseFlags(args []string, out io.Writer, env pathEnv) (options, error) {
 	fs.StringVar(&opts.browsersPath, "browsers-path", "", "каталог для браузеров Playwright")
 	fs.DurationVar(&opts.timeout, "timeout", defaultTimeout, "общий таймаут ожидания токена")
 	fs.BoolVar(&opts.headless, "headless", false, "запускать Chromium без окна")
+	fs.BoolVar(&opts.wbChat, "wb-chat", false, "открыть ВБ Чат в отдельном профиле Chromium")
 
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
 	if fs.NArg() > 0 {
 		return options{}, fmt.Errorf("неизвестные аргументы: %s", strings.Join(fs.Args(), " "))
+	}
+	if opts.wbChat && opts.headless {
+		return options{}, fmt.Errorf("--wb-chat требует видимого окна Chromium")
 	}
 	if opts.timeout <= 0 {
 		return options{}, fmt.Errorf("--timeout должен быть больше нуля")
@@ -141,7 +154,7 @@ func parseFlags(args []string, out io.Writer, env pathEnv) (options, error) {
 
 // resolvePaths fills unset flags with the defaults derived from env.
 func resolvePaths(opts *options, env pathEnv) error {
-	if opts.tokenPath == "" {
+	if !opts.wbChat && opts.tokenPath == "" {
 		resolved, err := env.defaultTokenPath()
 		if err != nil {
 			return err
@@ -149,11 +162,19 @@ func resolvePaths(opts *options, env pathEnv) error {
 		opts.tokenPath = resolved
 	}
 	if opts.userDataDir == "" {
-		resolved, err := env.defaultUserDataDir()
-		if err != nil {
-			return err
+		if opts.wbChat {
+			appDir, err := env.appDir()
+			if err != nil {
+				return err
+			}
+			opts.userDataDir = joinFor(env.GOOS, appDir, "wb-chat-profile")
+		} else {
+			resolved, err := env.defaultUserDataDir()
+			if err != nil {
+				return err
+			}
+			opts.userDataDir = resolved
 		}
-		opts.userDataDir = resolved
 	}
 	if opts.browsersPath == "" {
 		resolved, err := env.defaultBrowsersPath()
@@ -163,7 +184,9 @@ func resolvePaths(opts *options, env pathEnv) error {
 		opts.browsersPath = resolved
 	}
 
-	opts.tokenPath = filepath.Clean(opts.tokenPath)
+	if opts.tokenPath != "" {
+		opts.tokenPath = filepath.Clean(opts.tokenPath)
+	}
 	opts.userDataDir = filepath.Clean(opts.userDataDir)
 	opts.browsersPath = filepath.Clean(opts.browsersPath)
 	return nil
@@ -197,13 +220,14 @@ func helpText(env pathEnv) string {
   --browsers-path <каталог>  каталог браузеров Playwright, выставляется в
                              PLAYWRIGHT_BROWSERS_PATH (по умолчанию %s)
   --timeout <длительность>   общий таймаут ожидания токена (по умолчанию %s)
+  --wb-chat                  открыть ВБ Чат в отдельном профиле Chromium
   --headless                 запустить Chromium без окна; по умолчанию
                              выключено, потому что для входа нужен видимый
                              браузер
   -h, --help                 показать эту справку
 
 Коды возврата:
-  0 — токен получен и сохранён
+  0 — токен получен и сохранён или окно ВБ Чата закрыто
   3 — токен не получен (тайм-аут, отказ VK, silent_token без access_token)
   4 — Chromium не удалось установить (%s)
   1 — прочая ошибка

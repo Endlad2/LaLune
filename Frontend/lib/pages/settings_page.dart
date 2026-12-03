@@ -33,6 +33,7 @@ import '../widgets/input_row.dart';
 import '../widgets/openwrt_install_modal.dart';
 import '../widgets/router_modal.dart';
 import '../widgets/toast.dart';
+import '../widgets/wb_chat_session_actions.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -65,6 +66,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _totsYaDocsPercentCtl = TextEditingController();
   final _totsMailDocsPercentCtl = TextEditingController();
   final _totsCupsPercentCtl = TextEditingController();
+  final _totsWbChatPercentCtl = TextEditingController();
   final _totsVkLinksCtl = TextEditingController();
   final _totsJazzRoomCtl = TextEditingController();
   final _totsJazzDataCtl = TextEditingController();
@@ -122,6 +124,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsYaDocsPercentCtl.dispose();
     _totsMailDocsPercentCtl.dispose();
     _totsCupsPercentCtl.dispose();
+    _totsWbChatPercentCtl.dispose();
     _totsVkLinksCtl.dispose();
     _totsJazzRoomCtl.dispose();
     _totsJazzDataCtl.dispose();
@@ -186,6 +189,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsYaDocsPercentCtl.text = s.totsYaDocsPercent.toString();
     _totsMailDocsPercentCtl.text = s.totsMailDocsPercent.toString();
     _totsCupsPercentCtl.text = s.totsCupsPercent.toString();
+    _totsWbChatPercentCtl.text = s.totsWbChatPercent.toString();
     _totsVkLinksCtl.text = s.totsVkCallLinks;
     _totsJazzRoomCtl.text = s.totsJazzRoomName;
     _totsJazzDataCtl.text = s.totsJazzData;
@@ -450,6 +454,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => _buildAuthBlock(vk),
         (_) => const SizedBox(height: 18),
       ],
+      if (!_isTots && defaultTargetPlatform == TargetPlatform.iOS) ...[
+        (_) => _sectionTitle('ВБ Чат для ToTS'),
+        (_) => const GlassCard(child: WbChatSessionActions()),
+        (_) => const SizedBox(height: 18),
+      ],
       (_) => _sectionTitle('Маршрутизация VPN'),
       (_) => GlassCard(child: _buildRoutingBlock()),
       (_) => const SizedBox(height: 18),
@@ -458,7 +467,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ? 'Настройки ToTS'
               : (_isWdtt ? 'Настройки WDTToR' : 'Продвинутые настройки')),
       (_) => _isTots
-          ? GlassCard(child: _buildTotsBlock(vk))
+          ? GlassCard(child: _buildTotsBlock(vk, forRouter: isOpenWrt))
           : (_isWdtt
               ? GlassCard(child: _buildWdttBlock(vk))
               : GlassCard(child: _buildCsqttAdvancedBlock())),
@@ -729,7 +738,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final decoded = jsonDecode(utf8.decode(base64Decode(payload)));
       if (decoded is Map && decoded['provider_data'] is Map) {
         final data = Map<String, dynamic>.from(decoded['provider_data'] as Map);
-        const providerKeys = {'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost'};
+        const providerKeys = {'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost', 'wb-chat'};
         if (data.keys.any(providerKeys.contains)) return data;
         final primary = (decoded['provider'] ?? 'vk').toString();
         return <String, dynamic>{primary: data};
@@ -766,6 +775,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         case 'ya-docs': _s = _s.copyWith(totsYaDocsEnabled: value); break;
         case 'mail-docs': _s = _s.copyWith(totsMailDocsEnabled: value); break;
         case 'cups': _s = _s.copyWith(totsCupsEnabled: value); break;
+        case 'wb-chat': _s = _s.copyWith(totsWbChatEnabled: value); break;
       }
     });
     _markDirty();
@@ -891,7 +901,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Widget _buildTotsBlock(VkTokenState vk) {
+  Widget _buildTotsBlock(VkTokenState vk, {required bool forRouter}) {
     final jazzInfo = IconButton(
       tooltip: 'Jazz',
       visualDensity: VisualDensity.compact,
@@ -987,6 +997,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onPercent: (v) => setState(() => _s = _s.copyWith(totsMailDocsPercent: v)),
           children: [_totsJsonField('Mail Docs provider data', _totsMailDocsDataCtl,
               '{"url":"https://...","cookies":{"name":"value"}}')],
+        ),
+        _totsProviderFrame(
+          provider: 'wb-chat',
+          title: 'ВБ Чат',
+          enabled: _s.totsWbChatEnabled && _totsHasData('wb-chat'),
+          percent: _s.totsWbChatPercent,
+          percentController: _totsWbChatPercentCtl,
+          onPercent: (value) => setState(
+            () => _s = _s.copyWith(totsWbChatPercent: value),
+          ),
+          children: [WbChatSessionActions(forRouter: forRouter)],
         ),
         _totsProviderFrame(
           provider: 'cups', title: 'Cups', enabled: _s.totsCupsEnabled,

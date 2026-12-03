@@ -835,9 +835,9 @@ class Backend(private val context: Context) {
                 put("keys", JSONArray(listOf(
                     "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
                     "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
-                    "totsMailDocsEnabled", "totsCupsEnabled",
+                    "totsMailDocsEnabled", "totsCupsEnabled", "totsWbChatEnabled",
                     "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
-                    "totsMailDocsPercent", "totsCupsPercent",
+                    "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
                     "totsVkAuthMode", "totsVkCallLinks",
                     "totsJazzRoomName", "totsJazzRandomName",
                     "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
@@ -1021,11 +1021,13 @@ class Backend(private val context: Context) {
         put("totsYaDocsEnabled", true)
         put("totsMailDocsEnabled", true)
         put("totsCupsEnabled", true)
+        put("totsWbChatEnabled", true)
         put("totsVkPercent", 100)
         put("totsJazzPercent", 0)
         put("totsYaDocsPercent", 0)
         put("totsMailDocsPercent", 0)
         put("totsCupsPercent", 0)
+        put("totsWbChatPercent", 100)
         put("totsVkAuthMode", "manual")
         put("totsVkCallLinks", "")
         put("totsJazzRoomName", "")
@@ -1056,8 +1058,8 @@ class Backend(private val context: Context) {
         s.put("autoApiWorkers", aw)
         s.put("totsWorkers", s.optInt("totsWorkers", 1).coerceIn(1, 256))
         s.put("totsMtu", s.optInt("totsMtu", 1200).coerceIn(576, 1400))
-        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent").forEach { key ->
-            s.put(key, s.optInt(key, if (key == "totsVkPercent") 100 else 0).coerceIn(0, 100))
+        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent").forEach { key ->
+            s.put(key, s.optInt(key, if (key == "totsVkPercent" || key == "totsWbChatPercent") 100 else 0).coerceIn(0, 100))
         }
         if (s.optString("totsVkAuthMode", "manual") != "autoApi") s.put("totsVkAuthMode", "manual")
         // WDTToR: воркеры кратны 9 (одна группа), обфускация audio/video,
@@ -1717,6 +1719,7 @@ class Backend(private val context: Context) {
             ProviderSetting("jazz", "totsJazzEnabled", "totsJazzPercent", 0),
             ProviderSetting("ya-docs", "totsYaDocsEnabled", "totsYaDocsPercent", 0),
             ProviderSetting("mail-docs", "totsMailDocsEnabled", "totsMailDocsPercent", 0),
+            ProviderSetting("wb-chat", "totsWbChatEnabled", "totsWbChatPercent", 100),
             ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
         )
         val rawProviderData = JSONObject((cfg.optJSONObject("provider_data") ?: JSONObject()).toString())
@@ -1757,7 +1760,7 @@ class Backend(private val context: Context) {
                     if (value.startsWith("https://") || value.startsWith("http://")) value
                     else "https://vk.ru/call/join/$value"
                 }
-            if ((primaryFromConfig != "telemost" || providerData.has("vk")) &&
+            if ((primaryFromConfig !in listOf("telemost", "wb-chat") || providerData.has("vk")) &&
                 settings.optString("totsVkAuthMode", "manual") == "autoApi") {
                 val token = readVkToken() ?: throw IllegalArgumentException("Auto API requires VK token")
                 val workers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
@@ -1804,6 +1807,9 @@ class Backend(private val context: Context) {
 
         val available = providers.filter { providerData.has(it.name) }
         require(available.isNotEmpty()) { "ToTS: no enabled provider data" }
+        if (providerData.has("wb-chat")) {
+            require(File(appDir, "session.wb-session").isFile) { "Войдите в ВБ Чат или импортируйте сессию в настройках ToTS" }
+        }
         var primary = primaryFromConfig
         if (available.none { it.name == primary }) primary = available.first().name
 

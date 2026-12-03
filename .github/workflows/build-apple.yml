@@ -15,7 +15,7 @@ env:
   # pubspec are shared, and a mismatch produces different Dart SDKs for the
   # same source tree.
   RUST_VERSION: stable
-  TOTS_REVISION: 75924d7775251867d4c46be3d31b687b4e9fa3cd
+  TOTS_REVISION: 5150eac6a17d8e55b4c1052412663f686e8238ff
   FLUTTER_VERSION: "3.47.5"
   XCODE_APP: /Applications/Xcode_15.4.app
   CSQTT_IOS_CORE_URL: https://github.com/Endlad2/csqtt-core/releases/latest/download/libcsqtt_ios_core.a
@@ -216,7 +216,7 @@ jobs:
           # modules. A missing one fails later with a confusing
           # "Module '<plugin>' not found", so check here instead.
           MISSING=0
-          for fw in Flutter App mobile_scanner share_plus shared_preferences_foundation; do
+          for fw in Flutter App file_picker url_launcher_ios mobile_scanner share_plus shared_preferences_foundation; do
             if [ ! -d "ios/Flutter/Release/${fw}.xcframework" ]; then
               echo "::error::ios/Flutter/Release/${fw}.xcframework is missing"
               MISSING=1
@@ -470,6 +470,22 @@ jobs:
             target/x86_64-apple-darwin/release/lalune-backend \
             target/aarch64-apple-darwin/release/lalune-backend
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache-dependency-path: Core/TokenFetcher/go.sum
+
+      - name: Build universal desktop login helper
+        working-directory: Core/TokenFetcher
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
+              -ldflags "-s -w" -o "../../dist-macos/web-login-$arch" .
+          done
+          lipo -create -output ../../dist-macos/lalune-web-login \
+            ../../dist-macos/web-login-amd64 ../../dist-macos/web-login-arm64
+
       - name: Copy shared assets
         run: |
           set -euo pipefail
@@ -504,11 +520,13 @@ jobs:
           set -euo pipefail
           APP="Frontend/build/macos/Build/Products/Release/lalune.app"
           cp dist-macos/lalune-backend "$APP/Contents/Resources/lalune-backend"
-          chmod +x "$APP/Contents/Resources/lalune-backend"
+          cp dist-macos/lalune-web-login "$APP/Contents/Resources/lalune-web-login"
+          chmod +x "$APP/Contents/Resources/lalune-backend" "$APP/Contents/Resources/lalune-web-login"
           bash scripts/bundle-macos-cores.sh "$APP/Contents/Resources/cores" \
             tots-source/target/aarch64-apple-darwin/release/tots-client "$TOTS_REVISION"
           codesign --force --sign - "$APP/Contents/Resources/lalune-backend"
-          codesign --force --deep --sign - "$APP"
+          codesign --force --sign - "$APP/Contents/Resources/lalune-web-login"
+          codesign --force --deep --preserve-metadata=entitlements --sign - "$APP"
           codesign --verify --deep --strict "$APP"
           mkdir -p Output dist-macos/dmg-root
           ditto -c -k --keepParent "$APP" Output/LaLune-macOS.zip
@@ -535,6 +553,7 @@ jobs:
           MOUNTED=1
           APP="$MOUNT/LaLune.app"
           codesign --verify --deep --strict "$APP"
+          "$APP/Contents/Resources/lalune-web-login" --help | grep -q -- --wb-chat
           CORES="$APP/Contents/Resources/cores"
           for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
             test -s "$CORES/$core" && test -x "$CORES/$core" || exit 1
@@ -565,6 +584,12 @@ jobs:
           for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR; do
             cmp "$CORES/$marker" "$WORK/home/.la-lune/$marker"
           done
+
+      - name: Package macOS ToTS core
+        run: |
+          tar -czf Output/tots-client-aarch64-apple-darwin.tar.gz \
+            -C tots-source/target/aarch64-apple-darwin/release tots-client \
+            -C "$PWD/tots-source" LICENSE NOTICE Providers/jazz-session/LICENSE
 
       - uses: actions/upload-artifact@v4
         with:
@@ -605,7 +630,7 @@ jobs:
             assets+=(release/ios/LaLune.ipa)
           fi
           if [[ "$MACOS_RESULT" == success ]]; then
-            assets+=(release/macos/LaLune-macOS.zip release/macos/LaLune-macOS.dmg)
+            assets+=(release/macos/LaLune-macOS.zip release/macos/LaLune-macOS.dmg release/macos/tots-client-aarch64-apple-darwin.tar.gz)
           fi
           for asset in "${assets[@]}"; do test -s "$asset"; done
           gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
