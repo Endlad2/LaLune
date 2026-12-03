@@ -17,11 +17,12 @@ package com.lalune.lalune
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -29,13 +30,18 @@ import android.os.Bundle
 import android.os.Message
 import android.os.SystemClock
 import android.util.Log
+import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -214,7 +220,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private var methodChannel: MethodChannel? = null
-    private var wbChatDialog: AlertDialog? = null
+    private var wbChatDialog: Dialog? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var watchdogJob: Job? = null
 
@@ -293,14 +299,48 @@ class MainActivity : FlutterActivity() {
         }
 
         val title = "Вход в ВБ Чат"
-        val frame = FrameLayout(this).apply {
-            minimumHeight = (resources.displayMetrics.heightPixels * 0.62f).toInt()
+        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        val ui = dialog.context
+        fun dp(value: Int): Int = (value * ui.resources.displayMetrics.density + 0.5f).toInt()
+
+        val titleView = TextView(ui).apply {
+            text = title
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(frame)
-            .setNegativeButton("Закрыть", null)
-            .create()
+        val toolbar = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.rgb(21, 26, 34))
+            setPaddingRelative(dp(16), dp(4), dp(8), dp(4))
+            addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(ui, null, android.R.attr.borderlessButtonStyle).apply {
+                text = "Закрыть"
+                setTextColor(Color.WHITE)
+                setOnClickListener { dialog.dismiss() }
+            })
+        }
+        val frame = FrameLayout(ui).apply {
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+        val content = LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(toolbar, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            // Give the WebView a measured area, including after the IME appears.
+            addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        dialog.setContentView(content)
+        dialog.window?.apply {
+            clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
+        }
 
         val client = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -308,14 +348,17 @@ class MainActivity : FlutterActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if (frame.getChildAt(frame.childCount - 1) === view) {
-                    dialog.setTitle(Uri.parse(url).host ?: title)
+                    titleView.text = Uri.parse(url).host ?: title
                 }
             }
         }
-        fun newWebView() = WebView(this).apply {
+        fun newWebView() = WebView(ui).apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                useWideViewPort = true
                 allowFileAccess = false
                 allowContentAccess = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -354,13 +397,15 @@ class MainActivity : FlutterActivity() {
                         if (popup !== window) return
                         popup = null
                         destroy(window)
-                        dialog.setTitle(webView.url?.let { Uri.parse(it).host } ?: title)
+                        titleView.text = webView.url?.let { Uri.parse(it).host } ?: title
+                        webView.requestFocus()
                     }
                 }
                 popup = child
                 frame.addView(child, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 transport.webView = child
                 resultMsg.sendToTarget()
+                child.requestFocus()
                 return true
             }
         }
@@ -375,6 +420,10 @@ class MainActivity : FlutterActivity() {
         }
         wbChatDialog = dialog
         dialog.show()
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        webView.requestFocus()
         webView.loadUrl("https://chat.wb.ru/")
     }
 
