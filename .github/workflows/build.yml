@@ -856,7 +856,11 @@ jobs:
           [ -n "$APK" ] || exit 1
           mkdir -p Output
           cp "$APK" Output/LaLune-Android.apk
-          ls -lh Output/LaLune-Android.apk
+          # Upload both files from Output so the artifact paths are flat.
+          cp tots-android-multiabi.zip Output/tots-android-multiabi.zip
+          test -s Output/LaLune-Android.apk
+          test -s Output/tots-android-multiabi.zip
+          ls -lh Output/LaLune-Android.apk Output/tots-android-multiabi.zip
           echo "apk=Output/LaLune-Android.apk" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
@@ -864,7 +868,7 @@ jobs:
           name: Output-Android
           path: |
             Output/LaLune-Android.apk
-            tots-android-multiabi.zip
+            Output/tots-android-multiabi.zip
           if-no-files-found: error
 
       - name: Remove temporary Android signing material
