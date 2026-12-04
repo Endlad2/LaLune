@@ -17,6 +17,7 @@ package com.lalune.lalune
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
@@ -317,9 +318,8 @@ class MainActivity : FlutterActivity() {
     private val maxTurnBridge by lazy { MaxTurnBridge(this) }
 
     /// MAX-привязка: пользователь входит в свой аккаунт в WebView и открывает
-    /// группу, которая будет использоваться для звонка. Возвращаем ту же сессию,
-    /// что и десктопный `tots-client --max_connect`: токен, device id и адрес
-    /// группы. Никакого анонимного аккаунта не создаётся.
+    /// группу, которая будет использоваться для звонка. Возвращаем только
+    /// адрес и ID группы; вход остаётся в WebView.
     @SuppressLint("SetJavaScriptEnabled")
     private fun openMaxBinding(result: MethodChannel.Result) {
         if (maxBindingDialog != null) {
@@ -350,11 +350,11 @@ class MainActivity : FlutterActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 request.url.scheme != "https"
 
-            private fun checkGroup(url: String) {
+            private fun checkGroup(view: WebView, url: String) {
                 if (selected != null || !dialog.isShowing) return
                 val clean = url.trimEnd('/')
                 if (!groupUrl.matches(clean)) return
-                // Адрес группы есть — дочитываем сессию аккаунта из localStorage.
+                // После выбора группы проверяем только признак входа.
                 view.evaluateJavascript(maxSessionProbe) { raw ->
                     val binding = maxBindingJson(raw, clean)
                     if (binding != null && selected == null && dialog.isShowing) {
@@ -365,9 +365,9 @@ class MainActivity : FlutterActivity() {
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isRebuild: Boolean) =
-                checkGroup(url)
+                checkGroup(view, url)
 
-            override fun onPageFinished(view: WebView, url: String) = checkGroup(url)
+            override fun onPageFinished(view: WebView, url: String) = checkGroup(view, url)
         }
         dialog.setOnDismissListener {
             android.webkit.CookieManager.getInstance().flush()
