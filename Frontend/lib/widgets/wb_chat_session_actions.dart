@@ -60,16 +60,27 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      FilledButton.icon(
-        onPressed:
-            _busy
-                ? null
-                : () => _run(
-                  openWbChatLogin,
-                  error: 'Не удалось открыть окно входа в ВБ Чат.',
-                ),
-        icon: const Icon(Icons.login),
-        label: const Text('Войти в аккаунт ВБ'),
+      Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          FilledButton.icon(
+            onPressed:
+                _busy
+                    ? null
+                    : () => _run(
+                      openWbChatLogin,
+                      error: 'Не удалось открыть окно входа в ВБ Чат.',
+                    ),
+            icon: const Icon(Icons.login),
+            label: const Text('Войти в аккаунт ВБ'),
+          ),
+          if (_account case final account?)
+            SelectableText('ID ВБ: $account')
+          else
+            const Text('ID ВБ: нет сессии'),
+        ],
       ),
       OutlinedButton.icon(
         onPressed:
@@ -96,11 +107,8 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
         label: const Text('Импорт сессии'),
       ),
       if (_busy) const LinearProgressIndicator(),
-      Text(
-        _account == null
-            ? 'Можно импортировать файл .wb-session из ToTS.'
-            : 'Сессия сохранена для аккаунта $_account.',
-      ),
+      if (_account == null)
+        const Text('Можно импортировать файл .wb-session из ToTS.'),
       if (widget.forRouter)
         const Text(
           'Для подключения с роутера сохраните session.wb-session '
