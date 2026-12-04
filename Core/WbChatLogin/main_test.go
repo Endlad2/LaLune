@@ -16,9 +16,12 @@ func TestRun(t *testing.T) {
 		openErr     error
 		wantURL     string
 		wantInstall bool
+		wantSession string
 		wantCode    int
 	}{
 		{name: "login", wantURL: wbChatURL},
+		{name: "save session", args: []string{"--session-path", "test.wb-session"}, wantURL: wbChatURL, wantSession: "test.wb-session"},
+		{name: "cancel session", openErr: errSessionNotReceived, wantURL: wbChatURL, wantCode: 3},
 		{name: "install browser", args: []string{"--install-browser"}, wantURL: wbChatURL, wantInstall: true},
 		{name: "confirmed target fixture", args: []string{"--privacy-url", settings}, wantURL: settings},
 		{name: "foreign site", args: []string{"--privacy-url", "https://chat.wb.ru.example.org/privacy"}, wantCode: 2},
@@ -33,12 +36,14 @@ func TestRun(t *testing.T) {
 			var output bytes.Buffer
 			var gotURL string
 			var gotInstall bool
-			code := run(tt.args, &output, func(target string, installOnly bool) error {
+			var gotSession string
+			code := run(tt.args, &output, func(target string, installOnly bool, sessionPath string) error {
 				gotURL = target
 				gotInstall = installOnly
+				gotSession = sessionPath
 				return tt.openErr
 			})
-			if code != tt.wantCode || gotURL != tt.wantURL || gotInstall != tt.wantInstall {
+			if code != tt.wantCode || gotURL != tt.wantURL || gotInstall != tt.wantInstall || gotSession != tt.wantSession {
 				t.Fatalf("run() launched %q (install %t) and returned %d, want %q (%t) and %d (%s)", gotURL, gotInstall, code, tt.wantURL, tt.wantInstall, tt.wantCode, &output)
 			}
 		})

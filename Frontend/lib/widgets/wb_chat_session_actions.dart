@@ -2,6 +2,7 @@
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 
 import '../utils/wb_chat_session.dart';
 import 'toast.dart';
@@ -55,6 +56,16 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
       if (mounted) {
         Toast.show(context, 'Файл сессии ВБ Чата не подходит', isError: true);
       }
+    } on PlatformException catch (exception) {
+      if (mounted) {
+        Toast.show(
+          context,
+          exception.code == 'wb_chat_webview_outdated'
+              ? 'Обновите Android System WebView для входа в ВБ Чат.'
+              : error,
+          isError: true,
+        );
+      }
     } catch (_) {
       if (mounted) Toast.show(context, error, isError: true);
     } finally {
@@ -77,14 +88,14 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           FilledButton.icon(
-            onPressed:
-                _busy
-                    ? null
-                    : () => _run(
-                      openWbChatLogin,
-                      openingLogin: true,
-                      error: 'Не удалось открыть окно входа в ВБ Чат.',
-                    ),
+            onPressed: _busy
+                ? null
+                : () => _run(
+                    openWbChatLogin,
+                    openingLogin: true,
+                    success: 'Сессия ВБ Чата сохранена и импортирована',
+                    error: 'Не удалось войти в ВБ Чат или сохранить сессию.',
+                  ),
             icon: const Icon(Icons.login),
             label: const Text('Войти в аккаунт ВБ'),
           ),
@@ -95,26 +106,24 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
         ],
       ),
       OutlinedButton.icon(
-        onPressed:
-            _busy || _account == null
-                ? null
-                : () => _run(
-                  exportWbChatSession,
-                  success: 'Сессия экспортирована',
-                  error: 'Не удалось сохранить файл сессии',
-                ),
+        onPressed: _busy || _account == null
+            ? null
+            : () => _run(
+                exportWbChatSession,
+                success: 'Сессия экспортирована',
+                error: 'Не удалось сохранить файл сессии',
+              ),
         icon: const Icon(Icons.save_alt),
         label: const Text('Экспорт сессии'),
       ),
       TextButton.icon(
-        onPressed:
-            _busy
-                ? null
-                : () => _run(
-                  importWbChatSession,
-                  success: 'Сессия ВБ Чата импортирована',
-                  error: 'Не удалось импортировать сессию ВБ Чата',
-                ),
+        onPressed: _busy
+            ? null
+            : () => _run(
+                importWbChatSession,
+                success: 'Сессия ВБ Чата импортирована',
+                error: 'Не удалось импортировать сессию ВБ Чата',
+              ),
         icon: const Icon(Icons.file_open_outlined),
         label: const Text('Импорт сессии'),
       ),
@@ -125,14 +134,9 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
             TargetPlatform.windows,
             TargetPlatform.macOS,
           }.contains(defaultTargetPlatform))
-        const Text(
-          'Открываю Chromium. При первом запуске Playwright скачает браузер.',
-        ),
+        const Text('Ожидаю завершения входа в Chromium.'),
       if (_account == null)
-        const Text(
-          'Вход в браузере не привязывает аккаунт к LaLune. '
-          'Чтобы подключить аккаунт, импортируйте файл .wb-session из ToTS.',
-        ),
+        const Text('Можно также импортировать файл .wb-session из ToTS.'),
       if (widget.forRouter)
         const Text(
           'Для подключения с роутера сохраните session.wb-session '

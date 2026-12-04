@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -8,68 +7,11 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:path_provider/path_provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 const _fileName = 'session.wb-session';
 const _maxSessionSize = 32 * 1024;
-const _wbChatReadyMarker = 'LALUNE_WB_CHAT_READY';
-Future<bool>? _desktopWbChatReady;
-
-Future<bool> _startDesktopWbChat(String path) {
-  final running = _desktopWbChatReady;
-  if (running != null) return running;
-  final ready = Completer<bool>();
-  final result = ready.future;
-  _desktopWbChatReady = result;
-
-  void clear() {
-    if (identical(_desktopWbChatReady, result)) _desktopWbChatReady = null;
-  }
-
-  unawaited(() async {
-    try {
-      final child = await Process.start(path, const <String>[]);
-      final timeout = Timer(const Duration(minutes: 8), () {
-        if (ready.isCompleted) return;
-        ready.completeError(
-          const FileSystemException('Playwright startup timed out'),
-        );
-        child.kill();
-      });
-      // Keep reading both pipes after the ready signal so installation or
-      // driver output cannot block the helper process.
-      unawaited(child.stderr.drain<void>());
-      child.stdout
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .transform(const LineSplitter())
-          .listen(
-            (line) {
-              if (line == _wbChatReadyMarker && !ready.isCompleted) {
-                timeout.cancel();
-                ready.complete(true);
-              }
-            },
-            onDone: () {
-              timeout.cancel();
-              if (!ready.isCompleted) {
-                ready.completeError(
-                  const FileSystemException('Playwright could not open Chromium'),
-                );
-              }
-            },
-          );
-      await child.exitCode;
-    } catch (error, stack) {
-      if (!ready.isCompleted) ready.completeError(error, stack);
-    } finally {
-      clear();
-    }
-  }());
-  return result;
-}
-
 
 Future<File> _sessionFile() async {
   final String directory;
@@ -96,15 +38,18 @@ String? _accountId(Uint8List bytes) {
     final id = data['user_id'];
     final token = data['access_token'];
     final key = data['validation_key'];
-    final validId = RegExp(r'^[A-Za-z0-9_.:-]{1,256}$');
-    final validSecret = RegExp(r'^[!-~]+$');
+    final invalidId = RegExp(r'[^A-Za-z0-9_.:-]');
+    final invalidSecret = RegExp(r'[^!-~]');
+    bool validSecret(Object? value) =>
+        value is String && value.isNotEmpty && !invalidSecret.hasMatch(value);
     if (id is! String ||
-        !validId.hasMatch(id) ||
+        id.isEmpty ||
+        id.length > 256 ||
+        invalidId.hasMatch(id) ||
         id == '.' ||
         id == '..' ||
-        token is! String ||
-        !validSecret.hasMatch(token) ||
-        (key != null && (key is! String || !validSecret.hasMatch(key)))) {
+        !validSecret(token) ||
+        (key != null && !validSecret(key))) {
       return null;
     }
     return id;
@@ -144,11 +89,20 @@ Future<void> _writeSession(File destination, Uint8List bytes) async {
   }
 }
 
-Future<bool> openWbChatLogin() async {
-  if (defaultTargetPlatform == TargetPlatform.android) {
-    await const MethodChannel(
-      'com.lalune/native',
-    ).invokeMethod<void>('openWbChat');
+Future<bool> openWbChatLogin({File? destination}) async {
+  final platform = defaultTargetPlatform;
+  final file = destination ?? await _sessionFile();
+  if (platform == TargetPlatform.android || platform == TargetPlatform.iOS) {
+    final script = await rootBundle.loadString('auth/wb_chat_session.js');
+    final android = platform == TargetPlatform.android;
+    final result = await MethodChannel(
+      android ? 'com.lalune/native' : 'com.lalune/wb-chat-session',
+    ).invokeMethod<String>(android ? 'openWbChat' : 'login', script);
+    if (result == null) return false;
+    final bytes = Uint8List.fromList(utf8.encode(result));
+    if (_accountId(bytes) == null) throw const FormatException();
+    await file.parent.create(recursive: true);
+    await _writeSession(file, bytes);
     return true;
   }
   if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
@@ -158,15 +112,22 @@ Future<bool> openWbChatLogin() async {
       'macos' => '${bundle.parent.path}/Resources/lalune-wb-chat-login',
       _ => '${bundle.path}/lalune-wb-chat-login',
     };
-    return _startDesktopWbChat(path);
+    await file.parent.create(recursive: true);
+    final directory = await file.parent.createTemp('.lalune-login-');
+    try {
+      final staging = File('${directory.path}/$_fileName');
+      final result = await Process.run(path, ['--session-path', staging.path]);
+      if (result.exitCode == 3) return false;
+      if (result.exitCode != 0) throw const FileSystemException();
+      final bytes = await _readSession(staging);
+      if (bytes == null) throw const FormatException();
+      await _writeSession(file, bytes);
+      return true;
+    } finally {
+      await directory.delete(recursive: true);
+    }
   }
-  if (!await launchUrl(
-    Uri.https('chat.wb.ru'),
-    mode: LaunchMode.externalApplication,
-  )) {
-    throw const FileSystemException();
-  }
-  return true;
+  throw UnsupportedError('WB Chat login');
 }
 
 Future<String?> _pickLinuxPath({required bool save}) async {
@@ -206,9 +167,8 @@ Future<bool> exportWbChatSession({File? source}) async {
   if (bytes == null) throw const FormatException();
   if (Platform.isIOS) {
     // The plugin stages iOS exports in Documents, which LaLune exposes in Files.
-    return await const MethodChannel(
-          'com.lalune/wb-chat-session',
-        ).invokeMethod<bool>('export', bytes) ??
+    return await const MethodChannel('com.lalune/wb-chat-session')
+            .invokeMethod<bool>('export', bytes) ??
         false;
   }
   final writeLocally = Platform.isLinux || Platform.isMacOS;

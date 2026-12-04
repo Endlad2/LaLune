@@ -34,27 +34,49 @@ class _SavePicker extends FilePicker {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test(
-    'opens the Android WB Chat WebView through the native channel',
-    () async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+  for (final (platform, channelName, method) in [
+    (TargetPlatform.android, 'com.lalune/native', 'openWbChat'),
+    (TargetPlatform.iOS, 'com.lalune/wb-chat-session', 'login'),
+  ]) {
+    test('imports a successful WB Chat login on $platform', () async {
+      debugDefaultTargetPlatformOverride = platform;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final directory = await Directory.systemTemp.createTemp(
+        'lalune-wb-login-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final destination = File('${directory.path}/session.wb-session');
 
-      const channel = MethodChannel('com.lalune/native');
+      final channel = MethodChannel(channelName);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const session =
+          '{"version":1,"user_id":"account","access_token":"fixture-token","validation_key":"fixture-key"}';
+      String? nativeResult = session;
       MethodCall? sent;
       messenger.setMockMethodCallHandler(channel, (call) async {
         sent = call;
-        return null;
+        return nativeResult;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-      expect(await openWbChatLogin(), isTrue);
-      expect(sent?.method, 'openWbChat');
-      expect(sent?.arguments, isNull);
-    },
-  );
+      expect(await openWbChatLogin(destination: destination), isTrue);
+      expect(sent?.method, method);
+      expect(sent?.arguments, contains('laluneWbSession'));
+      expect(await destination.readAsString(), session);
+
+      nativeResult = null;
+      expect(await openWbChatLogin(destination: destination), isFalse);
+      expect(await destination.readAsString(), session);
+
+      nativeResult = '{"version":1,"user_id":"account"}';
+      await expectLater(
+        openWbChatLogin(destination: destination),
+        throwsFormatException,
+      );
+      expect(await destination.readAsString(), session);
+    });
+  }
 
   test(
     'writes the original session only after a save location is chosen',

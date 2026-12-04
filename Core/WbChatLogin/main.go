@@ -18,18 +18,19 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr, launchPlaywright))
 }
 
-func run(args []string, out io.Writer, open func(string, bool) error) int {
+func run(args []string, out io.Writer, open func(string, bool, string) error) int {
 	flags := flag.NewFlagSet("lalune-wb-chat-login", flag.ContinueOnError)
 	flags.SetOutput(out)
 	installOnly := flags.Bool("install-browser", false, "проверить и при необходимости установить Chromium без открытия окна")
 	privacy := flags.String("privacy-url", "", "подтверждённая HTTPS-ссылка на настройки ВБ Чата")
+	session := flags.String("session-path", "", "куда записать session.wb-session после входа")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if flags.NArg() != 0 || (*installOnly && *privacy != "") {
+	if flags.NArg() != 0 || (*installOnly && (*privacy != "" || *session != "")) {
 		fmt.Fprintln(out, "Несовместимые или неожиданные аргументы.")
 		return 2
 	}
@@ -43,7 +44,10 @@ func run(args []string, out io.Writer, open func(string, bool) error) int {
 		}
 		target = u.String()
 	}
-	if err := open(target, *installOnly); err != nil {
+	if err := open(target, *installOnly, *session); err != nil {
+		if errors.Is(err, errSessionNotReceived) {
+			return 3
+		}
 		fmt.Fprintf(out, "Playwright для ВБ Чата: %v\n", err)
 		return 1
 	}

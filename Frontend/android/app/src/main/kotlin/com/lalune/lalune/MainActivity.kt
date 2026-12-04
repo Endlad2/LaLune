@@ -44,6 +44,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import androidx.webkit.WebMessageCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -266,7 +269,7 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
-                "openWbChat" -> openWbChat(result)
+                "openWbChat" -> openWbChat(call.arguments as? String, result)
                 "openUrl" -> {
                     // Только https-ссылки; открывает браузер/Telegram.
                     val url = call.argument<String>("url").orEmpty()
@@ -292,12 +295,23 @@ class MainActivity : FlutterActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun openWbChat(result: MethodChannel.Result) {
+    private fun openWbChat(script: String?, result: MethodChannel.Result) {
         if (wbChatDialog != null) {
             result.error("wb_chat_busy", "Окно ВБ Чата уже открыто", null)
             return
         }
+        if (script.isNullOrBlank()) {
+            result.error("wb_chat_script", null, null)
+            return
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            result.error("wb_chat_webview_outdated", null, null)
+            return
+        }
 
+        val origin = "https://chat.wb.ru"
+        var session: String? = null
         val title = "Вход в ВБ Чат"
         val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
         val ui = dialog.context
@@ -364,6 +378,19 @@ class MainActivity : FlutterActivity() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             }
             webViewClient = client
+            WebViewCompat.addWebMessageListener(this, "laluneWbSession", setOf(origin)) {
+                _, message, sourceOrigin, isMainFrame, _ ->
+                if (isMainFrame && sourceOrigin.scheme == "https" && sourceOrigin.host == "chat.wb.ru" &&
+                    (sourceOrigin.port == -1 || sourceOrigin.port == 443) &&
+                    message.type == WebMessageCompat.TYPE_STRING && session == null && dialog.isShowing) {
+                    val data = message.data
+                    if (data != null && data.length <= 32768) {
+                        session = data
+                        dialog.dismiss()
+                    }
+                }
+            }
+            WebViewCompat.addDocumentStartJavaScript(this, script, setOf(origin))
         }
         fun destroy(view: WebView) {
             view.stopLoading()
@@ -383,7 +410,7 @@ class MainActivity : FlutterActivity() {
             override fun onCreateWindow(
                 view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message
             ): Boolean {
-                if (!isUserGesture || popup != null || view.url?.let { Uri.parse(it).host } != "chat.wb.ru") {
+                if (!isUserGesture || popup != null || !view.url.orEmpty().startsWith("$origin/")) {
                     return false
                 }
                 val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
@@ -416,7 +443,7 @@ class MainActivity : FlutterActivity() {
             popup = null
             child?.let(::destroy)
             destroy(webView)
-            result.success(null)
+            result.success(session)
         }
         wbChatDialog = dialog
         dialog.show()
@@ -424,7 +451,7 @@ class MainActivity : FlutterActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         )
         webView.requestFocus()
-        webView.loadUrl("https://chat.wb.ru/")
+        webView.loadUrl("$origin/")
     }
 
     private fun requestNotificationPermissionIfNeeded() {

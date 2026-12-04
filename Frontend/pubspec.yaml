@@ -76,6 +76,7 @@ flutter:
 
   # Сюда build.py копирует корневой Assets/.
   assets:
+    - auth/wb_chat_session.js
     - assets/
     - assets/icons/
     - assets/openwrt/

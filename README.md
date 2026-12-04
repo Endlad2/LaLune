@@ -230,15 +230,16 @@ csqtt://connect?v=2&host=HOST&peer=PORT&password=PASSWORD&hashes=H1+H2+H3
 `provider_data["wb-chat"]` с идентификаторами `client_user_id` и `server_user_id`.
 На Windows, Linux и macOS кнопка «Войти в аккаунт ВБ» открывает страницу
 в отдельном профиле Chromium через Go-помощник Playwright. При первом запуске
-Playwright может скачать Chromium. На Android страница открывается в WebView
-внутри LaLune. На iOS используется внешний браузер. Для подключения ToTS
-добавьте готовый файл кнопкой «Импорт сессии».
+Playwright может скачать Chromium. На Android и iOS вход открывается в WebView
+внутри LaLune. После успешного входа LaLune сохраняет `session.wb-session`
+в каталоге приложения и сразу использует её как импортированную сессию.
+Кнопка «Импорт сессии» также принимает готовый файл.
 
 «Экспорт сессии» открывает системный диалог сохранения файла `session.wb-session`
 на Android, iOS, Linux, macOS и Windows. Файл содержит токен аккаунта.
 Для подключения с OpenWRT положите его с правами `0600` в каталог данных
 LaLune на роутере или задайте серверному процессу LaLune путь через
-`TOTS_WB_CHAT_SESSION_FILE`. На iOS импорт и экспорт доступны в настройках
+`TOTS_WB_CHAT_SESSION_FILE`. На iOS вход, импорт и экспорт доступны в настройках
 приложения. Подключение ToTS на iOS пока недоступно.
 
 ### Файлы данных

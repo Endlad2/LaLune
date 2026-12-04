@@ -100,6 +100,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.12.1")
     // Lua 5.2 интерпретатор (чистый Java, без NDK/JNI).
     // Используется в com.lalune.lalune.LuaRuntime.
     implementation("org.luaj:luaj-jse:3.0.1")

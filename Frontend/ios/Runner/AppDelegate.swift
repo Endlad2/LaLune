@@ -14,6 +14,7 @@ import Flutter
 import UIKit
 import BackgroundTasks
 import UserNotifications
+import WebKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate {
@@ -31,6 +32,19 @@ import UserNotifications
             name: "com.lalune/wb-chat-session", binaryMessenger: controller.binaryMessenger
         )
         channel.setMethodCallHandler { [weak self, weak controller] call, result in
+            if call.method == "login" {
+                guard let controller, controller.presentedViewController == nil,
+                      let script = call.arguments as? String, !script.isEmpty
+                else {
+                    result(FlutterError(code: "wb_chat_unavailable", message: nil, details: nil))
+                    return
+                }
+                let login = WbChatLoginController(script: script, result: result)
+                let navigation = UINavigationController(rootViewController: login)
+                navigation.modalPresentationStyle = .fullScreen
+                controller.present(navigation, animated: true)
+                return
+            }
             guard call.method == "export" else {
                 result(FlutterMethodNotImplemented)
                 return
@@ -206,5 +220,107 @@ import UserNotifications
             }
             task.setTaskCompleted(success: true)
         }.resume()
+    }
+}
+
+private final class WbChatLoginController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    private let script: String
+    private var result: FlutterResult?
+    private let content = WKUserContentController()
+    private var browser: WKWebView?
+    private var popup: WKWebView?
+
+    init(script: String, result: @escaping FlutterResult) {
+        self.script = script
+        self.result = result
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Вход в ВБ Чат"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .close, target: self, action: #selector(closeWindow)
+        )
+        content.add(self, name: "laluneWbSession")
+        content.addUserScript(WKUserScript(
+            source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.userContentController = content
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        let web = addWebView(configuration)
+        browser = web
+        web.load(URLRequest(url: URL(string: "https://chat.wb.ru/")!))
+    }
+
+    private func addWebView(_ configuration: WKWebViewConfiguration) -> WKWebView {
+        let web = WKWebView(frame: view.bounds, configuration: configuration)
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        view.addSubview(web)
+        return web
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        decisionHandler(navigationAction.request.url?.scheme == "https" ? .allow : .cancel)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard result != nil, popup == nil, webView === browser, navigationAction.targetFrame == nil,
+              navigationAction.sourceFrame.isMainFrame,
+              isChat(navigationAction.sourceFrame.securityOrigin)
+        else { return nil }
+        let child = addWebView(configuration)
+        popup = child
+        return child
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        guard webView === popup else { return }
+        popup?.removeFromSuperview()
+        popup = nil
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, isChat(message.frameInfo.securityOrigin),
+              let value = message.body as? String, value.utf8.count <= 32768
+        else { return }
+        finish(value)
+    }
+
+    private func isChat(_ origin: WKSecurityOrigin) -> Bool {
+        origin.protocol == "https" && origin.host == "chat.wb.ru" && (origin.port == 0 || origin.port == 443)
+    }
+
+    @objc private func closeWindow() {
+        if let child = popup {
+            child.stopLoading()
+            webViewDidClose(child)
+        } else {
+            finish(nil)
+        }
+    }
+
+    private func finish(_ value: String?) {
+        guard let result else { return }
+        self.result = nil
+        content.removeScriptMessageHandler(forName: "laluneWbSession")
+        browser?.stopLoading()
+        popup?.stopLoading()
+        dismiss(animated: true) { result(value) }
     }
 }

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 )
@@ -63,7 +64,7 @@ func ensureChromium(start func() (chromiumDriver, error), install func() error) 
 	return driver, nil
 }
 
-func launchPlaywright(target string, installOnly bool) error {
+func launchPlaywright(target string, installOnly bool, sessionPath string) error {
 	opts := &playwright.RunOptions{
 		Browsers:       []string{"chromium"},
 		NoInstallShell: true,
@@ -118,6 +119,13 @@ func launchPlaywright(target string, installOnly bool) error {
 	window.OnClose(func(playwright.BrowserContext) { once.Do(func() { close(closed) }) })
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var requests <-chan playwright.Request
+	if sessionPath != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		requests = watchSession(window)
+	}
 
 	var page playwright.Page
 	if pages := window.Pages(); len(pages) > 0 {
@@ -161,6 +169,9 @@ func launchPlaywright(target string, installOnly bool) error {
 		)
 	}
 
+	if sessionPath != "" {
+		return saveSessionAfterLogin(ctx, closed, requests, sessionPath)
+	}
 	select {
 	case <-closed:
 	case <-ctx.Done():
