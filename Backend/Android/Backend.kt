@@ -1704,9 +1704,9 @@ class Backend(private val context: Context) {
         }
     }
 
-    /// Привязка MAX: аккаунт + группа, полученные в WebView. Возвращает
-    /// provider_data.max или null, если привязки нет.
-    private fun readMaxBinding(): JSONObject? {
+    /// Привязка MAX: группа, выбранная в WebView. Сессия MAX остаётся в
+    /// WebView, поэтому токен здесь не читается и ядру не передаётся.
+    private fun readMaxBinding(): String? {
         val file = File(appDir, "max-binding.json")
         if (!file.isFile) return null
         return try {
@@ -1716,18 +1716,7 @@ class Backend(private val context: Context) {
                     .removePrefix("https://web.max.ru/")
             }
             val digits = group.removePrefix("-")
-            val token = value.optString("access_token").trim()
-            val device = value.optString("device_id").trim()
-            if (digits.isEmpty() || !digits.all(Char::isDigit) || token.isEmpty() || device.isEmpty()) {
-                null
-            } else {
-                JSONObject().apply {
-                    put("group_id", "-" + digits)
-                    put("access_token", token)
-                    put("device_id", device)
-                    if (value.has("user_agent")) put("user_agent", value.get("user_agent"))
-                }
-            }
+            if (digits.isEmpty() || !digits.all(Char::isDigit)) null else "-$digits"
         } catch (_: Exception) {
             null
         }
@@ -1783,9 +1772,11 @@ class Backend(private val context: Context) {
         // MAX: аккаунт и группа привязываются один раз (WebView), затем сессия
         // переиспользуется. Без привязки провайдер просто не включается.
         if (settings.optBoolean("totsMaxEnabled", false)) {
-            val binding = readMaxBinding()
+            // Группа приходит из привязки, сделанной кнопкой в настройках.
+            // Токен MAX остаётся в WebView и ядру не передаётся.
+            val group = readMaxBinding()
                 ?: throw IllegalArgumentException("MAX не привязан: нажмите «Привязать» в настройках ToTS")
-            providerData.put("max", binding)
+            providerData.put("max", JSONObject().put("group_id", group))
         } else {
             providerData.remove("max")
         }

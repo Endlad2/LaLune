@@ -177,12 +177,11 @@ async fn shutdown(State(state): State<Arc<AppState>>) -> Json<Value> {
 async fn max_binding_state() -> impl IntoResponse {
     match protocol::max_binding() {
         Ok(None) => Json(json!({"ok": true, "bound": false})).into_response(),
-        Ok(Some(binding)) => Json(json!({
+        Ok(Some(group)) => Json(json!({
             "ok": true,
             "bound": true,
-            "group_id": binding.get("group_id").cloned().unwrap_or(Value::Null),
-            "group_url": binding.get("group_id").and_then(Value::as_str)
-                .map(|id| format!("https://web.max.ru/{id}")),
+            "group_id": group,
+            "group_url": format!("https://web.max.ru/{group}"),
         }))
         .into_response(),
         Err(error) => err(500, format!("cannot read MAX binding: {error}")),

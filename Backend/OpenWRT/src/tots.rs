@@ -72,11 +72,11 @@ pub fn parse_uri(link: &str) -> Result<TotsUri> {
     Ok(uri)
 }
 
-/// `provider_data.max` из привязки MAX (max-binding.json).
+/// Группа MAX из привязки (max-binding.json).
 ///
-/// В привязке хранится ещё и адрес группы, но ядру нужен только её id:
-/// адрес собирается из него при необходимости.
-pub fn max_provider_data(binding: &Value) -> Option<Value> {
+/// Сессия MAX остаётся в браузере клиента, поэтому здесь читается только адрес
+/// группы: ядро открывает звонок через уже авторизованную страницу.
+pub fn max_group_id(binding: &Value) -> Option<String> {
     let text = |key: &str| {
         binding
             .get(key)
@@ -84,25 +84,18 @@ pub fn max_provider_data(binding: &Value) -> Option<Value> {
             .map(str::trim)
             .filter(|value| !value.is_empty())
     };
-    let group = text("group_id")
-        .map(str::to_owned)
-        .or_else(|| {
-            text("group_url").map(|url| {
-                url.trim_end_matches('/')
-                    .trim_start_matches("https://web.max.ru/")
-                    .to_owned()
-            })
-        })?;
+    let group = text("group_id").map(str::to_owned).or_else(|| {
+        text("group_url").map(|url| {
+            url.trim_end_matches('/')
+                .trim_start_matches("https://web.max.ru/")
+                .to_owned()
+        })
+    })?;
     let digits = group.strip_prefix('-').unwrap_or(&group);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    Some(serde_json::json!({
-        "group_id": format!("-{digits}"),
-        "access_token": text("access_token")?,
-        "device_id": text("device_id")?,
-        "user_agent": binding.get("user_agent").cloned().unwrap_or(Value::Null),
-    }))
+    Some(format!("-{digits}"))
 }
 
 /// Собирает `tots://` ссылку обратно из разобранного URI.

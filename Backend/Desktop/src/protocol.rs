@@ -395,12 +395,11 @@ pub fn max_binding_path() -> Result<std::path::PathBuf> {
     Ok(crate::state::app_dir()?.join("max-binding.json"))
 }
 
-/// `provider_data.max` for the current binding, or `None` when nothing is bound.
+/// The bound MAX group, or `None` when nothing is bound.
 ///
-/// Only the values the ToTS provider needs are forwarded: the group address is
-/// kept for display, and the account session stays inside the LaLune data
-/// directory with 0600 permissions.
-pub fn max_binding() -> Result<Option<Value>> {
+/// Only the group is read: the MAX session lives in the browser profile and the
+/// ToTS core drives that page, so LaLune never handles an account secret.
+pub fn max_binding() -> Result<Option<String>> {
     let path = max_binding_path()?;
     let raw = match std::fs::read(&path) {
         Ok(raw) => raw,
@@ -418,10 +417,10 @@ pub fn max_binding() -> Result<Option<Value>> {
             .map(str::to_owned)
     };
     let group = text("group_id").or_else(|| {
-        text("group_url").and_then(|url| {
+        text("group_url").map(|url| {
             url.trim_end_matches('/')
-                .strip_prefix("https://web.max.ru/")
-                .map(str::to_owned)
+                .trim_start_matches("https://web.max.ru/")
+                .to_owned()
         })
     });
     let group = group.ok_or_else(|| anyhow!("MAX binding has no group"))?;
@@ -429,14 +428,7 @@ pub fn max_binding() -> Result<Option<Value>> {
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(anyhow!("MAX binding group must look like -80425095163241"));
     }
-    let access_token = text("access_token").ok_or_else(|| anyhow!("MAX binding has no session"))?;
-    let device_id = text("device_id").ok_or_else(|| anyhow!("MAX binding has no device id"))?;
-    Ok(Some(serde_json::json!({
-        "group_id": format!("-{digits}"),
-        "access_token": access_token,
-        "device_id": device_id,
-        "user_agent": value.get("user_agent").cloned().unwrap_or(Value::Null),
-    })))
+    Ok(Some(format!("-{digits}")))
 }
 
 fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<String>> {
@@ -479,13 +471,13 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         }
     }
     if settings.tots_max_enabled {
-        // MAX needs an account+group binding produced by `tots-client --max_connect`
-        // (desktop) or by the LaLune WebView (phones). The session is stored once
-        // and reused, so starting the tunnel never asks for the login again.
-        let binding = max_binding()?.ok_or_else(|| anyhow!(
+        // The group comes from the binding the «Привязать» button wrote. Only the
+        // group is passed: the MAX session itself stays in the browser profile,
+        // so no account secret ever reaches the arguments or the config.
+        let group = max_binding()?.ok_or_else(|| anyhow!(
             "MAX не привязан: нажмите «Привязать» в настройках ToTS"
         ))?;
-        provider_data.insert("max".into(), binding);
+        provider_data.insert("max".into(), serde_json::json!({"group_id": group}));
     } else {
         provider_data.remove("max");
     }

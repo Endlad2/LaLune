@@ -386,35 +386,21 @@ class MainActivity : FlutterActivity() {
         webView.loadUrl("https://web.max.ru/")
     }
 
-    /// Собирает JSON привязки из ответа WebView. Возвращает null, пока MAX не
-    /// сохранил токен и идентификатор устройства (то есть пока вход не выполнен).
+    /// Собирает привязку из ответа WebView. Возвращает null, пока MAX не
+    /// сохранил сессию аккаунта (то есть пока вход не выполнен).
+    ///
+    /// Возвращается только группа: сессия MAX остаётся в этом же WebView, и
+    /// ядро получает TURN через него, а не через токен.
     private fun maxBindingJson(raw: String?, groupUrl: String): String? {
         val decoded = try {
             JSONObject(unescapeJavascript(raw.orEmpty()))
         } catch (_: Exception) {
             return null
         }
-        val token = decoded.optString("token").trim()
-        val device = decoded.optString("device").trim()
-        if (token.isEmpty() || device.isEmpty()) return null
-        val agent = JSONObject()
-            .put("deviceType", "WEB")
-            .put("pushDeviceType", "WEBPUSH")
-            .put("appVersion", "26.12.1")
-            .put("deviceName", "Android WebView")
-            .put("osVersion", android.os.Build.VERSION.RELEASE)
-            .put("locale", decoded.optString("locale", "ru"))
-            .put("deviceLocale", decoded.optString("locale", "ru"))
-            .put("screen", decoded.optString("screen", "360x780 3.0x"))
-            .put("timezone", decoded.optString("zone", "Europe/Moscow"))
-            .put("headerUserAgent", decoded.optString("agent"))
-            .put("isPwa", false)
+        if (!decoded.optBoolean("loggedIn")) return null
         return JSONObject()
             .put("group_url", groupUrl)
             .put("group_id", groupUrl.removePrefix("https://web.max.ru/"))
-            .put("access_token", token)
-            .put("device_id", device)
-            .put("user_agent", agent)
             .toString()
     }
 
@@ -431,34 +417,14 @@ class MainActivity : FlutterActivity() {
     }
 
 
-/// Считывает сессию MAX из localStorage страницы web.max.ru: токен аккаунта,
-/// идентификатор устройства и метаданные браузера.
+/// Сообщает, сохранён ли вход в MAX. Значение токена не читается: страница
+/// остаётся авторизованной сама и отдаёт TURN через свой сокет.
 private val maxSessionProbe = """
     (() => {
-        const parse = value => { try { return JSON.parse(value); } catch (e) { return value; } };
-        const auth = parse(localStorage.getItem('__oneme_auth'));
-        const token = auth && typeof auth.token === 'string' ? auth.token : null;
-        const fields = value => value && typeof value === 'object'
-            ? [value.deviceId, value.device_id, value.deviceID, value.device && value.device.id]
-            : [];
-        const candidates = [...fields(auth)];
-        const keys = ['__oneme_device_id', '__oneme_deviceId', 'oneme_device_id', 'deviceId', 'device_id', 'deviceID'];
-        for (const key of keys) {
-            const value = parse(localStorage.getItem(key));
-            candidates.push(value, ...fields(value));
-        }
-        for (const key of Object.keys(localStorage)) {
-            if (key.startsWith('__oneme_')) candidates.push(...fields(parse(localStorage.getItem(key))));
-        }
-        const device = candidates.find(value => typeof value === 'string' && /^[^\s]{4,128}${'$'}/.test(value)) || null;
-        return JSON.stringify({
-            token,
-            device,
-            agent: navigator.userAgent,
-            locale: navigator.language,
-            screen: screen.width + 'x' + screen.height + ' ' + devicePixelRatio + 'x',
-            zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        });
+        let auth = null;
+        try { auth = JSON.parse(localStorage.getItem('__oneme_auth') || 'null'); } catch (e) { auth = null; }
+        const token = auth && typeof auth.token === 'string' ? auth.token : '';
+        return JSON.stringify({ loggedIn: token.length > 0 });
     })()
 """.trimIndent()
 

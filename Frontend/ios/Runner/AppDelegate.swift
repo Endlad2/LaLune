@@ -346,34 +346,14 @@ private final class MaxBindingController: UIViewController, WKNavigationDelegate
     private var urlObserver: NSKeyValueObservation?
     private var browser: WKWebView?
 
-    /// Считывает сессию MAX из localStorage страницы web.max.ru: токен
-    /// аккаунта, идентификатор устройства и метаданные браузера.
+    /// Сообщает, сохранён ли вход в MAX. Значение токена не читается: страница
+    /// остаётся авторизованной сама и отдаёт TURN через свой сокет.
     private static let sessionProbe = #"""
         (() => {
-            const parse = value => { try { return JSON.parse(value); } catch (e) { return value; } };
-            const auth = parse(localStorage.getItem('__oneme_auth'));
-            const token = auth && typeof auth.token === 'string' ? auth.token : null;
-            const fields = value => value && typeof value === 'object'
-                ? [value.deviceId, value.device_id, value.deviceID, value.device && value.device.id]
-                : [];
-            const candidates = [...fields(auth)];
-            const keys = ['__oneme_device_id', '__oneme_deviceId', 'oneme_device_id', 'deviceId', 'device_id', 'deviceID'];
-            for (const key of keys) {
-                const value = parse(localStorage.getItem(key));
-                candidates.push(value, ...fields(value));
-            }
-            for (const key of Object.keys(localStorage)) {
-                if (key.startsWith('__oneme_')) candidates.push(...fields(parse(localStorage.getItem(key))));
-            }
-            const device = candidates.find(value => typeof value === 'string' && /^[^\s]{4,128}$/.test(value)) || null;
-            return JSON.stringify({
-                token,
-                device,
-                agent: navigator.userAgent,
-                locale: navigator.language,
-                screen: screen.width + 'x' + screen.height + ' ' + devicePixelRatio + 'x',
-                zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            });
+            let auth = null;
+            try { auth = JSON.parse(localStorage.getItem('__oneme_auth') || 'null'); } catch (e) { auth = null; }
+            const token = auth && typeof auth.token === 'string' ? auth.token : '';
+            return JSON.stringify({ loggedIn: token.length > 0 });
         })()
         """#
 
@@ -413,7 +393,8 @@ private final class MaxBindingController: UIViewController, WKNavigationDelegate
         decisionHandler(navigationAction.request.url?.scheme == "https" ? .allow : .cancel)
     }
 
-    /// Группа найдена — дочитываем сессию аккаунта и отдаём её LaLune.
+    /// Группа найдена — проверяем вход и отдаём LaLune только группу.
+    /// Сессия MAX остаётся в этом WKWebView, через неё же берётся TURN.
     private func readSession(groupURL: String) {
         guard result != nil, let browser else { return }
         browser.evaluateJavaScript(Self.sessionProbe) { [weak self] value, _ in
@@ -421,28 +402,11 @@ private final class MaxBindingController: UIViewController, WKNavigationDelegate
                   let raw = value as? String,
                   let data = raw.data(using: .utf8),
                   let session = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let token = session["token"] as? String, !token.isEmpty,
-                  let device = session["device"] as? String, !device.isEmpty
+                  session["loggedIn"] as? Bool == true
             else { return }
-            let agent: [String: Any] = [
-                "deviceType": "WEB",
-                "pushDeviceType": "WEBPUSH",
-                "appVersion": "26.12.1",
-                "deviceName": "iOS WebView",
-                "osVersion": UIDevice.current.systemVersion,
-                "locale": session["locale"] as? String ?? "ru",
-                "deviceLocale": session["locale"] as? String ?? "ru",
-                "screen": session["screen"] as? String ?? "390x844 3.0x",
-                "timezone": session["zone"] as? String ?? "Europe/Moscow",
-                "headerUserAgent": session["agent"] as? String ?? "",
-                "isPwa": false,
-            ]
             let binding: [String: Any] = [
                 "group_url": groupURL,
                 "group_id": String(groupURL.dropFirst("https://web.max.ru/".count)),
-                "access_token": token,
-                "device_id": device,
-                "user_agent": agent,
             ]
             guard let encoded = try? JSONSerialization.data(withJSONObject: binding),
                   let json = String(data: encoded, encoding: .utf8)

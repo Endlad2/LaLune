@@ -107,20 +107,22 @@ class MaxBinding extends ChangeNotifier {
     return text.isEmpty ? null : _parse(text);
   }
 
+  /// Принимает только группу: сессия MAX остаётся в браузере/WebView, поэтому
+  /// токен аккаунта здесь не появляется и не сохраняется.
   Map<String, dynamic>? _parse(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     final data = jsonDecode(raw.trim());
     if (data is! Map) throw const FormatException('MAX binding');
-    final map = Map<String, dynamic>.from(data);
-    final url = (map['group_url'] ?? '').toString();
-    final id = (map['group_id'] ?? '').toString();
+    final url = (data['group_url'] ?? '').toString();
+    final id = (data['group_id'] ?? '').toString();
     final candidate = url.isNotEmpty ? url : 'https://web.max.ru/$id';
     if (_groupUrl.stringMatch(candidate) != candidate) {
       throw const FormatException('MAX group');
     }
-    map['group_url'] = candidate;
-    map['group_id'] = candidate.substring('https://web.max.ru/'.length);
-    return map;
+    return {
+      'group_url': candidate,
+      'group_id': candidate.substring('https://web.max.ru/'.length),
+    };
   }
 
   /// Runs the picker until the user accepts a group or cancels.

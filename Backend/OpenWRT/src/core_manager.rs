@@ -662,16 +662,19 @@ fn build_tots_args(
     }
 
     if settings.tots_max_enabled {
-        // Привязка MAX лежит рядом с остальными данными LaLune на роутере.
+        // Ядру нужна только группа: сессия MAX остаётся в браузере клиента,
+        // поэтому токен на роутер не попадает.
         let path = crate::state::app_dir()
             .unwrap_or_else(|_| std::path::PathBuf::from("."))
             .join("max-binding.json");
-        let binding = std::fs::read(&path).ok().and_then(|raw| {
-            serde_json::from_slice::<serde_json::Value>(&raw).ok()
-        }).and_then(|value| crate::tots::max_provider_data(&value));
-        match binding {
-            Some(binding) => {
-                provider_data.insert("max".into(), binding);
+        let group = std::fs::read(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+            .and_then(|value| crate::tots::max_group_id(&value));
+        match group {
+            Some(group) => {
+                // Ядру нужна только группа: сессия MAX остаётся в браузере.
+                provider_data.insert("max".into(), serde_json::json!({"group_id": group}));
             }
             None => {
                 log::error!(
