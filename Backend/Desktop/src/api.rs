@@ -76,6 +76,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/vpn/reconnect", post(vpn_reconnect))
         .route("/vpn/stats", get(vpn_stats))
         .route("/vpn/tunconf", get(vpn_tunconf))
+        .route(
+            "/tots/max/binding",
+            get(max_binding_state).post(max_binding_open).delete(max_binding_clear),
+        )
         .route("/logs", get(logs_all).delete(logs_clear))
         .route("/logs/tail", get(logs_tail))
         .route("/logs/stream", get(sse_logs))
@@ -167,6 +171,66 @@ async fn shutdown(State(state): State<Arc<AppState>>) -> Json<Value> {
 // ============================================================
 //  SSE
 // ============================================================
+
+/// Current MAX binding. The account session is never returned: only the group
+/// address the user picked, so the UI can show "Привязать"/"Изменить привязку".
+async fn max_binding_state() -> impl IntoResponse {
+    match protocol::max_binding() {
+        Ok(None) => Json(json!({"ok": true, "bound": false})).into_response(),
+        Ok(Some(binding)) => Json(json!({
+            "ok": true,
+            "bound": true,
+            "group_id": binding.get("group_id").cloned().unwrap_or(Value::Null),
+            "group_url": binding.get("group_id").and_then(Value::as_str)
+                .map(|id| format!("https://web.max.ru/{id}")),
+        }))
+        .into_response(),
+        Err(error) => err(500, format!("cannot read MAX binding: {error}")),
+    }
+}
+
+async fn max_binding_clear(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if let Err(response) = local_desktop_api(&headers) {
+        return response;
+    }
+    match protocol::max_binding_path() {
+        Ok(path) => match std::fs::remove_file(&path) {
+            Ok(()) => {
+                state.log("[ToTS][MAX] привязка удалена");
+                Json(json!({"ok": true})).into_response()
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Json(json!({"ok": true})).into_response()
+            }
+            Err(error) => err(500, format!("cannot remove MAX binding: {error}")),
+        },
+        Err(error) => err(500, format!("cannot resolve MAX binding path: {error}")),
+    }
+}
+
+fn local_desktop_api(headers: &axum::http::HeaderMap) -> Result<(), axum::response::Response> {
+    let host = headers.get("host").and_then(|host| host.to_str().ok());
+    if headers.contains_key("origin") || !matches!(host, Some("127.0.0.1:1062" | "localhost:1062")) {
+        return Err(err(403, "MAX binding requires the local desktop API"));
+    }
+    Ok(())
+}
+
+async fn max_binding_open(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if let Err(response) = local_desktop_api(&headers) {
+        return response;
+    }
+    if !state.events.try_emit(Event::named("max_binding_open", json!({}))) {
+        return err(503, "Open the LaLune desktop app first");
+    }
+    (axum::http::StatusCode::ACCEPTED, Json(json!({"ok": true}))).into_response()
+}
 
 async fn sse_events(
     State(state): State<Arc<AppState>>,

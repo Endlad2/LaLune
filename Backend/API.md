@@ -27,6 +27,22 @@
 ToTS получает параметры из разобранного `tots://` URI и настроек клиента;
 CLI-флаг `--config` интеграцией LaLune не используется.
 
+`GET /tots/max/binding` возвращает текущую привязку MAX (`bound`, `group_id`,
+`group_url`); сам токен аккаунта наружу не отдаётся. `DELETE /tots/max/binding`
+удаляет `max-binding.json`.
+
+`POST http://127.0.0.1:1062/tots/max/binding` запрашивает выбор группы MAX в
+открытом десктопном приложении. Ответ `202 Accepted` подтверждает отправку
+события интерфейсу. Подтверждение и сохранение привязки происходят в LaLune.
+
+Привязка MAX хранится в `~/.la-lune/max-binding.json` (0600): адрес группы,
+access token, device id и user agent веб-сессии. Этот файл создаёт
+`tots-client --max_connect`, а бэкенд переносит его содержимое в
+`provider_data.max` при сборке аргументов ядра, поэтому логин выполняется один
+раз и переиспользуется при каждом подключении. Формат тот же, что отдаёт
+`--max_connect` (JSON-строка), поэтому телефоны подставляют результат WebView
+без дополнительной обработки.
+
 WDTToR — обратно совместимый с сервером WDTT клиент на Rust
 (`Endlad2/wdtt-rslib`): WireGuard поверх TURN/DTLS. Ссылка
 `wdtt://host:dtls:wg:local:password:hashes` разбирается в `peer`, `password`

@@ -65,7 +65,44 @@ pub fn parse_uri(link: &str) -> Result<TotsUri> {
         let data = Value::Object(std::mem::take(&mut uri.provider_data));
         uri.provider_data.insert("wb-chat".into(), data);
     }
+    if uri.provider == "max" && uri.provider_data.contains_key("access_token") {
+        let data = Value::Object(std::mem::take(&mut uri.provider_data));
+        uri.provider_data.insert("max".into(), data);
+    }
     Ok(uri)
+}
+
+/// `provider_data.max` из привязки MAX (max-binding.json).
+///
+/// В привязке хранится ещё и адрес группы, но ядру нужен только её id:
+/// адрес собирается из него при необходимости.
+pub fn max_provider_data(binding: &Value) -> Option<Value> {
+    let text = |key: &str| {
+        binding
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let group = text("group_id")
+        .map(str::to_owned)
+        .or_else(|| {
+            text("group_url").map(|url| {
+                url.trim_end_matches('/')
+                    .trim_start_matches("https://web.max.ru/")
+                    .to_owned()
+            })
+        })?;
+    let digits = group.strip_prefix('-').unwrap_or(&group);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(serde_json::json!({
+        "group_id": format!("-{digits}"),
+        "access_token": text("access_token")?,
+        "device_id": text("device_id")?,
+        "user_agent": binding.get("user_agent").cloned().unwrap_or(Value::Null),
+    }))
 }
 
 /// Собирает `tots://` ссылку обратно из разобранного URI.

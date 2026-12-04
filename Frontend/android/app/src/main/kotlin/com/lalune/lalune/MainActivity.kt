@@ -270,6 +270,24 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "openWbChat" -> openWbChat(call.arguments as? String, result)
+                "openMaxBinding" -> openMaxBinding(result)
+                // Скрытый WebView с MAX: держит страницу открытой, пока идёт
+                // туннель, и пишет max-turn.json для ядра ToTS.
+                "startMaxTurn" -> {
+                    // WebView живёт в корне активности, но с нулевым размером:
+                    // страница MAX открыта и невидима.
+                    val host = findViewById<ViewGroup>(android.R.id.content)
+                    if (host == null) {
+                        result.error("max_turn_host", "no view root", null)
+                    } else {
+                        runOnUiThread { maxTurnBridge.start(host) }
+                        result.success(true)
+                    }
+                }
+                "stopMaxTurn" -> {
+                    maxTurnBridge.stop()
+                    result.success(true)
+                }
                 "openUrl" -> {
                     // Только https-ссылки; открывает браузер/Telegram.
                     val url = call.argument<String>("url").orEmpty()
@@ -293,6 +311,156 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    private var maxBindingDialog: AlertDialog? = null
+
+    private val maxTurnBridge by lazy { MaxTurnBridge(this) }
+
+    /// MAX-привязка: пользователь входит в свой аккаунт в WebView и открывает
+    /// группу, которая будет использоваться для звонка. Возвращаем ту же сессию,
+    /// что и десктопный `tots-client --max_connect`: токен, device id и адрес
+    /// группы. Никакого анонимного аккаунта не создаётся.
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openMaxBinding(result: MethodChannel.Result) {
+        if (maxBindingDialog != null) {
+            result.error("max_binding_busy", null, null)
+            return
+        }
+        val webView = try {
+            WebView(this)
+        } catch (_: RuntimeException) {
+            result.error("max_binding_webview", null, null)
+            return
+        }
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Войдите в MAX и откройте нужную группу")
+            .setView(webView)
+            .setNegativeButton("Закрыть", null)
+            .create()
+        val groupUrl = Regex("https://web\\.max\\.ru/-[0-9]+")
+        var selected: String? = null
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.url.scheme != "https"
+
+            private fun checkGroup(url: String) {
+                if (selected != null || !dialog.isShowing) return
+                val clean = url.trimEnd('/')
+                if (!groupUrl.matches(clean)) return
+                // Адрес группы есть — дочитываем сессию аккаунта из localStorage.
+                view.evaluateJavascript(maxSessionProbe) { raw ->
+                    val binding = maxBindingJson(raw, clean)
+                    if (binding != null && selected == null && dialog.isShowing) {
+                        selected = binding
+                        dialog.dismiss()
+                    }
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isRebuild: Boolean) =
+                checkGroup(url)
+
+            override fun onPageFinished(view: WebView, url: String) = checkGroup(url)
+        }
+        dialog.setOnDismissListener {
+            android.webkit.CookieManager.getInstance().flush()
+            webView.stopLoading()
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+            maxBindingDialog = null
+            result.success(selected)
+        }
+        maxBindingDialog = dialog
+        dialog.show()
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (resources.displayMetrics.heightPixels * 0.90f).toInt(),
+        )
+        webView.loadUrl("https://web.max.ru/")
+    }
+
+    /// Собирает JSON привязки из ответа WebView. Возвращает null, пока MAX не
+    /// сохранил токен и идентификатор устройства (то есть пока вход не выполнен).
+    private fun maxBindingJson(raw: String?, groupUrl: String): String? {
+        val decoded = try {
+            JSONObject(unescapeJavascript(raw.orEmpty()))
+        } catch (_: Exception) {
+            return null
+        }
+        val token = decoded.optString("token").trim()
+        val device = decoded.optString("device").trim()
+        if (token.isEmpty() || device.isEmpty()) return null
+        val agent = JSONObject()
+            .put("deviceType", "WEB")
+            .put("pushDeviceType", "WEBPUSH")
+            .put("appVersion", "26.12.1")
+            .put("deviceName", "Android WebView")
+            .put("osVersion", android.os.Build.VERSION.RELEASE)
+            .put("locale", decoded.optString("locale", "ru"))
+            .put("deviceLocale", decoded.optString("locale", "ru"))
+            .put("screen", decoded.optString("screen", "360x780 3.0x"))
+            .put("timezone", decoded.optString("zone", "Europe/Moscow"))
+            .put("headerUserAgent", decoded.optString("agent"))
+            .put("isPwa", false)
+        return JSONObject()
+            .put("group_url", groupUrl)
+            .put("group_id", groupUrl.removePrefix("https://web.max.ru/"))
+            .put("access_token", token)
+            .put("device_id", device)
+            .put("user_agent", agent)
+            .toString()
+    }
+
+    /// evaluateJavascript отдаёт JSON-строку внутри строки: снимаем кавычки и
+    /// раскрываем экранирование.
+    private fun unescapeJavascript(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("\"")) return trimmed
+        return try {
+            JSONObject("{\"v\":$trimmed}").getString("v")
+        } catch (_: Exception) {
+            trimmed
+        }
+    }
+
+
+/// Считывает сессию MAX из localStorage страницы web.max.ru: токен аккаунта,
+/// идентификатор устройства и метаданные браузера.
+private val maxSessionProbe = """
+    (() => {
+        const parse = value => { try { return JSON.parse(value); } catch (e) { return value; } };
+        const auth = parse(localStorage.getItem('__oneme_auth'));
+        const token = auth && typeof auth.token === 'string' ? auth.token : null;
+        const fields = value => value && typeof value === 'object'
+            ? [value.deviceId, value.device_id, value.deviceID, value.device && value.device.id]
+            : [];
+        const candidates = [...fields(auth)];
+        const keys = ['__oneme_device_id', '__oneme_deviceId', 'oneme_device_id', 'deviceId', 'device_id', 'deviceID'];
+        for (const key of keys) {
+            const value = parse(localStorage.getItem(key));
+            candidates.push(value, ...fields(value));
+        }
+        for (const key of Object.keys(localStorage)) {
+            if (key.startsWith('__oneme_')) candidates.push(...fields(parse(localStorage.getItem(key))));
+        }
+        const device = candidates.find(value => typeof value === 'string' && /^[^\s]{4,128}${'$'}/.test(value)) || null;
+        return JSON.stringify({
+            token,
+            device,
+            agent: navigator.userAgent,
+            locale: navigator.language,
+            screen: screen.width + 'x' + screen.height + ' ' + devicePixelRatio + 'x',
+            zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        });
+    })()
+""".trimIndent()
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun openWbChat(script: String?, result: MethodChannel.Result) {
@@ -509,6 +677,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        maxTurnBridge.stop()
+        maxBindingDialog?.dismiss()
         wbChatDialog?.dismiss()
         watchdogJob?.cancel()
         watchdogJob = null

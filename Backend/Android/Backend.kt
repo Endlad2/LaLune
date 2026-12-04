@@ -836,8 +836,10 @@ class Backend(private val context: Context) {
                     "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
                     "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
                     "totsMailDocsEnabled", "totsCupsEnabled", "totsWbChatEnabled",
+                    "totsMaxEnabled",
                     "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
                     "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
+                    "totsMaxPercent",
                     "totsVkAuthMode", "totsVkCallLinks",
                     "totsJazzRoomName", "totsJazzRandomName",
                     "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
@@ -1022,12 +1024,14 @@ class Backend(private val context: Context) {
         put("totsMailDocsEnabled", true)
         put("totsCupsEnabled", true)
         put("totsWbChatEnabled", true)
+        put("totsMaxEnabled", false)
         put("totsVkPercent", 100)
         put("totsJazzPercent", 0)
         put("totsYaDocsPercent", 0)
         put("totsMailDocsPercent", 0)
         put("totsCupsPercent", 0)
         put("totsWbChatPercent", 100)
+        put("totsMaxPercent", 100)
         put("totsVkAuthMode", "manual")
         put("totsVkCallLinks", "")
         put("totsJazzRoomName", "")
@@ -1058,8 +1062,8 @@ class Backend(private val context: Context) {
         s.put("autoApiWorkers", aw)
         s.put("totsWorkers", s.optInt("totsWorkers", 1).coerceIn(1, 256))
         s.put("totsMtu", s.optInt("totsMtu", 1200).coerceIn(576, 1400))
-        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent").forEach { key ->
-            s.put(key, s.optInt(key, if (key == "totsVkPercent" || key == "totsWbChatPercent") 100 else 0).coerceIn(0, 100))
+        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent", "totsMaxPercent").forEach { key ->
+            s.put(key, s.optInt(key, if (key == "totsVkPercent" || key == "totsWbChatPercent" || key == "totsMaxPercent") 100 else 0).coerceIn(0, 100))
         }
         if (s.optString("totsVkAuthMode", "manual") != "autoApi") s.put("totsVkAuthMode", "manual")
         // WDTToR: воркеры кратны 9 (одна группа), обфускация audio/video,
@@ -1700,6 +1704,35 @@ class Backend(private val context: Context) {
         }
     }
 
+    /// Привязка MAX: аккаунт + группа, полученные в WebView. Возвращает
+    /// provider_data.max или null, если привязки нет.
+    private fun readMaxBinding(): JSONObject? {
+        val file = File(appDir, "max-binding.json")
+        if (!file.isFile) return null
+        return try {
+            val value = JSONObject(file.readText())
+            val group = value.optString("group_id").trim().ifEmpty {
+                value.optString("group_url").trim().removeSuffix("/")
+                    .removePrefix("https://web.max.ru/")
+            }
+            val digits = group.removePrefix("-")
+            val token = value.optString("access_token").trim()
+            val device = value.optString("device_id").trim()
+            if (digits.isEmpty() || !digits.all(Char::isDigit) || token.isEmpty() || device.isEmpty()) {
+                null
+            } else {
+                JSONObject().apply {
+                    put("group_id", "-" + digits)
+                    put("access_token", token)
+                    put("device_id", device)
+                    if (value.has("user_agent")) put("user_agent", value.get("user_agent"))
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun buildTotsRuntime(rawLink: String, settings: JSONObject): JSONObject {
         // Keep the native Android core responsible for decoding/validating the
         // effective tots:// config. This tracks upstream ToTS more closely than
@@ -1720,6 +1753,7 @@ class Backend(private val context: Context) {
             ProviderSetting("ya-docs", "totsYaDocsEnabled", "totsYaDocsPercent", 0),
             ProviderSetting("mail-docs", "totsMailDocsEnabled", "totsMailDocsPercent", 0),
             ProviderSetting("wb-chat", "totsWbChatEnabled", "totsWbChatPercent", 100),
+            ProviderSetting("max", "totsMaxEnabled", "totsMaxPercent", 100),
             ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
         )
         val rawProviderData = JSONObject((cfg.optJSONObject("provider_data") ?: JSONObject()).toString())
@@ -1745,6 +1779,16 @@ class Backend(private val context: Context) {
         overrideProvider("ya-docs", "totsYaDocsData")
         overrideProvider("mail-docs", "totsMailDocsData")
         overrideProvider("cups", "totsCupsData")
+
+        // MAX: аккаунт и группа привязываются один раз (WebView), затем сессия
+        // переиспользуется. Без привязки провайдер просто не включается.
+        if (settings.optBoolean("totsMaxEnabled", false)) {
+            val binding = readMaxBinding()
+                ?: throw IllegalArgumentException("MAX не привязан: нажмите «Привязать» в настройках ToTS")
+            providerData.put("max", binding)
+        } else {
+            providerData.remove("max")
+        }
 
         // ToTS treats every configured provider as a possible fallback. Remove
         // disabled providers *after* applying overrides so a stale override

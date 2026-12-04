@@ -55,6 +55,22 @@ import WebKit
             }
             self.exportWbSession(bytes.data, from: controller, result: result)
         }
+        let maxChannel = FlutterMethodChannel(
+            name: "com.lalune/max-binding", binaryMessenger: controller.binaryMessenger
+        )
+        maxChannel.setMethodCallHandler { [weak controller] call, result in
+            guard call.method == "open" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            guard let controller, controller.presentedViewController == nil else {
+                result(FlutterError(code: "max_binding_busy", message: nil, details: nil))
+                return
+            }
+            let navigation = UINavigationController(rootViewController: MaxBindingController(result: result))
+            navigation.modalPresentationStyle = .fullScreen
+            controller.present(navigation, animated: true)
+        }
     }
 
     private func exportWbSession(_ data: Data, from controller: UIViewController, result: @escaping FlutterResult) {
@@ -321,6 +337,126 @@ private final class WbChatLoginController: UIViewController, WKNavigationDelegat
         content.removeScriptMessageHandler(forName: "laluneWbSession")
         browser?.stopLoading()
         popup?.stopLoading()
+        dismiss(animated: true) { result(value) }
+    }
+}
+
+private final class MaxBindingController: UIViewController, WKNavigationDelegate {
+    private var result: FlutterResult?
+    private var urlObserver: NSKeyValueObservation?
+    private var browser: WKWebView?
+
+    /// Считывает сессию MAX из localStorage страницы web.max.ru: токен
+    /// аккаунта, идентификатор устройства и метаданные браузера.
+    private static let sessionProbe = #"""
+        (() => {
+            const parse = value => { try { return JSON.parse(value); } catch (e) { return value; } };
+            const auth = parse(localStorage.getItem('__oneme_auth'));
+            const token = auth && typeof auth.token === 'string' ? auth.token : null;
+            const fields = value => value && typeof value === 'object'
+                ? [value.deviceId, value.device_id, value.deviceID, value.device && value.device.id]
+                : [];
+            const candidates = [...fields(auth)];
+            const keys = ['__oneme_device_id', '__oneme_deviceId', 'oneme_device_id', 'deviceId', 'device_id', 'deviceID'];
+            for (const key of keys) {
+                const value = parse(localStorage.getItem(key));
+                candidates.push(value, ...fields(value));
+            }
+            for (const key of Object.keys(localStorage)) {
+                if (key.startsWith('__oneme_')) candidates.push(...fields(parse(localStorage.getItem(key))));
+            }
+            const device = candidates.find(value => typeof value === 'string' && /^[^\s]{4,128}$/.test(value)) || null;
+            return JSON.stringify({
+                token,
+                device,
+                agent: navigator.userAgent,
+                locale: navigator.language,
+                screen: screen.width + 'x' + screen.height + ' ' + devicePixelRatio + 'x',
+                zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            });
+        })()
+        """#
+
+    init(result: @escaping FlutterResult) {
+        self.result = result
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Войдите в MAX и откройте группу"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .close, target: self, action: #selector(cancel)
+        )
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+        browser = web
+        view = web
+        urlObserver = web.observe(\.url, options: [.new]) { [weak self] web, _ in
+            guard let url = web.url?.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                  url.range(of: #"\Ahttps://web\.max\.ru/-[0-9]+\z"#, options: .regularExpression) != nil
+            else { return }
+            self?.readSession(groupURL: url)
+        }
+        web.load(URLRequest(url: URL(string: "https://web.max.ru/")!))
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        decisionHandler(navigationAction.request.url?.scheme == "https" ? .allow : .cancel)
+    }
+
+    /// Группа найдена — дочитываем сессию аккаунта и отдаём её LaLune.
+    private func readSession(groupURL: String) {
+        guard result != nil, let browser else { return }
+        browser.evaluateJavaScript(Self.sessionProbe) { [weak self] value, _ in
+            guard let self, self.result != nil,
+                  let raw = value as? String,
+                  let data = raw.data(using: .utf8),
+                  let session = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = session["token"] as? String, !token.isEmpty,
+                  let device = session["device"] as? String, !device.isEmpty
+            else { return }
+            let agent: [String: Any] = [
+                "deviceType": "WEB",
+                "pushDeviceType": "WEBPUSH",
+                "appVersion": "26.12.1",
+                "deviceName": "iOS WebView",
+                "osVersion": UIDevice.current.systemVersion,
+                "locale": session["locale"] as? String ?? "ru",
+                "deviceLocale": session["locale"] as? String ?? "ru",
+                "screen": session["screen"] as? String ?? "390x844 3.0x",
+                "timezone": session["zone"] as? String ?? "Europe/Moscow",
+                "headerUserAgent": session["agent"] as? String ?? "",
+                "isPwa": false,
+            ]
+            let binding: [String: Any] = [
+                "group_url": groupURL,
+                "group_id": String(groupURL.dropFirst("https://web.max.ru/".count)),
+                "access_token": token,
+                "device_id": device,
+                "user_agent": agent,
+            ]
+            guard let encoded = try? JSONSerialization.data(withJSONObject: binding),
+                  let json = String(data: encoded, encoding: .utf8)
+            else { return }
+            self.finish(json)
+        }
+    }
+
+    @objc private func cancel() { finish(nil) }
+
+    private func finish(_ value: String?) {
+        guard let result else { return }
+        self.result = nil
+        urlObserver?.invalidate()
         dismiss(animated: true) { result(value) }
     }
 }

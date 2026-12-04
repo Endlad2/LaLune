@@ -33,8 +33,10 @@ import 'pages/info_page.dart';
 import 'pages/logs_page.dart';
 import 'pages/settings_page.dart';
 import 'state/configs_notifier.dart';
+import 'state/vpn_notifier.dart';
 import 'theme/app_theme.dart';
 import 'widgets/navbar.dart';
+import 'widgets/max_binding_actions.dart';
 import 'widgets/router_banner.dart';
 
 Future<void> main() async {
@@ -124,6 +126,9 @@ class _RootShellState extends ConsumerState<RootShell> {
   @override
   Widget build(BuildContext context) {
     final backendStatus = ref.watch(backendWatchdogProvider);
+    ref.listen(maxBindingRequestsProvider, (previous, next) {
+      maxBinding.open(context);
+    });
     // Backend снова отвечает — догружаем список конфигов, если прошлая
     // загрузка не удалась (no-op, когда список уже загружен).
     ref.listen<BackendStatus>(backendWatchdogProvider, (prev, next) {

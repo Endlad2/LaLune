@@ -425,6 +425,11 @@ class CoreManager(private val context: Context) {
             if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
                 val session = File(context.filesDir, "la-lune/session.wb-session")
                 if (session.isFile) pb.environment()["TOTS_WB_CHAT_SESSION_FILE"] = session.absolutePath
+                // MAX получает TURN из скрытого WebView (см. MaxTurnBridge), поэтому
+                // ядру достаточно указать файл с готовым назначением. Путь задаётся
+                // всегда: файл может появиться позже, а воркеры повторяют bootstrap.
+                pb.environment()["TOTS_MAX_TURN_FILE"] =
+                    File(context.filesDir, "la-lune/max-turn.json").absolutePath
             }
             pb.redirectErrorStream(true)
             pb.directory(coreDir)

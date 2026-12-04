@@ -628,6 +628,7 @@ fn build_tots_args(
         ("mail-docs", settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_enabled),
         ("wb-chat", settings.tots_wb_chat_enabled),
+        ("max", settings.tots_max_enabled),
     ] {
         if !enabled {
             provider_data.remove(name);
@@ -660,6 +661,27 @@ fn build_tots_args(
         }
     }
 
+    if settings.tots_max_enabled {
+        // Привязка MAX лежит рядом с остальными данными LaLune на роутере.
+        let path = crate::state::app_dir()
+            .unwrap_or_else(|_| std::path::PathBuf::from("."))
+            .join("max-binding.json");
+        let binding = std::fs::read(&path).ok().and_then(|raw| {
+            serde_json::from_slice::<serde_json::Value>(&raw).ok()
+        }).and_then(|value| crate::tots::max_provider_data(&value));
+        match binding {
+            Some(binding) => {
+                provider_data.insert("max".into(), binding);
+            }
+            None => {
+                log::error!(
+                    "[ToTS][MAX] привязка не найдена: сохраните max-binding.json в каталог данных LaLune"
+                );
+                provider_data.remove("max");
+            }
+        }
+    }
+
     if settings.tots_jazz_enabled {
         if let Some(jazz) = provider_data.get_mut("jazz") {
             if let Some(object) = jazz.as_object_mut() {
@@ -677,7 +699,7 @@ fn build_tots_args(
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat"]
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat", "max"]
             .into_iter()
             .find(|name| provider_data.contains_key(*name))
             .unwrap_or("vk")
@@ -691,6 +713,7 @@ fn build_tots_args(
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, provider_data.contains_key("ya-docs")),
         ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, provider_data.contains_key("mail-docs")),
         ("wb-chat", settings.tots_wb_chat_enabled, settings.tots_wb_chat_percent, provider_data.contains_key("wb-chat")),
+        ("max", settings.tots_max_enabled, settings.tots_max_percent, provider_data.contains_key("max")),
         ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, provider_data.contains_key("cups")),
     ]);
 

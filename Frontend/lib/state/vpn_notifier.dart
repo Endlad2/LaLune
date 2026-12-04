@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_exception.dart';
@@ -25,6 +27,16 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
 
   bool _isConnectTransition(String value) =>
       _connectTransitionStates.contains(value);
+
+  /// Скрытый WebView MAX (только Android). На остальных платформах TURN
+  /// получает само ядро ToTS.
+  void _syncMaxBridge(bool start) {
+    if (!Platform.isAndroid) return;
+    const channel = MethodChannel('com.lalune/native');
+    channel.invokeMethod<void>(start ? 'startMaxTurn' : 'stopMaxTurn').catchError(
+      (Object _) {},
+    );
+  }
 
   VpnNotifier(this._ref) : super(VpnStatus.empty) {
     _startPolling();
@@ -71,7 +83,16 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
             _isTransitionPending(_connectingSince)) {
           return;
         }
-        if (connected) _connectingSince = null;
+        if (connected) {
+          _connectingSince = null;
+          _syncMaxBridge(true);
+        } else if (_isConnectTransition(reportedState)) {
+          // Ядро уже поднимается и ждёт max-turn.json, поэтому скрытый WebView
+          // открывается сразу, а не после первого «connected».
+          _syncMaxBridge(true);
+        } else {
+          _syncMaxBridge(false);
+        }
         if (!connected && !_isConnectTransition(reportedState)) {
           _disconnectingSince = null;
         }
@@ -82,6 +103,8 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
         );
       } else if (ev.type == 'event' && ev.data['name'] == 'tun_ready') {
         _refresh();
+      } else if (ev.type == 'event' && ev.data['name'] == 'max_binding_open' && api.isLocalhost) {
+        _ref.read(maxBindingRequestsProvider.notifier).state++;
       }
     });
     _sse!.connect();
@@ -200,6 +223,8 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
     super.dispose();
   }
 }
+
+final maxBindingRequestsProvider = StateProvider<int>((ref) => 0);
 
 final vpnProvider = StateNotifierProvider<VpnNotifier, VpnStatus>((ref) {
   return VpnNotifier(ref);

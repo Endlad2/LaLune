@@ -117,6 +117,10 @@ impl EventBus {
     }
 
     pub fn emit(&self, event: Event) {
-        let _ = self.tx.send(event);
+        self.try_emit(event);
+    }
+
+    pub fn try_emit(&self, event: Event) -> bool {
+        self.tx.send(event).is_ok()
     }
 }

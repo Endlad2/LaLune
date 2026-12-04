@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'toast.dart';
+
+final _groupUrl = RegExp(r'^https://web\.max\.ru/-[0-9]+$');
+
+/// Единственный экземпляр привязки: его же открывает POST /tots/max/binding.
+final maxBinding = MaxBinding();
+
+/// MAX binding: the account and the group that will carry the tunnel call.
+///
+/// The session is created once and then reused: `tots-client --max_connect`
+/// opens the bound group in the persistent browser profile (desktop) or the
+/// saved cookies (phone), so changing the binding does not require a new login.
+class MaxBinding extends ChangeNotifier {
+  String? groupUrl;
+  bool busy = false;
+  bool _loaded = false;
+
+  bool get bound => groupUrl != null;
+
+  /// Where the ToTS core and the LaLune backends look for the binding.
+  static Future<File> bindingFile() async {
+    final String directory;
+    if (Platform.isAndroid) {
+      directory = '${(await getApplicationSupportDirectory()).path}/la-lune';
+    } else if (Platform.isIOS) {
+      directory = '${(await getApplicationSupportDirectory()).path}/la-lune';
+    } else {
+      final home = Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
+      if (home == null || home.isEmpty) throw const FileSystemException();
+      directory = '$home/.la-lune';
+    }
+    await Directory(directory).create(recursive: true);
+    return File('$directory/max-binding.json');
+  }
+
+  Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final file = await bindingFile();
+      if (await file.exists()) {
+        final data = jsonDecode(await file.readAsString());
+        if (data is Map) {
+          final url = (data['group_url'] ?? '').toString();
+          final id = (data['group_id'] ?? '').toString();
+          final candidate = url.isNotEmpty ? url : 'https://web.max.ru/$id';
+          if (_groupUrl.stringMatch(candidate) == candidate) groupUrl = candidate;
+        }
+      }
+    } catch (_) {
+      // An unreadable binding is simply "not bound".
+    }
+    notifyListeners();
+  }
+
+  /// Ask the core (desktop) or the WebView (phones) for one binding.
+  Future<Map<String, dynamic>?> _pick() async {
+    if (Platform.isAndroid) {
+      final result = await const MethodChannel('com.lalune/native')
+          .invokeMethod<String>('openMaxBinding');
+      return _parse(result);
+    }
+    if (Platform.isIOS) {
+      final result = await const MethodChannel('com.lalune/max-binding')
+          .invokeMethod<String>('open');
+      return _parse(result);
+    }
+    final home = Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
+    if (home == null || home.isEmpty) throw const FileSystemException();
+    final binary = Platform.isWindows ? 'tots-client.exe' : 'tots-client';
+    var core = File('$home/.la-lune/$binary');
+    if (Platform.isMacOS) {
+      final bundle = File(Platform.resolvedExecutable).parent.parent;
+      final bundled = File('${bundle.path}/Resources/cores/$binary');
+      if (await bundled.exists()) core = bundled;
+    }
+    if (!await core.exists()) throw const _BindingError('Установите ядро ToTS.');
+    final binding = await bindingFile();
+    final result = await Process.run(
+      core.path,
+      ['--max_connect'],
+      environment: {'TOTS_MAX_BINDING': binding.path},
+    );
+    if (result.exitCode != 0) {
+      final error = result.stderr.toString();
+      if (error.contains('unexpected argument')) {
+        throw const _BindingError('Обновите ядро ToTS для привязки MAX.');
+      }
+      if (error.contains('Cannot find Google Chrome')) {
+        throw const _BindingError('Установите Google Chrome, Chromium или Edge.');
+      }
+      if (error.contains('timed out') || error.contains('was closed')) {
+        return null;
+      }
+      throw const _BindingError('Не удалось открыть браузер для MAX.');
+    }
+    final text = result.stdout.toString().trim();
+    return text.isEmpty ? null : _parse(text);
+  }
+
+  Map<String, dynamic>? _parse(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final data = jsonDecode(raw.trim());
+    if (data is! Map) throw const FormatException('MAX binding');
+    final map = Map<String, dynamic>.from(data);
+    final url = (map['group_url'] ?? '').toString();
+    final id = (map['group_id'] ?? '').toString();
+    final candidate = url.isNotEmpty ? url : 'https://web.max.ru/$id';
+    if (_groupUrl.stringMatch(candidate) != candidate) {
+      throw const FormatException('MAX group');
+    }
+    map['group_url'] = candidate;
+    map['group_id'] = candidate.substring('https://web.max.ru/'.length);
+    return map;
+  }
+
+  /// Runs the picker until the user accepts a group or cancels.
+  ///
+  /// "Нет" reopens the picker with the same saved session, so the user only
+  /// chooses another group and never logs in again.
+  Future<void> open(BuildContext context) async {
+    if (busy) return;
+    busy = true;
+    notifyListeners();
+    try {
+      await load();
+      if (!context.mounted) return;
+      while (context.mounted) {
+        final picked = await _pick();
+        if (picked == null || !context.mounted) return;
+        final accepted = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Оставить эту привязку?'),
+            content: Text(picked['group_url'].toString()),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Нет'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Да'),
+              ),
+            ],
+          ),
+        );
+        if (accepted == null) return;
+        if (!accepted) continue;
+        final file = await bindingFile();
+        await file.writeAsString(jsonEncode(picked), flush: true);
+        if (Platform.isLinux || Platform.isMacOS) {
+          await Process.run('chmod', ['600', file.path]);
+        }
+        groupUrl = picked['group_url'] as String;
+        return;
+      }
+    } on _BindingError catch (error) {
+      if (context.mounted) Toast.show(context, error.message, isError: true);
+    } on FormatException {
+      if (context.mounted) {
+        Toast.show(context, 'MAX вернул неверный адрес группы', isError: true);
+      }
+    } catch (_) {
+      if (context.mounted) {
+        Toast.show(context, 'Не удалось сохранить привязку MAX', isError: true);
+      }
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> unbind() async {
+    final file = await bindingFile();
+    if (await file.exists()) await file.delete();
+    groupUrl = null;
+    notifyListeners();
+  }
+}
+
+class _BindingError implements Exception {
+  const _BindingError(this.message);
+
+  final String message;
+}
+
+/// MAX row inside the ToTS provider list: enable switch, worker share and the
+/// bind/rebind action.
+class MaxBindingActions extends StatefulWidget {
+  const MaxBindingActions({
+    super.key,
+    MaxBinding? binding,
+    required this.onEnabled,
+    required this.onChanged,
+  }) : _binding = binding;
+
+  MaxBinding get binding => _binding ?? maxBinding;
+  final MaxBinding? _binding;
+  final ValueChanged<bool> onEnabled;
+  final VoidCallback onChanged;
+
+  @override
+  State<MaxBindingActions> createState() => _MaxBindingActionsState();
+}
+
+class _MaxBindingActionsState extends State<MaxBindingActions> {
+  @override
+  void initState() {
+    super.initState();
+    widget.binding.load().then((_) {
+      if (mounted) setState(() {});
+    }).catchError((Object _) {});
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.binding,
+    builder: (context, _) {
+      final binding = widget.binding;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  binding.groupUrl ?? 'Группа не выбрана',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Colors.white.withOpacity(binding.bound ? 0.75 : 0.45),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: binding.busy
+                    ? null
+                    : () async {
+                        await binding.open(context);
+                        if (!context.mounted) return;
+                        setState(() {});
+                        widget.onChanged();
+                      },
+                child: Text(binding.bound ? 'Изменить привязку' : 'Привязать'),
+              ),
+            ],
+          ),
+          if (binding.busy) const LinearProgressIndicator(),
+          if (binding.bound)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: binding.busy
+                    ? null
+                    : () async {
+                        await binding.unbind();
+                        if (!context.mounted) return;
+                        setState(() {});
+                        widget.onEnabled(false);
+                      },
+                child: const Text('Отвязать'),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}

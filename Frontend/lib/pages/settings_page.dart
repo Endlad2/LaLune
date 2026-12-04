@@ -34,6 +34,7 @@ import '../widgets/openwrt_install_modal.dart';
 import '../widgets/router_modal.dart';
 import '../widgets/toast.dart';
 import '../widgets/wb_chat_session_actions.dart';
+import '../widgets/max_binding_actions.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -67,6 +68,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _totsMailDocsPercentCtl = TextEditingController();
   final _totsCupsPercentCtl = TextEditingController();
   final _totsWbChatPercentCtl = TextEditingController();
+  final _totsMaxPercentCtl = TextEditingController();
   final _totsVkLinksCtl = TextEditingController();
   final _totsJazzRoomCtl = TextEditingController();
   final _totsJazzDataCtl = TextEditingController();
@@ -104,7 +106,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    maxBinding.addListener(_onMaxBindingChanged);
+    maxBinding.load().catchError((Object _) {});
     Future.microtask(_load);
+  }
+
+  void _onMaxBindingChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -125,6 +133,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsMailDocsPercentCtl.dispose();
     _totsCupsPercentCtl.dispose();
     _totsWbChatPercentCtl.dispose();
+    _totsMaxPercentCtl.dispose();
+    maxBinding.removeListener(_onMaxBindingChanged);
     _totsVkLinksCtl.dispose();
     _totsJazzRoomCtl.dispose();
     _totsJazzDataCtl.dispose();
@@ -190,6 +200,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsMailDocsPercentCtl.text = s.totsMailDocsPercent.toString();
     _totsCupsPercentCtl.text = s.totsCupsPercent.toString();
     _totsWbChatPercentCtl.text = s.totsWbChatPercent.toString();
+    _totsMaxPercentCtl.text = s.totsMaxPercent.toString();
     _totsVkLinksCtl.text = s.totsVkCallLinks;
     _totsJazzRoomCtl.text = s.totsJazzRoomName;
     _totsJazzDataCtl.text = s.totsJazzData;
@@ -753,7 +764,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final decoded = jsonDecode(utf8.decode(base64Decode(payload)));
       if (decoded is Map && decoded['provider_data'] is Map) {
         final data = Map<String, dynamic>.from(decoded['provider_data'] as Map);
-        const providerKeys = {'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost', 'wb-chat'};
+        const providerKeys = {
+          'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost', 'wb-chat', 'max',
+        };
         if (data.keys.any(providerKeys.contains)) return data;
         final primary = (decoded['provider'] ?? 'vk').toString();
         return <String, dynamic>{primary: data};
@@ -770,6 +783,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       case 'ya-docs': return _totsYaDocsDataCtl.text.trim().isNotEmpty;
       case 'mail-docs': return _totsMailDocsDataCtl.text.trim().isNotEmpty;
       case 'cups': return _totsCupsDataCtl.text.trim().isNotEmpty;
+      // MAX хранит не текст, а привязку аккаунта и группы.
+      case 'max': return maxBinding.bound;
     }
     return false;
   }
@@ -791,6 +806,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         case 'mail-docs': _s = _s.copyWith(totsMailDocsEnabled: value); break;
         case 'cups': _s = _s.copyWith(totsCupsEnabled: value); break;
         case 'wb-chat': _s = _s.copyWith(totsWbChatEnabled: value); break;
+        case 'max': _s = _s.copyWith(totsMaxEnabled: value); break;
       }
     });
     _markDirty();
@@ -1023,6 +1039,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             () => _s = _s.copyWith(totsWbChatPercent: value),
           ),
           children: [WbChatSessionActions(forRouter: forRouter)],
+        ),
+        _totsProviderFrame(
+          provider: 'max',
+          title: 'MAX',
+          enabled: _s.totsMaxEnabled && _totsHasData('max'),
+          percent: _s.totsMaxPercent,
+          percentController: _totsMaxPercentCtl,
+          onPercent: (value) => setState(
+            () => _s = _s.copyWith(totsMaxPercent: value),
+          ),
+          children: [
+            MaxBindingActions(
+              onEnabled: (value) => _setTotsProviderEnabled('max', value),
+              onChanged: () {
+                setState(() {});
+                // Привязка только что появилась — сразу включаем провайдер.
+                if (maxBinding.bound && !_s.totsMaxEnabled) {
+                  _setTotsProviderEnabled('max', true);
+                }
+              },
+            ),
+            if (forRouter)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  'Для роутера сохраните max-binding.json в каталог данных LaLune.',
+                  style: TextStyle(fontSize: 11.5, height: 1.4),
+                ),
+              ),
+          ],
         ),
         _totsProviderFrame(
           provider: 'cups', title: 'Cups', enabled: _s.totsCupsEnabled,

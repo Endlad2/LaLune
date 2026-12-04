@@ -157,8 +157,10 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
             "totsMailDocsEnabled", "totsCupsEnabled", "totsWbChatEnabled",
+            "totsMaxEnabled",
             "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
             "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
+            "totsMaxPercent",
             "totsVkAuthMode", "totsVkCallLinks",
             "totsJazzRoomName", "totsJazzRandomName",
             "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
@@ -294,6 +296,9 @@ pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
     if cfg.provider == "wb-chat" && cfg.provider_data.get("client_user_id").is_some() {
         cfg.provider_data = serde_json::json!({"wb-chat": cfg.provider_data});
     }
+    if cfg.provider == "max" && cfg.provider_data.get("access_token").is_some() {
+        cfg.provider_data = serde_json::json!({"max": cfg.provider_data});
+    }
     Ok(cfg)
 }
 
@@ -385,6 +390,55 @@ fn validate_jazz_worker_capacity(data: &Value, requested_workers: usize) -> Resu
     Ok(())
 }
 
+/// Path of the reusable MAX binding written by `tots-client --max_connect`.
+pub fn max_binding_path() -> Result<std::path::PathBuf> {
+    Ok(crate::state::app_dir()?.join("max-binding.json"))
+}
+
+/// `provider_data.max` for the current binding, or `None` when nothing is bound.
+///
+/// Only the values the ToTS provider needs are forwarded: the group address is
+/// kept for display, and the account session stays inside the LaLune data
+/// directory with 0600 permissions.
+pub fn max_binding() -> Result<Option<Value>> {
+    let path = max_binding_path()?;
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(anyhow!("cannot read {}: {error}", path.display())),
+    };
+    let value: Value = serde_json::from_slice(&raw)
+        .map_err(|_| anyhow!("MAX binding file is not valid JSON"))?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let group = text("group_id").or_else(|| {
+        text("group_url").and_then(|url| {
+            url.trim_end_matches('/')
+                .strip_prefix("https://web.max.ru/")
+                .map(str::to_owned)
+        })
+    });
+    let group = group.ok_or_else(|| anyhow!("MAX binding has no group"))?;
+    let digits = group.strip_prefix('-').unwrap_or("");
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(anyhow!("MAX binding group must look like -80425095163241"));
+    }
+    let access_token = text("access_token").ok_or_else(|| anyhow!("MAX binding has no session"))?;
+    let device_id = text("device_id").ok_or_else(|| anyhow!("MAX binding has no device id"))?;
+    Ok(Some(serde_json::json!({
+        "group_id": format!("-{digits}"),
+        "access_token": access_token,
+        "device_id": device_id,
+        "user_agent": value.get("user_agent").cloned().unwrap_or(Value::Null),
+    })))
+}
+
 fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<String>> {
     // Always decode the URI and pass explicit flags. Intentionally never use --config.
     let parsed = parse_tots_uri(&config.raw_link)?;
@@ -397,6 +451,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("mail-docs", settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_enabled),
         ("wb-chat", settings.tots_wb_chat_enabled),
+        ("max", settings.tots_max_enabled),
     ];
     for (name, is_enabled) in enabled {
         if !is_enabled { provider_data.remove(name); }
@@ -423,6 +478,18 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
             if let Some(value) = parse_json_object(raw) { provider_data.insert(name.into(), value); }
         }
     }
+    if settings.tots_max_enabled {
+        // MAX needs an account+group binding produced by `tots-client --max_connect`
+        // (desktop) or by the LaLune WebView (phones). The session is stored once
+        // and reused, so starting the tunnel never asks for the login again.
+        let binding = max_binding()?.ok_or_else(|| anyhow!(
+            "MAX не привязан: нажмите «Привязать» в настройках ToTS"
+        ))?;
+        provider_data.insert("max".into(), binding);
+    } else {
+        provider_data.remove("max");
+    }
+
     if settings.tots_jazz_enabled {
         if let Some(jazz) = provider_data.get_mut("jazz") {
             validate_jazz_worker_capacity(jazz, settings.tots_workers.clamp(1, 256) as usize)?;
@@ -438,7 +505,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat"].into_iter()
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat", "max"].into_iter()
             .find(|name| provider_data.contains_key(*name)).unwrap_or("vk").to_string()
     };
 
@@ -450,6 +517,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, has("ya-docs")),
         ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, has("mail-docs")),
         ("wb-chat", settings.tots_wb_chat_enabled, settings.tots_wb_chat_percent, provider_data.contains_key("wb-chat")),
+        ("max", settings.tots_max_enabled, settings.tots_max_percent, provider_data.contains_key("max")),
         ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, has("cups")),
     ]);
 
