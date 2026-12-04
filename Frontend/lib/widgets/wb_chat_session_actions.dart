@@ -130,7 +130,8 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
         ),
       if (_account == null)
         const Text(
-          'Если у вас есть файл .wb-session из ToTS, нажмите «Импорт сессии».',
+          'Вход в браузере не привязывает аккаунт к LaLune. '
+          'Чтобы подключить аккаунт, импортируйте файл .wb-session из ToTS.',
         ),
       if (widget.forRouter)
         const Text(

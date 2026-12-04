@@ -135,6 +135,32 @@ func launchPlaywright(target string, installOnly bool) error {
 		fmt.Fprintln(os.Stderr, "ВБ Чат не загрузился:", err)
 	}
 
+	if target == wbChatURL {
+		go openPrivacyAfterLogin(
+			func() error {
+				// This is an ordinary signed-in navigation label, not account data.
+				return page.GetByText("Все чаты", playwright.PageGetByTextOptions{
+					Exact: playwright.Bool(true),
+				}).First().WaitFor(playwright.LocatorWaitForOptions{
+					State:   playwright.WaitForSelectorStateVisible,
+					Timeout: playwright.Float(15 * 60 * 1000),
+				})
+			},
+			page.URL,
+			func(url string) {
+				if ctx.Err() != nil || page.IsClosed() {
+					return
+				}
+				if _, err := page.Goto(url, playwright.PageGotoOptions{
+					Timeout:   playwright.Float(30000),
+					WaitUntil: playwright.WaitUntilStateCommit,
+				}); err != nil && !page.IsClosed() {
+					fmt.Fprintln(os.Stderr, "Не удалось открыть настройки конфиденциальности ВБ Чата")
+				}
+			},
+		)
+	}
+
 	select {
 	case <-closed:
 	case <-ctx.Done():
