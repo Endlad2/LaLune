@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -13,6 +14,62 @@ import 'package:url_launcher/url_launcher.dart';
 
 const _fileName = 'session.wb-session';
 const _maxSessionSize = 32 * 1024;
+const _wbChatReadyMarker = 'LALUNE_WB_CHAT_READY';
+Future<bool>? _desktopWbChatReady;
+
+Future<bool> _startDesktopWbChat(String path) {
+  final running = _desktopWbChatReady;
+  if (running != null) return running;
+  final ready = Completer<bool>();
+  final result = ready.future;
+  _desktopWbChatReady = result;
+
+  void clear() {
+    if (identical(_desktopWbChatReady, result)) _desktopWbChatReady = null;
+  }
+
+  unawaited(() async {
+    try {
+      final child = await Process.start(path, const <String>[]);
+      final timeout = Timer(const Duration(minutes: 8), () {
+        if (ready.isCompleted) return;
+        ready.completeError(
+          const FileSystemException('Playwright startup timed out'),
+        );
+        child.kill();
+      });
+      // Keep reading both pipes after the ready signal so installation or
+      // driver output cannot block the helper process.
+      unawaited(child.stderr.drain<void>());
+      child.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen(
+            (line) {
+              if (line == _wbChatReadyMarker && !ready.isCompleted) {
+                timeout.cancel();
+                ready.complete(true);
+              }
+            },
+            onDone: () {
+              timeout.cancel();
+              if (!ready.isCompleted) {
+                ready.completeError(
+                  const FileSystemException('Playwright could not open Chromium'),
+                );
+              }
+            },
+          );
+      await child.exitCode;
+    } catch (error, stack) {
+      if (!ready.isCompleted) ready.completeError(error, stack);
+    } finally {
+      clear();
+    }
+  }());
+  return result;
+}
+
 
 Future<File> _sessionFile() async {
   final String directory;
@@ -101,9 +158,7 @@ Future<bool> openWbChatLogin() async {
       'macos' => '${bundle.parent.path}/Resources/lalune-wb-chat-login',
       _ => '${bundle.path}/lalune-wb-chat-login',
     };
-    final result = await Process.run(path, const <String>[]);
-    if (result.exitCode != 0) throw const FileSystemException();
-    return true;
+    return _startDesktopWbChat(path);
   }
   if (!await launchUrl(
     Uri.https('chat.wb.ru'),

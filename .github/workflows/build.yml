@@ -900,7 +900,7 @@ jobs:
           go-version: "1.22"
           cache-dependency-path: |
             Core/TokenFetcher/go.sum
-            Core/WbChatLogin/go.mod
+            Core/WbChatLogin/go.sum
 
       - name: Go vet and tests
         working-directory: Core/TokenFetcher

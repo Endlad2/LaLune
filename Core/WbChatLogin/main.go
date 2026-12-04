@@ -12,14 +12,16 @@ import (
 )
 
 const wbChatURL = "https://chat.wb.ru/"
+const readyMarker = "LALUNE_WB_CHAT_READY"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr, openBrowser))
+	os.Exit(run(os.Args[1:], os.Stderr, launchPlaywright))
 }
 
-func run(args []string, out io.Writer, open func(string) error) int {
+func run(args []string, out io.Writer, open func(string, bool) error) int {
 	flags := flag.NewFlagSet("lalune-wb-chat-login", flag.ContinueOnError)
 	flags.SetOutput(out)
+	installOnly := flags.Bool("install-browser", false, "проверить и при необходимости установить Chromium без открытия окна")
 	privacy := flags.String("privacy-url", "", "подтверждённая HTTPS-ссылка на настройки ВБ Чата")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -27,8 +29,8 @@ func run(args []string, out io.Writer, open func(string) error) int {
 		}
 		return 2
 	}
-	if flags.NArg() != 0 {
-		fmt.Fprintln(out, "Неожиданные позиционные аргументы.")
+	if flags.NArg() != 0 || (*installOnly && *privacy != "") {
+		fmt.Fprintln(out, "Несовместимые или неожиданные аргументы.")
 		return 2
 	}
 	target := wbChatURL
@@ -41,8 +43,8 @@ func run(args []string, out io.Writer, open func(string) error) int {
 		}
 		target = u.String()
 	}
-	if err := open(target); err != nil {
-		fmt.Fprintf(out, "Не удалось открыть ВБ Чат в браузере: %v\n", err)
+	if err := open(target, *installOnly); err != nil {
+		fmt.Fprintf(out, "Playwright для ВБ Чата: %v\n", err)
 		return 1
 	}
 	return 0

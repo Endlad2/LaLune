@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../utils/wb_chat_session.dart';
@@ -17,6 +18,7 @@ class WbChatSessionActions extends StatefulWidget {
 class _WbChatSessionActionsState extends State<WbChatSessionActions> {
   String? _account;
   bool _busy = false;
+  bool _openingLogin = false;
 
   @override
   void initState() {
@@ -37,9 +39,13 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
   Future<void> _run(
     Future<bool> Function() action, {
     String? success,
+    bool openingLogin = false,
     required String error,
   }) async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _openingLogin = openingLogin;
+    });
     try {
       if (await action()) {
         await _refresh();
@@ -52,7 +58,12 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
     } catch (_) {
       if (mounted) Toast.show(context, error, isError: true);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _openingLogin = false;
+        });
+      }
     }
   }
 
@@ -71,6 +82,7 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
                     ? null
                     : () => _run(
                       openWbChatLogin,
+                      openingLogin: true,
                       error: 'Не удалось открыть окно входа в ВБ Чат.',
                     ),
             icon: const Icon(Icons.login),
@@ -107,6 +119,15 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
         label: const Text('Импорт сессии'),
       ),
       if (_busy) const LinearProgressIndicator(),
+      if (_openingLogin &&
+          const {
+            TargetPlatform.linux,
+            TargetPlatform.windows,
+            TargetPlatform.macOS,
+          }.contains(defaultTargetPlatform))
+        const Text(
+          'Открываю Chromium. При первом запуске Playwright скачает браузер.',
+        ),
       if (_account == null)
         const Text(
           'Если у вас есть файл .wb-session из ToTS, нажмите «Импорт сессии».',
