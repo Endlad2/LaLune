@@ -108,7 +108,9 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
       ),
       if (_busy) const LinearProgressIndicator(),
       if (_account == null)
-        const Text('Можно импортировать файл .wb-session из ToTS.'),
+        const Text(
+          'Если у вас есть файл .wb-session из ToTS, нажмите «Импорт сессии».',
+        ),
       if (widget.forRouter)
         const Text(
           'Для подключения с роутера сохраните session.wb-session '

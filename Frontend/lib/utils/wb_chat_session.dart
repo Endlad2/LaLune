@@ -97,11 +97,11 @@ Future<bool> openWbChatLogin() async {
   if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
     final bundle = File(Platform.resolvedExecutable).parent;
     final path = switch (Platform.operatingSystem) {
-      'windows' => '${bundle.path}/lalune-web-login.exe',
-      'macos' => '${bundle.parent.path}/Resources/lalune-web-login',
-      _ => '${bundle.path}/lalune-web-login',
+      'windows' => '${bundle.path}/lalune-wb-chat-login.exe',
+      'macos' => '${bundle.parent.path}/Resources/lalune-wb-chat-login',
+      _ => '${bundle.path}/lalune-wb-chat-login',
     };
-    final result = await Process.run(path, ['--wb-chat', '--timeout', '15m']);
+    final result = await Process.run(path, const <String>[]);
     if (result.exitCode != 0) throw const FileSystemException();
     return true;
   }

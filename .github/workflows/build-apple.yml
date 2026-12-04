@@ -473,18 +473,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
-          cache-dependency-path: Core/TokenFetcher/go.sum
+          cache-dependency-path: Core/WbChatLogin/go.mod
 
-      - name: Build universal desktop login helper
-        working-directory: Core/TokenFetcher
+      - name: Build universal WB Chat login helper
+        working-directory: Core/WbChatLogin
         run: |
           set -euo pipefail
           for arch in amd64 arm64; do
             GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
-              -ldflags "-s -w" -o "../../dist-macos/web-login-$arch" .
+              -ldflags "-s -w" -o "../../dist-macos/wb-chat-login-$arch" .
           done
-          lipo -create -output ../../dist-macos/lalune-web-login \
-            ../../dist-macos/web-login-amd64 ../../dist-macos/web-login-arm64
+          lipo -create -output ../../dist-macos/lalune-wb-chat-login \
+            ../../dist-macos/wb-chat-login-amd64 ../../dist-macos/wb-chat-login-arm64
 
       - name: Copy shared assets
         run: |
@@ -520,12 +520,12 @@ jobs:
           set -euo pipefail
           APP="Frontend/build/macos/Build/Products/Release/lalune.app"
           cp dist-macos/lalune-backend "$APP/Contents/Resources/lalune-backend"
-          cp dist-macos/lalune-web-login "$APP/Contents/Resources/lalune-web-login"
-          chmod +x "$APP/Contents/Resources/lalune-backend" "$APP/Contents/Resources/lalune-web-login"
+          cp dist-macos/lalune-wb-chat-login "$APP/Contents/Resources/lalune-wb-chat-login"
+          chmod +x "$APP/Contents/Resources/lalune-backend" "$APP/Contents/Resources/lalune-wb-chat-login"
           bash scripts/bundle-macos-cores.sh "$APP/Contents/Resources/cores" \
             tots-source/target/aarch64-apple-darwin/release/tots-client "$TOTS_REVISION"
           codesign --force --sign - "$APP/Contents/Resources/lalune-backend"
-          codesign --force --sign - "$APP/Contents/Resources/lalune-web-login"
+          codesign --force --sign - "$APP/Contents/Resources/lalune-wb-chat-login"
           codesign --force --deep --preserve-metadata=entitlements --sign - "$APP"
           codesign --verify --deep --strict "$APP"
           mkdir -p Output dist-macos/dmg-root
@@ -553,7 +553,8 @@ jobs:
           MOUNTED=1
           APP="$MOUNT/LaLune.app"
           codesign --verify --deep --strict "$APP"
-          "$APP/Contents/Resources/lalune-web-login" --help | grep -q -- --wb-chat
+          test -x "$APP/Contents/Resources/lalune-wb-chat-login"
+          codesign --verify --strict "$APP/Contents/Resources/lalune-wb-chat-login"
           CORES="$APP/Contents/Resources/cores"
           for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
             test -s "$CORES/$core" && test -x "$CORES/$core" || exit 1

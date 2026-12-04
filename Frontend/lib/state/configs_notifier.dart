@@ -85,6 +85,7 @@ class ConfigsNotifier extends StateNotifier<ConfigsState> {
 
   bool _reloadAgain = false;
   int _selectionRevision = 0;
+  Future<void>? _selectionWrite;
   Timer? _retryTimer;
   int _retryAttempt = 0;
   static const List<int> _retryDelaysSec = [1, 2, 4, 8, 10];
@@ -147,37 +148,34 @@ class ConfigsNotifier extends StateNotifier<ConfigsState> {
           .map((e) => ConfigItem.fromJson(e as Map<String, dynamic>))
           .toList();
 
+      // A reload can start just after a click but before its PUT finishes.
+      // Do not fetch a backend selection older than that pending write.
+      final pendingSelection = _selectionWrite;
+      if (pendingSelection != null) await pendingSelection;
+      if (!mounted) return;
+
       int? persistedSelectedId;
+      bool selectionRead = false;
       try {
         final selected = await api.getJson('/configs/selected');
         final rawId = selected['id'];
         persistedSelectedId = rawId is num
             ? rawId.toInt()
             : int.tryParse(rawId?.toString() ?? '');
+        selectionRead = true;
       } catch (_) {
         // Older router backends may not expose selected config state.
       }
 
-      // The backend is the source of truth for the selected profile. The
-      // in-memory Riverpod value can be stale after another page changes the
-      // selection while this page remains mounted (PageView keeps pages alive).
-      // Prefer the persisted backend selection whenever it still exists.
-      final persistedExists = persistedSelectedId != null &&
-          items.any((c) => c.id == persistedSelectedId);
-      final currentExists = state.selectedId != null &&
-          items.any((c) => c.id == state.selectedId);
       final selectionChangedDuringReload =
           _selectionRevision != selectionRevisionAtStart;
-      final int? newSelected = selectionChangedDuringReload && currentExists
+      // A successful empty response is an explicit lack of selection.
+      // Keep local state if an older backend does not expose this endpoint,
+      // or if the user changed the selection after this reload began.
+      final candidate = selectionChangedDuringReload || !selectionRead
           ? state.selectedId
-          : (persistedExists
-              ? persistedSelectedId
-              : (currentExists
-                  ? state.selectedId
-                  : (items.isNotEmpty ? items.first.id : null)));
-      if (newSelected != null && newSelected != persistedSelectedId) {
-        await _selectOnBackend(newSelected);
-      }
+          : persistedSelectedId;
+      final newSelected = items.any((c) => c.id == candidate) ? candidate : null;
 
       state = state.copyWith(
         items: items,
@@ -199,10 +197,25 @@ class ConfigsNotifier extends StateNotifier<ConfigsState> {
     }
   }
 
-  Future<void> select(int id) async {
+  Future<void> select(int? id) async {
+    if (state.selectedId == id) return;
     _selectionRevision++;
-    state = state.copyWith(selectedId: id);
-    await _selectOnBackend(id);
+    state = state.copyWith(selectedId: id, clearSelected: id == null);
+    final api = _ref.read(apiClientProvider);
+    final targetBase = api.baseUrl;
+    final previous = _selectionWrite;
+    final pending = () async {
+      if (previous != null) await previous;
+      // Preserve click order and never write an old selection to a new host.
+      if (!mounted || api.baseUrl != targetBase) return;
+      await _selectOnBackend(id);
+    }();
+    _selectionWrite = pending;
+    try {
+      await pending;
+    } finally {
+      if (identical(_selectionWrite, pending)) _selectionWrite = null;
+    }
   }
 
   Future<void> _selectOnBackend(int? id) async {
@@ -239,7 +252,7 @@ class ConfigsNotifier extends StateNotifier<ConfigsState> {
     try {
       await api.deleteJson('/configs/$id');
       if (state.selectedId == id) {
-        await _selectOnBackend(null);
+        await select(null);
       }
       await reload();
       return true;

@@ -306,20 +306,24 @@ def build_frontend(target_os: str) -> Path:
     # ── Гарантируем имя бинарника LaLune[.exe] ───────────────
     if target_os != "macos":
         rename_to_laLune(result_dir, target_os)
-    bundle_web_login(result_dir, target_os)
+    bundle_wb_chat_login(result_dir, target_os)
     return result_dir
 
-def bundle_web_login(result_dir: Path, target_os: str) -> None:
+def bundle_wb_chat_login(result_dir: Path, target_os: str) -> None:
     suffix = ".exe" if target_os == "windows" else ""
     directory = result_dir / "Contents" / "Resources" if target_os == "macos" else result_dir
-    destination = directory / f"lalune-web-login{suffix}"
-    asset = BACKEND_DESKTOP / "assets" / f"token-fetcher-{target_os}-amd64{suffix}.gz"
-    if os.environ.get("GITHUB_ACTIONS") == "true" and asset.is_file():
+    destination = directory / f"lalune-wb-chat-login{suffix}"
+    asset = BACKEND_DESKTOP / "assets" / f"wb-chat-login-{target_os}-amd64{suffix}.gz"
+    if os.environ.get("GITHUB_ACTIONS") == "true" and target_os in {"linux", "windows"}:
+        if not asset.is_file():
+            die(f"missing prebuilt WB Chat login helper: {asset}")
         with gzip.open(asset, "rb") as source, destination.open("wb") as target:
             shutil.copyfileobj(source, target)
     else:
         run(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", str(destination), "."],
-            cwd=ROOT / "Core" / "TokenFetcher", label="build desktop login helper")
+            cwd=ROOT / "Core" / "WbChatLogin", label="build WB Chat login helper")
+    if not destination.is_file() or destination.stat().st_size == 0:
+        die(f"missing or empty WB Chat login helper: {destination}")
     destination.chmod(0o755)
 
 def rename_to_laLune(result_dir: Path, target_os: str) -> None:

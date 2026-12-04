@@ -103,7 +103,7 @@ jobs:
         with:
           ref: ${{ needs.prepare-version.outputs.build_ref }}
 
-      - name: Fetch embedded VK token fetcher
+      - name: Fetch VK token fetcher and WB login helper
         uses: actions/download-artifact@v4
         with:
           name: TokenFetcher-Assets
@@ -179,7 +179,7 @@ jobs:
         with:
           ref: ${{ needs.prepare-version.outputs.build_ref }}
 
-      - name: Fetch embedded VK token fetcher
+      - name: Fetch VK token fetcher and WB login helper
         uses: actions/download-artifact@v4
         with:
           name: TokenFetcher-Assets
@@ -898,7 +898,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
-          cache-dependency-path: Core/TokenFetcher/go.sum
+          cache-dependency-path: |
+            Core/TokenFetcher/go.sum
+            Core/WbChatLogin/go.mod
 
       - name: Go vet and tests
         working-directory: Core/TokenFetcher
@@ -913,12 +915,33 @@ jobs:
           set -euo pipefail
           sh build.sh
 
+      - name: Test and build standalone WB Chat login
+        working-directory: Core/WbChatLogin
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test ./...
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          assets="$GITHUB_WORKSPACE/Backend/Desktop/assets"
+          mkdir -p "$assets"
+          for os in linux windows; do
+            suffix=
+            if [ "$os" = windows ]; then suffix=.exe; fi
+            name="wb-chat-login-$os-amd64$suffix"
+            GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+              -ldflags "-s -w" -o "$temp/$name" .
+            gzip -n -c "$temp/$name" > "$assets/$name.gz"
+          done
+
       - name: Verify embedded assets
         run: |
           set -euo pipefail
           for asset in \
             Backend/Desktop/assets/token-fetcher-linux-amd64.gz \
-            Backend/Desktop/assets/token-fetcher-windows-amd64.exe.gz; do
+            Backend/Desktop/assets/token-fetcher-windows-amd64.exe.gz \
+            Backend/Desktop/assets/wb-chat-login-linux-amd64.gz \
+            Backend/Desktop/assets/wb-chat-login-windows-amd64.exe.gz; do
             [ -s "$asset" ] || { echo "::error::$asset missing"; exit 1; }
             ls -la "$asset"
           done
@@ -1052,6 +1075,14 @@ jobs:
           import hashlib, zipfile
           from pathlib import Path
           root = Path("release/assets")
+          for platform, helper in [
+              ("Linux", "lalune-wb-chat-login"),
+              ("Windows", "lalune-wb-chat-login.exe"),
+          ]:
+              with zipfile.ZipFile(root / f"LaLune-{platform}.zip") as archive:
+                  entry = archive.getinfo(helper)
+                  if not entry.file_size or (platform == "Linux" and not (entry.external_attr >> 16) & 0o111):
+                      raise SystemExit(f"Empty or non-executable WB login helper in {platform} bundle")
           installer_zip = root / "Installer-Windows.zip"
           with zipfile.ZipFile(installer_zip) as archive:
               names = archive.namelist()
@@ -1062,6 +1093,8 @@ jobs:
               marker = b"csqtt-219.exe"
               if marker not in data:
                   raise SystemExit("Installer EXE does not embed csqtt-219.exe; refusing to publish stale/broken installer")
+              if b"lalune-wb-chat-login.exe" not in data:
+                  raise SystemExit("Installer EXE does not embed the WB login helper")
               print(f"Verified installer: {exe_names[0]}, {len(data)} bytes, sha256={hashlib.sha256(data).hexdigest()}")
           for path in sorted(root.iterdir()):
               print(f"{path.name}: {path.stat().st_size} bytes, sha256={hashlib.sha256(path.read_bytes()).hexdigest()}")

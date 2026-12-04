@@ -180,6 +180,11 @@ main() {
     [ -z "$launcher" ] && launcher="$(find "$APP_DIR" -maxdepth 2 -type f -name 'lalune' -exec test -x {} \; -print -quit || true)"
     [ -z "$launcher" ] && { fail "LaLune не найден"; exit 1; }
     chmod +x "$launcher"
+    local wb_login
+    wb_login="$(dirname "$launcher")/lalune-wb-chat-login"
+    if [ -f "$wb_login" ]; then
+        chmod +x "$wb_login"
+    fi
 
     step "Распаковываю Backend-Linux.zip"
     unzip_overwrite "$backend_zip" "$APPDATA_DIR"

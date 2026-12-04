@@ -446,7 +446,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
         (activeConfig?.isTots == true || vpn.rxBytes > 0 || vpn.txBytes > 0 ||
             vpn.rxRate > 0 || vpn.txRate > 0);
 
-    return Stack(
+    final content = Stack(
       children: [
         Center(
           child: SingleChildScrollView(
@@ -661,6 +661,15 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
           ),
         ),
       ],
+    );
+    // Child controls win taps; the remaining page acts as the background.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: configsState.selectedId == null
+          ? null
+          : () => ref.read(configsProvider.notifier).select(null),
+      child: content,
     );
   }
 }

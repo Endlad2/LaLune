@@ -115,7 +115,7 @@ void main() {
     expect(container.read(configsProvider).selectedId, 7);
   });
 
-  test('selects and persists the first profile if saved selection is missing',
+  test('preserves an explicitly empty backend selection',
       () async {
     final requests = <http.Request>[];
     final client = MockClient((request) async {
@@ -131,10 +131,6 @@ void main() {
       if (request.url.path == '/configs/selected' && request.method == 'GET') {
         return http.Response('{}', 200);
       }
-      if (request.url.path == '/configs/selected' && request.method == 'PUT') {
-        expect(jsonDecode(request.body), {'id': 4});
-        return http.Response('{"ok":true}', 200);
-      }
       return http.Response('{"error":"unexpected request"}', 404);
     });
     final container = ProviderContainer(overrides: [
@@ -145,15 +141,62 @@ void main() {
 
     await container.read(configsProvider.notifier).reload();
 
-    expect(container.read(configsProvider).selectedId, 4);
+    expect(container.read(configsProvider).selectedId, isNull);
     expect(
       requests.map((request) => '${request.method} ${request.url.path}'),
       [
         'GET /configs',
         'GET /configs/selected',
-        'PUT /configs/selected',
       ],
     );
+  });
+
+  test('reload waits for an in-flight clear without removing configurations',
+      () async {
+    int? selected = 4;
+    var selectedReads = 0;
+    final clearStarted = Completer<void>();
+    final allowClear = Completer<void>();
+    final client = MockClient((request) async {
+      if (request.url.path == '/configs') {
+        return http.Response('[{"id":4,"protocol":"CSQTT"}]', 200);
+      }
+      if (request.url.path == '/configs/selected' && request.method == 'GET') {
+        selectedReads++;
+        return http.Response(
+          jsonEncode({if (selected != null) 'id': selected}),
+          200,
+        );
+      }
+      if (request.url.path == '/configs/selected' && request.method == 'PUT') {
+        expect(jsonDecode(request.body), isEmpty);
+        clearStarted.complete();
+        await allowClear.future;
+        selected = null;
+        return http.Response('{"ok":true}', 200);
+      }
+      return http.Response('{"error":"unexpected request"}', 404);
+    });
+    final container = ProviderContainer(overrides: [
+      apiClientProvider.overrideWithValue(ApiClient(httpClient: client)),
+    ]);
+    addTearDown(container.dispose);
+    addTearDown(client.close);
+
+    final notifier = container.read(configsProvider.notifier);
+    await notifier.reload();
+    expect(container.read(configsProvider).selectedId, 4);
+    final clear = notifier.select(null);
+    await clearStarted.future;
+    expect(container.read(configsProvider).selectedId, isNull);
+    final reload = notifier.reload();
+    await Future<void>.delayed(Duration.zero);
+    expect(selectedReads, 1);
+    allowClear.complete();
+    await Future.wait([clear, reload]);
+    expect(selected, isNull);
+    expect(container.read(configsProvider).selectedId, isNull);
+    expect(container.read(configsProvider).items.single.id, 4);
   });
 
   test('treats a persisted profile as added if the response is lost', () async {

@@ -445,51 +445,66 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final isOpenWrt =
         routerState.activeRouter?.platform.toLowerCase() == 'openwrt';
 
+    final hasConfig = ref.watch(
+      configsProvider.select((state) => state.selected != null),
+    );
     final items = <WidgetBuilder>[
-      (_) => _sectionTitle('Основные настройки'),
-      (_) => GlassCard(child: _buildMainBlock(isOpenWrt: isOpenWrt)),
-      (_) => const SizedBox(height: 18),
-      if (!_isTots) ...[
-        (_) => _sectionTitle('Авторизация'),
-        (_) => _buildAuthBlock(vk),
+      if (!hasConfig) ...[
+        (_) => _sectionTitle('Аккаунт ВКонтакте'),
+        (_) => GlassCard(
+              child: vk.hasToken
+                  ? _buildTokenActiveBadge()
+                  : _buildLoginButton(vk),
+            ),
         (_) => const SizedBox(height: 18),
-      ],
-      if (!_isTots && defaultTargetPlatform == TargetPlatform.iOS) ...[
-        (_) => _sectionTitle('ВБ Чат для ToTS'),
-        (_) => const GlassCard(child: WbChatSessionActions()),
+        (_) => _sectionTitle('Аккаунт ВБ Чата'),
+        (_) => GlassCard(child: WbChatSessionActions(forRouter: isOpenWrt)),
+      ] else ...[
+        (_) => _sectionTitle('Основные настройки'),
+        (_) => GlassCard(child: _buildMainBlock(isOpenWrt: isOpenWrt)),
         (_) => const SizedBox(height: 18),
-      ],
-      (_) => _sectionTitle('Маршрутизация VPN'),
-      (_) => GlassCard(child: _buildRoutingBlock()),
-      (_) => const SizedBox(height: 18),
-      (_) => _sectionTitle(
-          _isTots
-              ? 'Настройки ToTS'
-              : (_isWdtt ? 'Настройки WDTToR' : 'Продвинутые настройки')),
-      (_) => _isTots
-          ? GlassCard(child: _buildTotsBlock(vk, forRouter: isOpenWrt))
-          : (_isWdtt
-              ? GlassCard(child: _buildWdttBlock(vk))
-              : GlassCard(child: _buildCsqttAdvancedBlock())),
-      (_) => const SizedBox(height: 18),
-      if (_isAndroid && routerState.activeRouter == null) ...[
-        (_) => _sectionTitle('Продвинутые настройки Android'),
-        (_) => GlassCard(child: _buildAndroidAdvancedBlock()),
+        if (!_isTots) ...[
+          (_) => _sectionTitle('Авторизация'),
+          (_) => _buildAuthBlock(vk),
+          (_) => const SizedBox(height: 18),
+        ],
+        if (!_isTots && defaultTargetPlatform == TargetPlatform.iOS) ...[
+          (_) => _sectionTitle('ВБ Чат для ToTS'),
+          (_) => const GlassCard(child: WbChatSessionActions()),
+          (_) => const SizedBox(height: 18),
+        ],
+        (_) => _sectionTitle('Маршрутизация VPN'),
+        (_) => GlassCard(child: _buildRoutingBlock()),
         (_) => const SizedBox(height: 18),
+        (_) => _sectionTitle(
+            _isTots
+                ? 'Настройки ToTS'
+                : (_isWdtt ? 'Настройки WDTToR' : 'Продвинутые настройки')),
+        (_) => _isTots
+            ? GlassCard(child: _buildTotsBlock(vk, forRouter: isOpenWrt))
+            : (_isWdtt
+                ? GlassCard(child: _buildWdttBlock(vk))
+                : GlassCard(child: _buildCsqttAdvancedBlock())),
+        (_) => const SizedBox(height: 18),
+        if (_isAndroid && routerState.activeRouter == null) ...[
+          (_) => _sectionTitle('Продвинутые настройки Android'),
+          (_) => GlassCard(child: _buildAndroidAdvancedBlock()),
+          (_) => const SizedBox(height: 18),
+        ],
+        (_) => _sectionTitle('Экспериментальное'),
+        (_) => GlassCard(child: _buildExperimentalBlock(routerState: routerState)),
+        (_) => const SizedBox(height: 22),
+        (_) => ElevatedButton(
+            onPressed: _busy ? null : _save,
+            child: Text(_busy ? 'Сохранение...' : 'Сохранить настройки')),
       ],
-      (_) => _sectionTitle('Экспериментальное'),
-      (_) => GlassCard(child: _buildExperimentalBlock(routerState: routerState)),
-      (_) => const SizedBox(height: 22),
-      (_) => ElevatedButton(
-          onPressed: _busy ? null : _save,
-          child: Text(_busy ? 'Сохранение...' : 'Сохранить настройки')),
     ];
 
     // The settings cards do not overlap, so Flutter can reuse the same
     // backdrop blur without changing the glass effect on individual cards.
     return BackdropGroup(
       child: ListView.builder(
-        key: const PageStorageKey('settings-page'),
+        key: PageStorageKey(hasConfig ? 'settings-page' : 'account-settings'),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
         itemCount: items.length,
         itemBuilder: (context, index) => Center(

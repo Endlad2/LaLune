@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:lalune/api/api_client.dart';
 import 'package:lalune/models/settings.dart';
 import 'package:lalune/pages/settings_page.dart';
+import 'package:lalune/state/configs_notifier.dart';
 import 'package:lalune/state/providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,7 +26,8 @@ void main() {
         return http.Response(
           switch (request.url.path) {
             '/settings' => jsonEncode(Settings().toJson()),
-            '/configs' => '[]',
+            '/configs' => '[{"id":7,"protocol":"CSQTT"}]',
+            '/configs/selected' when request.method == 'GET' => '{"id":7}',
             '/vk/token/state' => '{"hasToken":false}',
             _ => '{}',
           },
@@ -60,6 +62,20 @@ void main() {
             scrollable: list);
         expect(sleep, findsNothing);
       }
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SettingsPage)),
+        listen: false,
+      );
+      await container.read(configsProvider.notifier).select(null);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Аккаунт ВКонтакте'), findsOneWidget);
+      expect(find.text('Аккаунт ВБ Чата'), findsOneWidget);
+      expect(find.text('Войти в аккаунт ВБ'), findsOneWidget);
+      expect(login, findsOneWidget);
+      expect(hashes, findsNothing);
+      expect(find.text('Основные настройки'), findsNothing);
+      expect(find.text('Сохранить настройки'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant({platform}));
   }
