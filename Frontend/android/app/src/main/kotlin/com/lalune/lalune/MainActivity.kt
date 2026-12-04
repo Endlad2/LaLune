@@ -17,7 +17,6 @@ package com.lalune.lalune
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
@@ -313,7 +312,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private var maxBindingDialog: AlertDialog? = null
+    private var maxBindingDialog: Dialog? = null
 
     private val maxTurnBridge by lazy { MaxTurnBridge(this) }
 
@@ -326,24 +325,56 @@ class MainActivity : FlutterActivity() {
             result.error("max_binding_busy", null, null)
             return
         }
+        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        val ui = dialog.context
+        fun dp(value: Int): Int = (value * ui.resources.displayMetrics.density + 0.5f).toInt()
         val webView = try {
-            WebView(this)
+            WebView(ui)
         } catch (_: RuntimeException) {
             result.error("max_binding_webview", null, null)
             return
         }
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            useWideViewPort = true
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Войдите в MAX и откройте нужную группу")
-            .setView(webView)
-            .setNegativeButton("Закрыть", null)
-            .create()
+        val toolbar = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.rgb(21, 26, 34))
+            setPaddingRelative(dp(16), dp(4), dp(8), dp(4))
+            addView(TextView(ui).apply {
+                text = "Войдите в MAX и откройте нужную группу"
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(ui, null, android.R.attr.borderlessButtonStyle).apply {
+                text = "Закрыть"
+                setTextColor(Color.WHITE)
+                setOnClickListener { dialog.dismiss() }
+            })
+        }
+        dialog.setContentView(LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(toolbar, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            // Use all space below the toolbar, including after the keyboard appears.
+            addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        })
+        dialog.window?.apply {
+            clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
+        }
         val groupUrl = Regex("https://web\\.max\\.ru/-[0-9]+")
         var selected: String? = null
         webView.webViewClient = object : WebViewClient() {
@@ -381,8 +412,9 @@ class MainActivity : FlutterActivity() {
         dialog.show()
         dialog.window?.setLayout(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            (resources.displayMetrics.heightPixels * 0.90f).toInt(),
+            ViewGroup.LayoutParams.MATCH_PARENT,
         )
+        webView.requestFocus()
         webView.loadUrl("https://web.max.ru/")
     }
 
