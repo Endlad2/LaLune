@@ -1193,6 +1193,9 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         let mut tun_ip: Option<String> = None;
         let mut tun_dns: Option<String> = None;
         let mut tun_mtu: Option<u16> = None;
+        // Адреса TURN-серверов, которые ядро назвало в логе: их трафик нельзя
+        // заворачивать в собственный туннель (см. vpn::parse_turn_hosts).
+        let mut mrtt_turn_hosts: Vec<String> = Vec::new();
         let mut consecutive_active_ticks: i32 = 0;
         let mut tun_started = false;
         let mut previous_logs_cleared = false;
@@ -1236,6 +1239,11 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                                 tun_dns = Some(dns);
                             }
                             if kind_for_watchdog == ProtocolKind::Mrtt {
+                                for host in vpn::parse_turn_hosts(&line) {
+                                    if !mrtt_turn_hosts.iter().any(|known| known == &host) {
+                                        mrtt_turn_hosts.push(host);
+                                    }
+                                }
                                 if let Some((ip, dns, mtu)) = vpn::parse_mrtt_rawconf(line) {
                                     tun_ip = Some(ip);
                                     tun_dns = Some(dns);
@@ -1342,6 +1350,26 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                     mtu,
                     kind_for_watchdog.id()
                 ));
+
+                // MRTT: соединения ядра к TURN-серверам VK/MAX обязаны идти мимо
+                // туннеля. Иначе UDP до TURN попадает в собственный TUN, сервер
+                // пересылает его обратно — соединение «есть», а интернета нет.
+                // Приложение MRTT решает это тем же способом (исключает себя из VPN).
+                if kind_for_watchdog == ProtocolKind::Mrtt && !mrtt_turn_hosts.is_empty() {
+                    let mut routes = state2.vpn.bypass_routes.lock();
+                    for host in &mrtt_turn_hosts {
+                        let prefix = format!("{host}/32");
+                        if !routes.iter().any(|existing| existing == &prefix) {
+                            routes.push(prefix);
+                        }
+                    }
+                    let count = routes.len();
+                    drop(routes);
+                    state2.log(format!(
+                        "[VPN] MRTT: {} TURN host(s) excluded from the tunnel",
+                        count
+                    ));
+                }
 
                 {
                     let _operation = state2.vpn.operation.lock().await;

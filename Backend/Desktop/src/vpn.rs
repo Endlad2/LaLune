@@ -1038,6 +1038,34 @@ fn start_tun_macos(
 // ============================================================
 
 /// MRTT в packet-режиме сообщает выданные сервером параметры TUN:
+/// IPv4-адреса TURN-серверов, названные строкой лога ядра.
+///
+/// Ядро печатает их перед подключением:
+///   `[ГРУППА #1] Креды OK, TURN: [155.212.193.12:19302 155.212.207.29:19302]`
+/// Это единственное место, где панель узнаёт адреса: они выдаются VK/MAX на
+/// каждый звонок и заранее неизвестны. Собственный TUN приложения MRTT их не
+/// заворачивает (Android исключает своё приложение из VPN, `addDisallowedApplication`),
+/// иначе UDP до TURN уходил бы в собственный туннель — петля, при которой
+/// соединение устанавливается, а страницы не грузятся.
+pub fn parse_turn_hosts(line: &str) -> Vec<String> {
+    let Some(start) = line.find("TURN: [") else {
+        return Vec::new();
+    };
+    let rest = &line[start + "TURN: [".len()..];
+    let Some(end) = rest.find(']') else {
+        return Vec::new();
+    };
+    let mut hosts = Vec::new();
+    for entry in rest[..end].split_whitespace() {
+        let host = entry.rsplit_once(':').map(|(h, _)| h).unwrap_or(entry);
+        let host = host.trim_matches(|c| c == '[' || c == ']');
+        if host.parse::<std::net::Ipv4Addr>().is_ok() && !hosts.iter().any(|h| h == host) {
+            hosts.push(host.to_string());
+        }
+    }
+    hosts
+}
+
 /// `MRTT_RAWCONF|<ip>|<dns-csv>|<mtu>`.
 pub fn parse_mrtt_rawconf(line: &str) -> Option<(String, String, u16)> {
     let rest = line.trim().strip_prefix("MRTT_RAWCONF|")?;
@@ -1435,5 +1463,27 @@ mod wdtt_log_tests {
         assert_eq!(metrics.workers_target, 9);
         assert_eq!(metrics.tx_bytes, 1000);
         assert_eq!(metrics.rx_bytes, 2000);
+    }
+}
+
+#[cfg(test)]
+mod mrtt_log_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_turn_hosts_the_core_names() {
+        // Ровно та строка, которую печатает ядро MRTT перед подключением.
+        let line = "2026/12/05 22:18:26.179105 [ГРУППА #1] Креды OK, TURN: [155.212.193.12:19302 155.212.207.29:19302], 9 воркеров";
+        assert_eq!(
+            parse_turn_hosts(line),
+            vec!["155.212.193.12".to_string(), "155.212.207.29".to_string()]
+        );
+    }
+
+    #[test]
+    fn ignores_lines_that_name_no_turn_hosts() {
+        assert!(parse_turn_hosts("[КЛИЕНТ] Режим: packet").is_empty());
+        assert!(parse_turn_hosts("TURN: [").is_empty());
+        assert!(parse_turn_hosts("TURN: [turn.example.com:3478]").is_empty());
     }
 }
