@@ -305,6 +305,7 @@ pub fn parse_mrtt_config(config: &ConfigItem) -> Result<crate::mrtt::MrttLink> {
         listen_port: 9000,
         workers: 9,
         diag_key: String::new(),
+        hashes: config.hashes.clone(),
         server_access: None,
         bindings: None,
         raw_link: raw.to_string(),
@@ -455,7 +456,11 @@ fn build_mrtt_args(
         // Путь к max-turn.json передаётся в MRTT_MAX_TURN_FILE: на Linux ядро
         // работает под отдельным UID и получает подготовленную копию файла.
     } else {
-        let source = if config.hashes.trim().is_empty() {
+        // Хеши из ссылки (их вкладывает панель) важнее общих настроек: конфиг
+        // из бота должен работать сразу после импорта.
+        let source = if !link.hashes.trim().is_empty() {
+            link.hashes.as_str()
+        } else if config.hashes.trim().is_empty() {
             settings.vk_hashes.as_str()
         } else {
             config.hashes.as_str()

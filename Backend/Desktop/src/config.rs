@@ -472,6 +472,8 @@ fn parse_mrtt(link: &str) -> Result<ConfigItem> {
         cfg.peer = parsed.peer.clone();
         cfg.password = parsed.password.clone();
         cfg.name = parsed.name.clone();
+        // Панель вкладывает VK-хеши в ссылку: профиль сразу готов к запуску.
+        cfg.hashes = parsed.hashes.clone();
         cfg.raw_link = parsed.raw_link.clone();
         Ok(cfg)
     }

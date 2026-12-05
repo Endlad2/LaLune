@@ -105,6 +105,12 @@ pub struct MrttLink {
     pub listen_port: u16,
     pub workers: u8,
     pub diag_key: String,
+    /// VK-хеши, вложенные панелью в ссылку (`hashes`), — расширение LaLune.
+    ///
+    /// Формат MRTT их не описывает: собственный клиент берёт хеши из настроек,
+    /// а панель, которая раздаёт конфиги, кладёт их в ссылку. Неизвестное поле
+    /// клиент MRTT просто игнорирует, поэтому ссылка остаётся совместимой.
+    pub hashes: String,
     pub server_access: Option<Value>,
     pub bindings: Option<MrttBindings>,
     pub raw_link: String,
@@ -434,6 +440,18 @@ pub fn parse_link(link: &str) -> Result<MrttLink> {
         .filter(|value| (1..=MAX_BINDING_WORKERS).contains(value))
         .unwrap_or_else(default_workers);
     let diag_key = fields.get("dk").cloned().unwrap_or_default();
+    let hashes = fields
+        .get("hashes")
+        .map(|value| {
+            value
+                .split([',', '+', ' ', '\t', '\n', '\r'])
+                .map(str::trim)
+                .filter(|hash| !hash.is_empty() && hash.len() <= 512)
+                .take(10)
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default();
     let server_access = fields
         .get("sa")
         .filter(|value| value.len() <= 2048)
@@ -453,6 +471,7 @@ pub fn parse_link(link: &str) -> Result<MrttLink> {
         listen_port,
         workers,
         diag_key,
+        hashes,
         server_access,
         bindings,
         raw_link: format!("mrtt://{payload}"),
@@ -619,6 +638,29 @@ mod tests {
         assert_eq!(parsed.name, "Тест MRTT");
         assert!(parsed.bindings.is_none());
         assert!(parsed.raw_link.starts_with("mrtt://"));
+    }
+
+    #[test]
+    fn reads_vk_hashes_embedded_by_a_panel() {
+        // Панель кладёт хеши в ссылку: формат MRTT их не описывает, но
+        // неизвестное поле собственный клиент игнорирует.
+        let link = encode_link(
+            &[
+                ("v", "2"),
+                ("host", "203.0.113.7"),
+                ("peer", "56010"),
+                ("password", "fixture-password"),
+                ("hashes", "hash-one+hash-two"),
+            ],
+            &NONCE,
+        );
+        let parsed = parse_link(&link).unwrap();
+        assert_eq!(parsed.hashes, "hash-one,hash-two");
+    }
+
+    #[test]
+    fn a_link_without_hashes_stays_empty() {
+        assert_eq!(parse_link(&v2_link()).unwrap().hashes, "");
     }
 
     #[test]
