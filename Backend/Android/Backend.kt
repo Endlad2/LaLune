@@ -1627,11 +1627,19 @@ class Backend(private val context: Context) {
             hashes
         }
 
+        val autoVkToken = if (protocol.equals(CoreManager.PROTO_CSQTTR, ignoreCase = true) &&
+            authMode.equals("autoVk", ignoreCase = true)
+        ) {
+            readVkToken()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return 400 to jsonErr("Авторизуйтесь в ВК перед подключением")
+        } else null
+
         val started = cm.startCore(
             protocol = protocol,
             peer = peer,
             password = password,
             hashes = finalHashes,
+            vkBootstrapToken = autoVkToken,
             onLog = { line -> addCoreLog(line) }
         )
         if (!started) return 500 to jsonErr("$protocol core start failed")

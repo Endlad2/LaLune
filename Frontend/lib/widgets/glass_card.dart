@@ -39,7 +39,6 @@ class GlassCard extends StatelessWidget {
         ],
       ),
       borderRadius: borderRadius,
-      border: Border.all(color: Colors.white.withOpacity(0.15), width: 1),
     );
 
     Widget content = Padding(
@@ -61,9 +60,9 @@ class GlassCard extends StatelessWidget {
       );
     }
 
-    final surface = DecoratedBox(
-      decoration: decoration,
-      child: content,
+    final surface = CustomPaint(
+      foregroundPainter: GlassRimPainter(radius),
+      child: DecoratedBox(decoration: decoration, child: content),
     );
 
     final effectiveBlur =
@@ -92,4 +91,32 @@ class GlassCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A soft highlight on the upper edge of an existing glass surface.
+class GlassRimPainter extends CustomPainter {
+  const GlassRimPainter(this.radius);
+
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    final rim = RRect.fromRectAndRadius(bounds, Radius.circular(radius));
+    final paint =
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..shader = const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0x55FFFFFF), Color(0x16FFFFFF), Color(0x2BBBDDD2)],
+            stops: [0, 0.52, 1],
+          ).createShader(bounds);
+    canvas.drawRRect(rim.deflate(0.5), paint);
+  }
+
+  @override
+  bool shouldRepaint(GlassRimPainter oldDelegate) =>
+      oldDelegate.radius != radius;
 }

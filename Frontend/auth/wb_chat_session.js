@@ -60,7 +60,7 @@
             if (request) {
                 const headers = new Headers(options?.headers ?? (input instanceof Request ? input.headers : undefined));
                 response.then(async result => {
-                    if (result.status !== 200 || result.url !== request.url.href) return;
+                    if (!result.ok || result.url !== request.url.href) return;
                     observe(request, headers, request.token ? await result.clone().json() : undefined);
                 }).catch(() => {});
             }
@@ -96,7 +96,7 @@
         if (observed) {
             this.addEventListener('loadend', () => {
                 const { request, headers } = observed;
-                if (requests.get(this) !== observed || this.status !== 200 ||
+                if (requests.get(this) !== observed || this.status < 200 || this.status >= 300 ||
                     this.responseURL !== request.url.href) return;
                 try {
                     const body = request.token
@@ -108,4 +108,35 @@
         }
         return send.apply(this, arguments);
     };
+    // The privacy screen makes the authenticated request used above.
+    // Wait for signed-in navigation before leaving the login flow.
+    const privacyPage = '/profile/privacySettings';
+    if (location.pathname !== privacyPage && typeof MutationObserver === 'function') {
+        let scheduled = false;
+        const openPrivacy = () => {
+            scheduled = false;
+            if (delivered || location.pathname === privacyPage) {
+                navigationObserver.disconnect();
+                return;
+            }
+            const elements = document.querySelectorAll('a, button, [role="tab"], [role="button"], nav span');
+            for (const element of elements) {
+                if (element.textContent.trim() !== 'Все чаты' || !element.getClientRects().length) continue;
+                navigationObserver.disconnect();
+                const link = Array.from(document.querySelectorAll('a[href]')).find(anchor =>
+                    anchor.origin === origin && anchor.pathname === privacyPage
+                );
+                if (link) link.click();
+                else location.assign(origin + privacyPage);
+                break;
+            }
+        };
+        const navigationObserver = new MutationObserver(() => {
+            if (scheduled) return;
+            scheduled = true;
+            setTimeout(openPrivacy, 150);
+        });
+        navigationObserver.observe(document, { childList: true, subtree: true, characterData: true });
+        openPrivacy();
+    }
 })();

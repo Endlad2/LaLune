@@ -394,6 +394,7 @@ class CoreManager(private val context: Context) {
         password: String = "",
         hashes: String = "",
         args: List<String>? = null,
+        vkBootstrapToken: String? = null,
         onLog: (String) -> Unit,
     ): Boolean {
         val corePath = getCorePath(protocol) ?: run {
@@ -406,7 +407,7 @@ class CoreManager(private val context: Context) {
         } else if (protocol.equals(PROTO_WDTT, ignoreCase = true)) {
             buildWdttArgs(corePath, peer, password, hashes)
         } else {
-            buildCsqttArgs(corePath, protocol, peer, password, hashes)
+            buildCsqttArgs(corePath, protocol, peer, password, hashes, autoVk = vkBootstrapToken != null)
         }
 
         // Never start a second core next to a running/orphaned one (port 52230).
@@ -435,6 +436,18 @@ class CoreManager(private val context: Context) {
             pb.directory(coreDir)
 
             val proc = pb.start()
+            if (vkBootstrapToken != null) {
+                val json = org.json.JSONObject().put("token", vkBootstrapToken).toString()
+                val encoded = android.util.Base64.encodeToString(json.toByteArray(), android.util.Base64.NO_WRAP)
+                try {
+                    proc.outputStream.write("VK_JS_BOOTSTRAP:$encoded\n".toByteArray())
+                    proc.outputStream.flush()
+                } catch (_: Exception) {
+                    proc.destroy()
+                    onLog("[CORE] Не удалось передать авторизацию ВК ядру")
+                    return false
+                }
+            }
             coreProcess = proc
             isRunning = true
 
@@ -548,6 +561,7 @@ class CoreManager(private val context: Context) {
         peer: String,
         password: String,
         hashes: String,
+        autoVk: Boolean,
     ): List<String> {
         val settingsFile = File(appDir, "settings.json")
         val settings = if (settingsFile.exists()) {
@@ -574,8 +588,6 @@ class CoreManager(private val context: Context) {
             .take(6)
 
         if (protocol.equals(PROTO_CSQTTR, ignoreCase = true)) {
-            val authMode = settings.optString("authMode", "manual")
-            val autoVk = authMode.equals("autoVk", ignoreCase = true)
             val hashMode = if (autoVk) "auto_js" else "manual"
             val vkAuthMode = if (autoVk) "auto_js"
                 else settings.optString("vkAuthMode", "vkcalls").ifBlank { "vkcalls" }
@@ -596,16 +608,6 @@ class CoreManager(private val context: Context) {
                 args.add("--vk")
                 args.add(clean.joinToString(","))
             }
-            if (autoVk) {
-                val token = try {
-                    val tokenJson = org.json.JSONObject(File(appDir, "token.json").readText())
-                    tokenJson.optString("Token", tokenJson.optString("token", "")).trim()
-                } catch (_: Exception) { "" }
-                if (token.isNotEmpty()) {
-                    args.add("--token")
-                    args.add(token)
-                }
-            }
             val turnHost = settings.optString("turnHost", "")
             if (turnHost.isNotEmpty()) { args.add("--turn"); args.add(turnHost) }
             val turnPort = settings.optString("turnPort", "")
@@ -613,7 +615,7 @@ class CoreManager(private val context: Context) {
             if (settings.optBoolean("allowHashRedistribution", false)) {
                 args.add("--allow-hash-redistribution")
             }
-            if (settings.optBoolean("validateVkHashes", false)) {
+            if (!autoVk && settings.optBoolean("validateVkHashes", false)) {
                 args.add("--validate-vk-hashes")
             }
             return args
