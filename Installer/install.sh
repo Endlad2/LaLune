@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# LaLune installer для Linux (CSQTT + CSQTTR + ToTS).
+# LaLune installer для Linux (CSQTT + CSQTTR + ToTS + MRTT).
 #
 # Использование:
 #   ./install.sh           — скачивает всё из интернета
@@ -19,6 +19,10 @@ URL_LATEST_CSQTT="https://raw.githubusercontent.com/${REPO_CSQTT}/refs/heads/mai
 URL_CSQTTR_LATEST="https://raw.githubusercontent.com/${REPO_CSQTTR}/refs/heads/main/LATEST"
 URL_ICON="https://raw.githubusercontent.com/${REPO_LALUNE}/refs/heads/main/icon.ico"
 URL_TOTS_LINUX="https://github.com/${REPO_LALUNE}/releases/latest/download/tots-client-x86_64-unknown-linux-gnu.tar.gz"
+REPO_MRTT="Endlad2/MRTT"
+URL_MRTT_LINUX="https://github.com/${REPO_MRTT}/releases/latest/download/mrtt-client-linux-amd64"
+URL_MDTT_LINUX="https://github.com/${REPO_MRTT}/releases/latest/download/mdtt-client-linux-amd64"
+URL_MRTT_LATEST="https://github.com/${REPO_MRTT}/releases/latest/download/LATEST"
 
 HOME_DIR="${HOME}"
 APPDATA_DIR="${HOME_DIR}/.la-lune"
@@ -136,6 +140,10 @@ main() {
     local tots_archive="${TEMP_DIR}/tots-client-x86_64-unknown-linux-gnu.tar.gz"
     local tots_supported=0
     case "$(uname -m)" in x86_64|amd64) tots_supported=1 ;; esac
+    local mrtt_exe="${TEMP_DIR}/mrtt-client-linux-amd64"
+    local mdtt_exe="${TEMP_DIR}/mdtt-client-linux-amd64"
+    local mrtt_latest="${TEMP_DIR}/LATEST.MRTT"
+    local mrtt_supported="$tots_supported"
 
     if [ "$CI_MODE" = "1" ]; then
         [ -f "$latest_csqtt219" ] || printf '%s' '2026.09.17.17.36' > "$latest_csqtt219"
@@ -147,6 +155,11 @@ main() {
         if [ "$tots_supported" = "1" ] && [ ! -f "$tots_archive" ]; then
             step "ToTS archive отсутствует в CI staging — скачиваю latest release"
             download "$URL_TOTS_LINUX" "$tots_archive"
+        fi
+        if [ "$mrtt_supported" = "1" ] && [ ! -f "$mrtt_exe" ]; then
+            step "MRTT core отсутствует в CI staging — скачиваю latest release"
+            download "$URL_MRTT_LINUX" "$mrtt_exe"
+            download "$URL_MDTT_LINUX" "$mdtt_exe"
         fi
         if [ "${#missing[@]}" -gt 0 ]; then
             fail "Не хватает файлов:"; for m in "${missing[@]}"; do echo "  $m" >&2; done; exit 1
@@ -166,6 +179,13 @@ main() {
         else
             warn "ToTS: для $(uname -m) в указанном релизе нет desktop-бинарника; пропускаю"
         fi
+        if [ "$mrtt_supported" = "1" ]; then
+            download "$URL_MRTT_LINUX" "$mrtt_exe"
+            download "$URL_MDTT_LINUX" "$mdtt_exe"
+            download "$URL_MRTT_LATEST" "$mrtt_latest" || true
+        else
+            warn "MRTT: для $(uname -m) нет desktop-бинарника; пропускаю"
+        fi
     fi
     ok "файлы готовы"
 
@@ -184,6 +204,12 @@ main() {
     wb_login="$(dirname "$launcher")/lalune-wb-chat-login"
     if [ -f "$wb_login" ]; then
         chmod +x "$wb_login"
+    fi
+    # Помощник MAX едет внутри LaLune-Linux.zip: без +x Chromium не запустится.
+    local max_turn
+    max_turn="$(dirname "$launcher")/lalune-max-turn"
+    if [ -f "$max_turn" ]; then
+        chmod +x "$max_turn"
     fi
 
     step "Распаковываю Backend-Linux.zip"
@@ -218,6 +244,19 @@ main() {
         fi
     fi
 
+    if [ "$mrtt_supported" = "1" ] && [ -f "$mrtt_exe" ]; then
+        step "Кладу MRTT core"
+        cp -f "$mrtt_exe" "${APPDATA_DIR}/mrtt-client"
+        chmod +x "${APPDATA_DIR}/mrtt-client"
+        if [ -f "$mdtt_exe" ]; then
+            cp -f "$mdtt_exe" "${APPDATA_DIR}/mdtt-client"
+            chmod +x "${APPDATA_DIR}/mdtt-client"
+        fi
+        if [ -f "$mrtt_latest" ]; then
+            cp -f "$mrtt_latest" "${APPDATA_DIR}/LATEST.MRTT"
+        fi
+    fi
+
     step "Кладу LATEST-файлы"
     cp -f "$latest_csqtt" "${APPDATA_DIR}/LATEST.Csqtt"
     cp -f "$latest_csqtt219" "${APPDATA_DIR}/LATEST.CSQTT-2.1.9"
@@ -234,6 +273,7 @@ main() {
     printf "  Приложение: %s\n" "$launcher"
     printf "  CSQTT:      %s\n" "${APPDATA_DIR}/csqtt-core"
     [ "$tots_supported" = "1" ] && printf "  ToTS:       %s\n" "${APPDATA_DIR}/tots-client"
+    [ "$mrtt_supported" = "1" ] && printf "  MRTT:       %s\n" "${APPDATA_DIR}/mrtt-client"
     echo
 }
 

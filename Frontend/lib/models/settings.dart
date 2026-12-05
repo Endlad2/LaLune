@@ -66,6 +66,19 @@ class Settings {
   final int wdttLocalPort;
   final String wdttDeviceId;
 
+  // MRTT
+  final int mrttWorkers;
+  final String mrttObfs; // audio | video
+  final String mrttTurnTransport; // udp | tcp
+  final String mrttGoDns;
+  final String mrttCaptchaMode; // auto | wv | rjs
+  final String mrttDeviceId;
+  final bool mrttNotls;
+  final String mrttNativeSrtp; // auto | dtls | wrap
+  final String mrttTurnHosts;
+  final bool mrttMaxEnabled;
+  final String mrttBindingProvider; // '' = из ссылки, vk, max
+
   // Экспериментальное
   final bool enableSmartTunnel;
   final bool showCoreLogs;
@@ -130,6 +143,17 @@ class Settings {
     this.wdttVkAuthMode = 'manual',
     this.wdttLocalPort = 9000,
     this.wdttDeviceId = '',
+    this.mrttWorkers = 9,
+    this.mrttObfs = 'audio',
+    this.mrttTurnTransport = 'udp',
+    this.mrttGoDns = 'yandex',
+    this.mrttCaptchaMode = 'auto',
+    this.mrttDeviceId = '',
+    this.mrttNotls = false,
+    this.mrttNativeSrtp = 'auto',
+    this.mrttTurnHosts = '',
+    this.mrttMaxEnabled = false,
+    this.mrttBindingProvider = '',
     this.enableSmartTunnel = false,
     this.showCoreLogs = false,
     this.shareVpn = false,
@@ -201,6 +225,18 @@ class Settings {
       wdttVkAuthMode: (j['wdttVkAuthMode'] ?? 'manual') as String,
       wdttLocalPort: ((j['wdttLocalPort'] ?? 9000) as num).toInt().clamp(1, 65535).toInt(),
       wdttDeviceId: (j['wdttDeviceId'] ?? '') as String,
+      mrttWorkers:
+          ((j['mrttWorkers'] ?? 9) as num).toInt().clamp(1, 162).toInt(),
+      mrttObfs: (j['mrttObfs'] ?? 'audio') as String,
+      mrttTurnTransport: (j['mrttTurnTransport'] ?? 'udp') as String,
+      mrttGoDns: (j['mrttGoDns'] ?? 'yandex') as String,
+      mrttCaptchaMode: (j['mrttCaptchaMode'] ?? 'auto') as String,
+      mrttDeviceId: (j['mrttDeviceId'] ?? '') as String,
+      mrttNotls: (j['mrttNotls'] ?? false) as bool,
+      mrttNativeSrtp: (j['mrttNativeSrtp'] ?? 'auto') as String,
+      mrttTurnHosts: (j['mrttTurnHosts'] ?? '') as String,
+      mrttMaxEnabled: (j['mrttMaxEnabled'] ?? false) as bool,
+      mrttBindingProvider: (j['mrttBindingProvider'] ?? '') as String,
       enableSmartTunnel: (j['enableSmartTunnel'] ?? false) as bool,
       showCoreLogs: (j['showCoreLogs'] ?? false) as bool,
       shareVpn: (j['shareVpn'] ?? false) as bool,
@@ -264,6 +300,17 @@ class Settings {
       'wdttVkAuthMode': wdttVkAuthMode,
       'wdttLocalPort': wdttLocalPort,
       'wdttDeviceId': wdttDeviceId,
+      'mrttWorkers': mrttWorkers,
+      'mrttObfs': mrttObfs,
+      'mrttTurnTransport': mrttTurnTransport,
+      'mrttGoDns': mrttGoDns,
+      'mrttCaptchaMode': mrttCaptchaMode,
+      'mrttDeviceId': mrttDeviceId,
+      'mrttNotls': mrttNotls,
+      'mrttNativeSrtp': mrttNativeSrtp,
+      'mrttTurnHosts': mrttTurnHosts,
+      'mrttMaxEnabled': mrttMaxEnabled,
+      'mrttBindingProvider': mrttBindingProvider,
         'enableSmartTunnel': enableSmartTunnel,
         'showCoreLogs': showCoreLogs,
         'shareVpn': shareVpn,
@@ -326,6 +373,17 @@ class Settings {
     String? wdttVkAuthMode,
     int? wdttLocalPort,
     String? wdttDeviceId,
+    int? mrttWorkers,
+    String? mrttObfs,
+    String? mrttTurnTransport,
+    String? mrttGoDns,
+    String? mrttCaptchaMode,
+    String? mrttDeviceId,
+    bool? mrttNotls,
+    String? mrttNativeSrtp,
+    String? mrttTurnHosts,
+    bool? mrttMaxEnabled,
+    String? mrttBindingProvider,
     bool? enableSmartTunnel,
     bool? showCoreLogs,
     bool? shareVpn,
@@ -388,6 +446,17 @@ class Settings {
         wdttVkAuthMode: wdttVkAuthMode ?? this.wdttVkAuthMode,
         wdttLocalPort: wdttLocalPort ?? this.wdttLocalPort,
         wdttDeviceId: wdttDeviceId ?? this.wdttDeviceId,
+        mrttWorkers: mrttWorkers ?? this.mrttWorkers,
+        mrttObfs: mrttObfs ?? this.mrttObfs,
+        mrttTurnTransport: mrttTurnTransport ?? this.mrttTurnTransport,
+        mrttGoDns: mrttGoDns ?? this.mrttGoDns,
+        mrttCaptchaMode: mrttCaptchaMode ?? this.mrttCaptchaMode,
+        mrttDeviceId: mrttDeviceId ?? this.mrttDeviceId,
+        mrttNotls: mrttNotls ?? this.mrttNotls,
+        mrttNativeSrtp: mrttNativeSrtp ?? this.mrttNativeSrtp,
+        mrttTurnHosts: mrttTurnHosts ?? this.mrttTurnHosts,
+        mrttMaxEnabled: mrttMaxEnabled ?? this.mrttMaxEnabled,
+        mrttBindingProvider: mrttBindingProvider ?? this.mrttBindingProvider,
         enableSmartTunnel: enableSmartTunnel ?? this.enableSmartTunnel,
         showCoreLogs: showCoreLogs ?? this.showCoreLogs,
         shareVpn: shareVpn ?? this.shareVpn,

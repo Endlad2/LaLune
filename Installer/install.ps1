@@ -29,6 +29,10 @@ $URL_CSQTT_LATEST   = "https://raw.githubusercontent.com/$REPO_CSQTT/refs/heads/
 $URL_ICON           = "https://raw.githubusercontent.com/$REPO_LALUNE/refs/heads/main/icon.ico"
 $URL_WINTUN_ZIP     = "https://endlad2.github.io/wintun.zip"
 $URL_TOTS_ZIP       = "https://github.com/$REPO_LALUNE/releases/latest/download/tots-client-x86_64-pc-windows-msvc.zip"
+$REPO_MRTT          = 'Endlad2/MRTT'
+$URL_MRTT_EXE       = "https://github.com/$REPO_MRTT/releases/latest/download/mrtt-client-windows-amd64.exe"
+$URL_MDTT_EXE       = "https://github.com/$REPO_MRTT/releases/latest/download/mdtt-client-windows-amd64.exe"
+$URL_MRTT_LATEST    = "https://github.com/$REPO_MRTT/releases/latest/download/LATEST"
 
 $APPDATA_DIR  = Join-Path $env:APPDATA '.la-lune'
 $APP_DIR      = Join-Path $APPDATA_DIR 'app'
@@ -214,6 +218,9 @@ function Main {
     $iconFile        = Join-Path $TEMP_DIR 'icon.ico'
     $wintunZip       = Join-Path $TEMP_DIR 'wintun.zip'
     $totsZip         = Join-Path $TEMP_DIR 'tots-client-x86_64-pc-windows-msvc.zip'
+    $mrttExe         = Join-Path $TEMP_DIR 'mrtt-client.exe'
+    $mdttExe         = Join-Path $TEMP_DIR 'mdtt-client.exe'
+    $mrttLatest      = Join-Path $TEMP_DIR 'LATEST.MRTT'
 
     if ($ci) {
         if (-not (Test-Path -LiteralPath $csqttrExe)) {
@@ -228,8 +235,14 @@ function Main {
         if (-not (Test-Path -LiteralPath $totsZip)) {
             Download-File -Url $URL_TOTS_ZIP -Dest $totsZip
         }
+        if (-not (Test-Path -LiteralPath $mrttExe)) {
+            Download-File -Url $URL_MRTT_EXE -Dest $mrttExe
+        }
+        if (-not (Test-Path -LiteralPath $mdttExe)) {
+            Download-File -Url $URL_MDTT_EXE -Dest $mdttExe
+        }
         $missing = @()
-        foreach ($f in @($laLuneZip, $backendZip, $csqttExe, $csqtt219Exe, $csqtt219Latest, $csqttrExe, $csqttrLatest, $csqttLatest, $iconFile, $wintunZip, $totsZip)) {
+        foreach ($f in @($laLuneZip, $backendZip, $csqttExe, $csqtt219Exe, $csqtt219Latest, $csqttrExe, $csqttrLatest, $csqttLatest, $iconFile, $wintunZip, $totsZip, $mrttExe, $mdttExe)) {
             if (-not (Test-Path -LiteralPath $f)) { $missing += $f }
         }
         if ($missing.Count -gt 0) {
@@ -248,6 +261,13 @@ function Main {
         Download-File -Url $URL_ICON          -Dest $iconFile
         Download-File -Url $URL_WINTUN_ZIP    -Dest $wintunZip
         Download-File -Url $URL_TOTS_ZIP      -Dest $totsZip
+        Download-File -Url $URL_MRTT_EXE      -Dest $mrttExe
+        Download-File -Url $URL_MDTT_EXE      -Dest $mdttExe
+        try {
+            Download-File -Url $URL_MRTT_LATEST -Dest $mrttLatest
+        } catch {
+            Write-Warn 'LATEST.MRTT недоступен; ревизия ядра определится при подключении'
+        }
         Write-Ok 'Все файлы скачаны'
     }
 
@@ -283,6 +303,16 @@ function Main {
     # ToTS client
     Write-Step 'Кладу ToTS client'
     Extract-TotsClient -ZipPath $totsZip -DestDir $APPDATA_DIR
+
+    # MRTT core + DNS-туннель MDTT
+    Write-Step 'Кладу MRTT core'
+    Copy-Item -LiteralPath $mrttExe -Destination (Join-Path $APPDATA_DIR 'mrtt-client.exe') -Force
+    if (Test-Path -LiteralPath $mdttExe) {
+        Copy-Item -LiteralPath $mdttExe -Destination (Join-Path $APPDATA_DIR 'mdtt-client.exe') -Force
+    }
+    if (Test-Path -LiteralPath $mrttLatest) {
+        Copy-Item -LiteralPath $mrttLatest -Destination (Join-Path $APPDATA_DIR 'LATEST.MRTT') -Force
+    }
 
     # LATEST-версии
     Write-Step 'Кладу LATEST-файлы'

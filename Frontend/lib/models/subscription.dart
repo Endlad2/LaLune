@@ -64,6 +64,8 @@ String normalizeSubProtocol(String raw) {
     case 'WDTTO':
     case 'WDTT':
       return 'WDTToR';
+    case 'MRTT':
+      return 'MRTT';
   }
   return s;
 }
@@ -567,6 +569,7 @@ String _protocolFromLink(String link) {
   final lower = link.trimLeft().toLowerCase();
   if (lower.startsWith('tots://')) return 'ToTS';
   if (lower.startsWith('wdtt://')) return 'WDTToR';
+  if (lower.startsWith('mrtt://')) return 'MRTT';
   if (lower.startsWith('csqttr://')) return 'CSQTTR';
   if (lower.startsWith('csqtt://')) return 'CSQTT';
   return 'CSQTT';

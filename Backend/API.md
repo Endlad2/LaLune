@@ -1,6 +1,6 @@
 # LaLune Backend API
 
-Актуальные backend-ветки поддерживают CSQTT, CSQTTR, ToTS и WDTToR.
+Актуальные backend-ветки поддерживают CSQTT, CSQTTR, ToTS, WDTToR и MRTT.
 Конкретный набор протоколов среды запрашивается через `GET /core/protocols`.
 
 ## Профили
@@ -16,7 +16,57 @@
 
 Для CSQTT поддерживаются идентификаторы `CSQTT`, `CSQTT 2.1.9`,
 `CSQTT 2.5.1`; для CSQTTR — `CSQTTR`; для ToTS — `ToTS`;
-для WDTToR — `WDTToR` (в UI подписан как «WDTToR (WDTT)»).
+для WDTToR — `WDTToR` (в UI подписан как «WDTToR (WDTT)»); для MRTT — `MRTT`.
+
+## MRTT
+
+`mrtt://<base64url>` — зашифрованная ссылка MRTT: base64url без паддинга от
+`nonce[12] || AES-256-GCM`, ключ — SHA-256 от строки `mrtt-chiper-key`.
+Внутри query-строка `connect?...` с полями `v` (2 или 3), `host`, `peer`
+(порт), `password`, `client`, `workers`, `dk`, `sa`, `name`; в v3 добавляется
+`binding` — JSON серверной привязки TURN (VK/MAX). `mrttsub://` — подписка
+(JSON `{"v":1,"name":...,"links":[{"name":...,"link":"mrtt://..."}]}`).
+
+Профиль хранит адрес, пароль и исходную ссылку (`rawLink`); привязки TURN и
+прочие параметры извлекаются из ссылки при каждом запуске, поэтому
+перепривязка аккаунта на VPS не меняет конфиг.
+
+`GET /core/protocols` показывает MRTT с `coreAsset`, равным
+`mrtt-client-<os>-<arch>`; ядро скачивается из релизов `Endlad2/MRTT`, а если
+оно уже лежит рядом с LaLune — берётся оттуда (`LATEST.MRTT` хранит ревизию).
+
+Особенности запуска:
+
+* ядро работает в packet-режиме (`-mode packet`): LaLune сама создаёт TUN и
+  обменивается с ядром сырыми IP-пакетами по UDP на `127.0.0.1:52230` — это
+  одинаково на Windows, Linux, macOS и Android;
+* адрес, DNS и MTU интерфейса выдаёт сервер строкой
+  `MRTT_RAWCONF|<ip>|<dns>|<mtu>`; LaLune применяет их к своему TUN;
+* готовность — первые активные потоки, статистика печатается строкой
+  `[СТАТИСТИКА] Активных: N | Трафик: X.XX МБ`.
+
+### Аккаунты MRTT
+
+Есть три источника TURN:
+
+1. **Серверная привязка** из `mrtt://` v3: VPS держит аккаунт VK или MAX и
+   выдаёт TURN по `grant`. Клиенту аккаунт не нужен. Выбор провайдера —
+   настройка `mrttBindingProvider` (`""` — как в ссылке, `vk` или `max`).
+   Ключи передаются ядру в окружении: `MRTT_BINDING_PROVIDER`,
+   `MRTT_BINDING_URL`, `MRTT_BINDING_GRANT`, `MRTT_BINDING_PIN`,
+   `MRTT_BINDING_DNS_DOMAIN`, `MRTT_BINDING_DNS_KEY`. Если у привязки есть
+   DNS-туннель MDTT, путь к клиенту туннеля передаётся в
+   `MRTT_DNS_TUNNEL_BIN`.
+2. **Личный MAX** (`mrttMaxEnabled`): TURN выдаёт страница MAX, потому что MAX
+   разрешает один сокет приложения на аккаунт. На Android это скрытый WebView
+   (`MaxTurnBridge`), на десктопе — помощник `lalune-max-turn` (Chromium с
+   профилем пользователя). Оба пишут `~/.la-lune/max-turn.json`, а ядро
+   перечитывает файл, когда назначение истекает; путь передаётся в
+   `MRTT_MAX_TURN_FILE`.
+3. **VK-хеши** (`vkHashes` профиля или настройки), как у CSQTT.
+
+Привязка MAX (`max-binding.json`) общая для ToTS и MRTT: интерфейс пишет
+группу, ядро получает только её.
 
 ## VPN
 

@@ -21,6 +21,8 @@ env:
   FLUTTER_VERSION: "3.47.5"
   RUST_VERSION: "stable"
   TOTS_REVISION: 196e24432d3e60f4b54ad2204964199386ab0e99
+  MRTT_REPOSITORY: Endlad2/MRTT
+  MRTT_REVISION: stable
   LALUNE_VERSION: ${{ inputs.stable_version }}
 
 jobs:
@@ -96,7 +98,7 @@ jobs:
   # ============================================================
   build-desktop-linux:
     name: Desktop Linux
-    needs: [prepare-version, build-token-fetcher]
+    needs: [prepare-version, build-token-fetcher, build-mrtt-assets]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -107,6 +109,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: TokenFetcher-Assets
+          path: Backend/Desktop/assets
+
+      - name: Fetch MRTT core, MAX helper and MDTT tunnel
+        uses: actions/download-artifact@v4
+        with:
+          name: MRTT-Assets
           path: Backend/Desktop/assets
 
       - uses: actions/setup-python@v5
@@ -172,7 +180,7 @@ jobs:
   # ============================================================
   build-desktop-windows:
     name: Desktop Windows
-    needs: [prepare-version, build-token-fetcher]
+    needs: [prepare-version, build-token-fetcher, build-mrtt-assets]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -183,6 +191,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: TokenFetcher-Assets
+          path: Backend/Desktop/assets
+
+      - name: Fetch MRTT core, MAX helper and MDTT tunnel
+        uses: actions/download-artifact@v4
+        with:
+          name: MRTT-Assets
           path: Backend/Desktop/assets
 
       - uses: actions/setup-python@v5
@@ -815,6 +829,39 @@ jobs:
           fi
           rm -rf "$TMP_WDTT"
 
+      - name: Fetch MRTT core binaries (jniLibs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEST="Frontend/android/app/src/main/jniLibs"
+          TMP_MRTT=$(mktemp -d)
+          URL="https://github.com/${MRTT_REPOSITORY}/releases/latest/download/mrtt-android-multiabi.zip"
+          if curl -L --fail --retry 3 -o "$TMP_MRTT/mrtt.zip" "$URL"; then
+            unzip -o "$TMP_MRTT/mrtt.zip" -d "$TMP_MRTT/extracted"
+            for abi in arm64-v8a armeabi-v7a x86_64; do
+              src="$TMP_MRTT/extracted/jniLibs/$abi/libmrtt.so"
+              [ -f "$src" ] || { echo "Missing MRTT ABI in release: $abi" >&2; exit 1; }
+              mkdir -p "$DEST/$abi"
+              cp "$src" "$DEST/$abi/libmrtt.so"
+              chmod +x "$DEST/$abi/libmrtt.so"
+              # MDTT — DNS-туннель для серверных привязок VK/MAX.
+              mdtt="$TMP_MRTT/extracted/jniLibs/$abi/libmdtt.so"
+              if [ -f "$mdtt" ]; then
+                cp "$mdtt" "$DEST/$abi/libmdtt.so"
+                chmod +x "$DEST/$abi/libmdtt.so"
+              fi
+            done
+            # Ревизия ядра: приложение сравнивает её со скачанной копией.
+            if [ -f "$TMP_MRTT/extracted/LATEST" ]; then
+              mkdir -p Frontend/assets
+              cp "$TMP_MRTT/extracted/LATEST" Frontend/assets/LATEST.MRTT
+            fi
+            echo "MRTT core downloaded from the latest release."
+          else
+            echo "::warning::MRTT multi-ABI release asset is unavailable; the protocol will be downloaded at runtime."
+          fi
+          rm -rf "$TMP_MRTT"
+
       - name: Copy Lua scripts to assets
         shell: bash
         run: |
@@ -847,7 +894,7 @@ jobs:
           APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
           [ -n "$APK" ] || { echo "::error::Flutter did not produce app-release.apk"; exit 1; }
           echo "APK: $APK"
-          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|libtots' || true
+          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|libtots|libmrtt|libmdtt' || true
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK"
@@ -982,6 +1029,87 @@ jobs:
           if-no-files-found: error
 
   # ============================================================
+  #  MRTT: ядро для десктопа, помощник MAX и клиент DNS-туннеля MDTT
+  #
+  #  Исходники MRTT (GPL-3.0) не лежат в репозитории LaLune: job клонирует
+  #  закреплённую ревизию форка Endlad2/MRTT, собирает бинарники и отдаёт их
+  #  артефактом MRTT-Assets. build.py встраивает их в сборку.
+  # ============================================================
+  build-mrtt-assets:
+    name: "MRTT core + MAX helper"
+    needs: prepare-version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-version.outputs.build_ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+
+      - name: Checkout MRTT
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MRTT_REPOSITORY }}
+          ref: ${{ env.MRTT_REVISION }}
+          path: mrtt-source
+          persist-credentials: false
+
+      - name: Test MRTT client
+        working-directory: mrtt-source/go_client
+        run: go test -ldflags=-checklinkname=0 ./...
+
+      - name: Build MRTT client and MDTT tunnel for desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets="$GITHUB_WORKSPACE/Backend/Desktop/assets"
+          mkdir -p "$assets"
+          for os in linux windows; do
+            suffix=
+            if [ "$os" = windows ]; then suffix=.exe; fi
+            name="mrtt-client-$os-amd64$suffix"
+            ( cd mrtt-source/go_client &&               GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath                 -ldflags "-s -w -checklinkname=0" -o "$RUNNER_TEMP/$name" . )
+            gzip -n -c "$RUNNER_TEMP/$name" > "$assets/$name.gz"
+
+            mdtt="mdtt-client-$os-amd64$suffix"
+            ( cd mrtt-source/mdtt &&               GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath                 -ldflags "-s -w" -o "$RUNNER_TEMP/$mdtt" ./cmd/client )
+            gzip -n -c "$RUNNER_TEMP/$mdtt" > "$assets/$mdtt.gz"
+          done
+
+      - name: Test and build MAX TURN helper
+        working-directory: Core/MaxTurn
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test ./...
+          assets="$GITHUB_WORKSPACE/Backend/Desktop/assets"
+          mkdir -p "$assets"
+          for os in linux windows; do
+            suffix=
+            if [ "$os" = windows ]; then suffix=.exe; fi
+            name="max-turn-$os-amd64$suffix"
+            GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath               -ldflags "-s -w" -o "$RUNNER_TEMP/$name" .
+            gzip -n -c "$RUNNER_TEMP/$name" > "$assets/$name.gz"
+          done
+
+      - name: Verify MRTT assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for asset in             Backend/Desktop/assets/mrtt-client-linux-amd64.gz             Backend/Desktop/assets/mrtt-client-windows-amd64.exe.gz             Backend/Desktop/assets/mdtt-client-linux-amd64.gz             Backend/Desktop/assets/mdtt-client-windows-amd64.exe.gz             Backend/Desktop/assets/max-turn-linux-amd64.gz             Backend/Desktop/assets/max-turn-windows-amd64.exe.gz; do
+            [ -s "$asset" ] || { echo "::error::$asset missing"; exit 1; }
+            ls -la "$asset"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MRTT-Assets
+          path: Backend/Desktop/assets/*.gz
+          if-no-files-found: error
+
+  # ============================================================
   #  Release
   # ============================================================
   create-release:
@@ -997,6 +1125,7 @@ jobs:
       - check-openwrt-installer
       - build-android
       - build-token-fetcher
+      - build-mrtt-assets
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

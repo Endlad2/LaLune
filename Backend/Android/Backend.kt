@@ -81,6 +81,16 @@ class Backend(private val context: Context) {
         const val PROTO_CSQTT_219 = "CSQTT 2.1.9"
         const val PROTO_CSQTT_251 = "CSQTT 2.5.1"
         const val PROTO_TOTS = "ToTS"
+        const val PROTO_MRTT = "MRTT"
+
+        /** Ключ шифрования ссылок MRTT (AES-256-GCM, как в клиенте MRTT). */
+        private const val MRTT_FORMAT_KEY = "mrtt-chiper-key"
+        private const val MRTT_MAX_LINK_LEN = 16_384
+        private const val MRTT_MAX_SUBSCRIPTION_LEN = 512_000
+        private val MRTT_DNS_DOMAIN_RE =
+            Regex("([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}")
+        private val MRTT_GRANT_RE = Regex("[A-Za-z0-9_-]{43}")
+        private val MRTT_DNS_KEY_RE = Regex("[A-Za-z0-9+/=_-]{16,128}")
     }
 
     private val apiPort = portFor(context.packageName)
@@ -723,6 +733,14 @@ class Backend(private val context: Context) {
             put("description", "WireGuard поверх TURN/DTLS, совместим с сервером WDTT")
             put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_WDTT) ?: "")
         })
+        put(JSONObject().apply {
+            put("id", PROTO_MRTT)
+            put("displayName", "MRTT")
+            put("repo", "Endlad2/MRTT")
+            put("realtime", true)
+            put("description", "Tunnel over VK/MAX call TURN servers")
+            put("coreAsset", coreManager?.getCoreName(PROTO_MRTT) ?: "")
+        })
     }
 
     private fun routeCore(method: String, rest: String): Pair<Int, String> {
@@ -857,6 +875,17 @@ class Backend(private val context: Context) {
                 )))
                 put("linkPlaceholder", "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2")
             }
+        } else if (upper == PROTO_MRTT.uppercase()) {
+            JSONObject().apply {
+                put("protocol", PROTO_MRTT)
+                put("keys", JSONArray(listOf(
+                    "mrttWorkers", "mrttObfs", "mrttTurnTransport", "mrttGoDns",
+                    "mrttCaptchaMode", "mrttDeviceId", "mrttNotls", "mrttNativeSrtp",
+                    "mrttTurnHosts", "mrttMaxEnabled", "mrttBindingProvider",
+                    "shareVpn", "showCoreLogs"
+                )))
+                put("linkPlaceholder", "mrtt://<base64url>")
+            }
         } else {
             JSONObject().apply {
                 put("protocol", proto)
@@ -938,10 +967,31 @@ class Backend(private val context: Context) {
         else {
             val settings = try { JSONObject(settingsFile.readText()) } catch (_: Exception) { defaultSettings() }
             settings.put("deviceId", deviceId)
+            // Новые настройки MRTT появляются и у уже установленных приложений:
+            // иначе экран настроек не увидит ключи до первого сохранения.
+            val mrttDefaults = defaultMrttSettings()
+            mrttDefaults.keys().forEach { key ->
+                if (!settings.has(key)) settings.put(key, mrttDefaults.get(key))
+            }
             saveSettings(settings)
         }
         if (!configsJson.exists()) configsJson.writeText("[]")
         if (!logsFile.exists()) logsFile.writeText("")
+    }
+
+    /** Значения MRTT по умолчанию (совпадают с дефолтами ядра и клиента MRTT). */
+    private fun defaultMrttSettings(): JSONObject = JSONObject().apply {
+        put("mrttWorkers", 9)
+        put("mrttObfs", "audio")
+        put("mrttTurnTransport", "udp")
+        put("mrttGoDns", "yandex")
+        put("mrttCaptchaMode", "auto")
+        put("mrttDeviceId", "")
+        put("mrttNotls", false)
+        put("mrttNativeSrtp", "auto")
+        put("mrttTurnHosts", "")
+        put("mrttMaxEnabled", false)
+        put("mrttBindingProvider", "")
     }
 
     /** Stable UUIDv4 in app-private files; migrates a valid legacy settings ID. */
@@ -1040,6 +1090,8 @@ class Backend(private val context: Context) {
         put("totsYaDocsData", "")
         put("totsMailDocsData", "")
         put("totsCupsData", "")
+        val mrtt = defaultMrttSettings()
+        mrtt.keys().forEach { key -> put(key, mrtt.get(key)) }
         put("enableSmartTunnel", false)
         put(LaLuneVpnService.SETTING_AUTO_SLEEP, true)
         put("showCoreLogs", false)
@@ -1078,6 +1130,28 @@ class Backend(private val context: Context) {
         }
         s.put("wdttLocalPort", s.optInt("wdttLocalPort", 9000).coerceIn(1024, 65535))
         s.put("wdttDeviceId", s.optString("wdttDeviceId", "").trim())
+        // MRTT: воркеры 1..162 (потолок ядра), перечисления — только известные
+        // значения, device id и TURN-хосты без пробелов по краям.
+        s.put("mrttWorkers", s.optInt("mrttWorkers", 9).coerceIn(1, 162))
+        if (s.optString("mrttObfs", "audio") !in setOf("audio", "video")) {
+            s.put("mrttObfs", "audio")
+        }
+        if (s.optString("mrttTurnTransport", "udp") !in setOf("udp", "tcp")) {
+            s.put("mrttTurnTransport", "udp")
+        }
+        if (s.optString("mrttCaptchaMode", "auto") !in setOf("auto", "wv", "rjs")) {
+            s.put("mrttCaptchaMode", "auto")
+        }
+        if (s.optString("mrttNativeSrtp", "auto") !in setOf("auto", "dtls", "wrap")) {
+            s.put("mrttNativeSrtp", "auto")
+        }
+        val bindingProvider = s.optString("mrttBindingProvider", "").trim()
+        s.put("mrttBindingProvider", if (bindingProvider in setOf("vk", "max")) bindingProvider else "")
+        s.put("mrttDeviceId", s.optString("mrttDeviceId", "").trim())
+        s.put("mrttTurnHosts", s.optString("mrttTurnHosts", "").trim())
+        s.put("mrttGoDns", s.optString("mrttGoDns", "").trim().ifEmpty { "yandex" })
+        s.put("mrttNotls", s.optBoolean("mrttNotls", false))
+        s.put("mrttMaxEnabled", s.optBoolean("mrttMaxEnabled", false))
         val authMode = s.optString("authMode", "manual")
         if (authMode !in setOf("manual", "autoApi", "autoVk", "externalHashes")) {
             s.put("authMode", "manual")
@@ -1231,8 +1305,11 @@ class Backend(private val context: Context) {
     // ============================================================
 
     private fun normalizeConfigLink(rawLink: String, selectedProtocol: String): Pair<String, String> {
-        val trimmed = rawLink.trim().replaceFirst("tots\\://", "tots://", ignoreCase = true)
-        val schemes = listOf("csqtt://", "csqttr://", "tots://", "wdtt://")
+        val trimmed = rawLink.trim()
+            .replaceFirst("tots\\://", "tots://", ignoreCase = true)
+            .replaceFirst("mrtt\\://", "mrtt://", ignoreCase = true)
+            .replaceFirst("mrttsub\\://", "mrttsub://", ignoreCase = true)
+        val schemes = listOf("csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
         val match = schemes.mapNotNull { scheme ->
             val index = trimmed.indexOf(scheme, ignoreCase = true)
             if (index >= 0) index to scheme else null
@@ -1248,6 +1325,7 @@ class Backend(private val context: Context) {
             "tots" -> PROTO_TOTS
             // Подпись «WDTToR (WDTT)» в нижнем регистре — «wdttor (wdtt)».
             "wdttor", "wdttor (wdtt)", "wdtt", "wdtto" -> CoreManager.PROTO_WDTT
+            "mrtt", "mrttsub" -> PROTO_MRTT
             else -> null
         }
 
@@ -1259,6 +1337,7 @@ class Backend(private val context: Context) {
             normalizedScheme == "csqttr://" -> CoreManager.PROTO_CSQTTR
             normalizedScheme == "tots://" -> PROTO_TOTS
             normalizedScheme == "wdtt://" -> CoreManager.PROTO_WDTT
+            normalizedScheme == "mrtt://" || normalizedScheme == "mrttsub://" -> PROTO_MRTT
             isOpaqueCsqtt && selectedProtocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> PROTO_CSQTT_251
             else -> selectedProtocol
         }
@@ -1278,6 +1357,9 @@ class Backend(private val context: Context) {
         }
         if (lower.startsWith("wdtt://")) {
             return parseWdtt(normalizedLink)
+        }
+        if (lower.startsWith("mrtt://") || lower.startsWith("mrttsub://")) {
+            return parseMrtt(normalizedLink)
         }
         return parseCsqtt(normalizedLink, effectiveProtocol).apply {
             when {
@@ -1346,6 +1428,249 @@ class Backend(private val context: Context) {
             put("name", "WDTToR · $host")
             // Ядро умеет разбирать ссылку само, поэтому сохраняем её целиком.
             put("rawLink", link)
+        }
+    }
+
+    // ============================================================
+    //  MRTT — mrtt:// и mrttsub:// (AES-256-GCM, как в клиенте MRTT)
+    // ============================================================
+
+    /**
+     * Разбирает `mrtt://<base64url>` (и `mrttsub://` — берётся первая ссылка).
+     *
+     * Формат: 12-байтный nonce || AES-256-GCM ciphertext, ключ — SHA-256 от
+     * ASCII-строки "mrtt-chiper-key". Внутри — query-строка (возможно с
+     * префиксом `connect?`), поля разделены `&` или `;` и URL-декодированы:
+     * `v` (2 или 3), `name`, `host`, `peer` (порт), `password`, `client`,
+     * `workers`, `dk`, `sa`, `binding` (только v3 — JSON привязки TURN).
+     *
+     * Правила совпадают с LegacyMrttLink.kt из клиента MRTT. Пароль и grant
+     * не логируются; в конфиге остаётся исходная ссылка и JSON привязки.
+     */
+    private fun parseMrtt(link: String): JSONObject {
+        val text = link.trim()
+        if (text.length > MRTT_MAX_LINK_LEN) {
+            throw IllegalArgumentException("Ссылка MRTT слишком длинная")
+        }
+        if (text.lowercase(Locale.ROOT).startsWith("mrttsub://")) {
+            return parseMrttSubscription(text)
+        }
+        if (!text.startsWith("mrtt://", ignoreCase = true)) {
+            throw IllegalArgumentException("Это не ссылка mrtt://")
+        }
+        val payload = text.substring("mrtt://".length)
+        require(payload.isNotEmpty()) { "Пустая ссылка MRTT" }
+        val plain = mrttDecrypt(payload)
+        val query = plain.removePrefix("connect?").replace("&amp;", "&")
+
+        val fields = LinkedHashMap<String, String>()
+        for (field in query.split('&', ';')) {
+            if (field.isEmpty()) continue
+            val separator = field.indexOf('=')
+            require(separator > 0) { "Некорректное поле в ссылке MRTT" }
+            val key = mrttUrlDecode(field.substring(0, separator))
+            val value = mrttUrlDecode(field.substring(separator + 1))
+            require(fields.put(key, value) == null) { "Поле $key повторяется в ссылке MRTT" }
+        }
+
+        val version = fields["v"]
+        require(version == "2" || version == "3") { "Неподдерживаемая версия ссылки MRTT" }
+
+        val rawHost = fields["host"]?.removeSurrounding("[", "]")
+            ?: throw IllegalArgumentException("В ссылке MRTT нет адреса сервера")
+        require(rawHost.isNotEmpty()) { "В ссылке MRTT нет адреса сервера" }
+        val port = fields["peer"]?.toIntOrNull()
+            ?: throw IllegalArgumentException("Некорректный порт сервера MRTT")
+        require(port in 1..65535) { "Некорректный порт сервера MRTT" }
+
+        // IPv6-хост приходит без скобок: в peer он обязан быть в них.
+        val displayHost = if (':' in rawHost) "[$rawHost]" else rawHost
+        val peer = "$displayHost:$port"
+        val address = try {
+            java.net.URI("udp://$peer")
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Некорректный адрес сервера MRTT")
+        }
+        require(
+            address.host != null && address.port in 1..65535 && address.rawUserInfo == null &&
+                address.rawPath.isNullOrEmpty() && address.rawQuery == null && address.rawFragment == null
+        ) { "Некорректный адрес сервера MRTT" }
+
+        val password = fields["password"].orEmpty()
+        require(password.length <= 256 && password.none { it.isISOControl() || it == '|' }) {
+            "Некорректный пароль в ссылке MRTT"
+        }
+
+        var binding = ""
+        if (version == "3") {
+            require(password.isNotBlank()) { "Ссылка MRTT с привязкой должна содержать пароль" }
+            // Пустое поле — привязки нет (личный MAX или VK-хеши).
+            val rawBinding = fields["binding"].orEmpty().trim()
+            if (rawBinding.isNotEmpty()) {
+                require(rawBinding.length <= 8192) { "Привязка TURN в ссылке MRTT слишком длинная" }
+                validateMrttBindings(rawBinding, peer)
+                binding = rawBinding
+            }
+        }
+
+        val name = fields["name"]?.takeIf { it.isNotBlank() }?.take(100) ?: "MRTT $rawHost"
+
+        return JSONObject().apply {
+            put("protocol", PROTO_MRTT)
+            put("peer", peer)
+            put("password", password)
+            put("name", name)
+            put("rawLink", text)
+            // JSON привязки нужен пути запуска: из него собираются
+            // MRTT_BINDING_* в окружении ядра.
+            if (binding.isNotEmpty()) put("binding", binding)
+        }
+    }
+
+    /**
+     * Подписка `mrttsub://`: зашифрованный JSON `{v:1, name, links:[{name, link}]}`.
+     * Бэкенд хранит один конфиг, поэтому берётся первая ссылка подписки —
+     * как в десктопном бэкенде.
+     */
+    private fun parseMrttSubscription(link: String): JSONObject {
+        if (link.length > MRTT_MAX_SUBSCRIPTION_LEN) {
+            throw IllegalArgumentException("Подписка MRTT слишком длинная")
+        }
+        val payload = link.substringAfter("://").trim()
+        require(payload.isNotEmpty()) { "Пустая подписка MRTT" }
+        val plain = mrttDecrypt(payload)
+        val document = try {
+            JSONObject(plain)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Некорректная подписка MRTT")
+        }
+        require(document.optInt("v", 0) == 1) { "Неподдерживаемая версия подписки MRTT" }
+        val entries = document.optJSONArray("links")
+            ?: throw IllegalArgumentException("В подписке MRTT нет ссылок")
+        require(entries.length() in 1..1000) { "Некорректное число ссылок в подписке MRTT" }
+        val first = entries.optJSONObject(0)
+            ?: throw IllegalArgumentException("Некорректная ссылка в подписке MRTT")
+        val firstLink = first.optString("link", "").trim()
+        require(firstLink.isNotEmpty()) { "Некорректная ссылка в подписке MRTT" }
+        val config = parseMrtt(firstLink)
+        val label = first.optString("name", "").trim().take(100)
+        if (label.isNotEmpty()) config.put("name", label)
+        return config
+    }
+
+    /** AES-256-GCM: 12-байтный nonce || ciphertext, base64url без паддинга. */
+    private fun mrttDecrypt(payload: String): String {
+        val envelope = try {
+            Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        } catch (_: Exception) {
+            try {
+                Base64.decode(payload, Base64.DEFAULT)
+            } catch (_: Exception) {
+                throw IllegalArgumentException("Ссылка MRTT повреждена")
+            }
+        }
+        require(envelope.size >= 28) { "Ссылка MRTT повреждена" }
+        val key = javax.crypto.spec.SecretKeySpec(
+            MessageDigest.getInstance("SHA-256").digest(MRTT_FORMAT_KEY.toByteArray(Charsets.UTF_8)),
+            "AES",
+        )
+        return try {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                key,
+                javax.crypto.spec.GCMParameterSpec(128, envelope, 0, 12),
+            )
+            String(cipher.doFinal(envelope, 12, envelope.size - 12), Charsets.UTF_8)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Ссылка MRTT повреждена")
+        }
+    }
+
+    private fun mrttUrlDecode(value: String): String = try {
+        URLDecoder.decode(value, "UTF-8")
+    } catch (_: Exception) {
+        throw IllegalArgumentException("Некорректное поле в ссылке MRTT")
+    }
+
+    /**
+     * Привязка TURN из v3-ссылки: один объект или массив `bindings`
+     * (1..2 аккаунта), выбранный провайдер и совпадение адреса с конфигом.
+     */
+    private fun validateMrttBindings(raw: String, peer: String) {
+        val root = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Некорректная привязка TURN в ссылке MRTT")
+        }
+        val rawEntries = root.opt("bindings")
+        val entries: List<JSONObject> = when (rawEntries) {
+            null -> listOf(root)
+            is JSONArray -> (0 until rawEntries.length()).map { index ->
+                rawEntries.optJSONObject(index)
+                    ?: throw IllegalArgumentException("Некорректный список привязок TURN")
+            }
+            is JSONObject -> listOf(rawEntries)
+            else -> throw IllegalArgumentException("Некорректный список привязок TURN")
+        }
+        require(entries.size in 1..2) { "Привязка MRTT должна содержать один или два аккаунта" }
+        entries.forEach { entry -> validateMrttBindingEntry(entry, peer) }
+
+        val providers = entries.map { it.optString("provider", "").trim() }
+        require(providers.distinct().size == providers.size) { "В привязке MRTT повторяются провайдеры" }
+        val selected = root.optString("selected", "").trim().ifEmpty { providers.first() }
+        require(selected == "vk" || selected == "max") { "В привязке MRTT неверно выбран провайдер" }
+        require(selected in providers) { "В привязке MRTT нет выбранного провайдера" }
+        val active = entries.first { it.optString("provider", "").trim() == selected }
+        require(active.optString("peer", "").trim() == peer) { "У привязки MRTT другой адрес подключения" }
+    }
+
+    private fun validateMrttBindingEntry(entry: JSONObject, peer: String) {
+        val provider = entry.optString("provider", "").trim()
+        require(provider == "vk" || provider == "max") { "Привязка MRTT с неизвестным провайдером" }
+        require(entry.optString("peer", "").trim() == peer) { "У привязки MRTT другой адрес подключения" }
+
+        val endpoint = entry.optString("url", "").trim()
+        val url = try {
+            java.net.URI(endpoint)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Некорректный адрес API привязки MRTT")
+        }
+        require(
+            url.scheme == "https" && url.host != null && url.rawUserInfo == null &&
+                url.rawPath == "/api/turn-binding" && url.rawQuery == null && url.rawFragment == null
+        ) { "Некорректный адрес API привязки MRTT" }
+
+        require(MRTT_GRANT_RE.matches(entry.optString("grant", "").trim())) {
+            "Некорректный ключ привязки MRTT"
+        }
+        val workers = if (entry.has("workers")) entry.optInt("workers", 20) else 20
+        require(workers in 1..100) { "Некорректное число потоков в привязке MRTT" }
+
+        val pin = entry.optString("pin", "").trim()
+        if (pin.isNotEmpty()) {
+            require(pin.startsWith("sha256/")) { "Некорректный отпечаток сертификата в привязке MRTT" }
+            val digest = pin.removePrefix("sha256/")
+            val decoded = try {
+                Base64.decode(digest, Base64.DEFAULT)
+            } catch (_: Exception) {
+                try {
+                    Base64.decode(digest, Base64.URL_SAFE or Base64.NO_WRAP)
+                } catch (_: Exception) {
+                    ByteArray(0)
+                }
+            }
+            require(decoded.size == 32) { "Некорректный отпечаток сертификата в привязке MRTT" }
+        }
+
+        val dnsDomain = entry.optString("dns", "").trim()
+        if (dnsDomain.isNotEmpty()) {
+            require(dnsDomain.length <= 120 && MRTT_DNS_DOMAIN_RE.matches(dnsDomain)) {
+                "Некорректный домен MDTT в привязке MRTT"
+            }
+            require(MRTT_DNS_KEY_RE.matches(entry.optString("dk", "").trim())) {
+                "Некорректный ключ MDTT в привязке MRTT"
+            }
         }
     }
 
@@ -1572,6 +1897,45 @@ class Backend(private val context: Context) {
             try { totsRuntimeFile.delete() } catch (_: Exception) {}
         }
 
+        // MRTT: серверная привязка TURN из v3-ссылки уходит в окружение ядра
+        // (MRTT_BINDING_*), личный MAX — в max-turn.json, который пишет
+        // MaxTurnBridge. Ядро стартует в packet-режиме на 127.0.0.1:52230,
+        // поэтому дальше работает обычный путь CSQTT: VpnService мостит TUN↔UDP.
+        var mrttBinding = ""
+        if (protocol.equals(PROTO_MRTT, ignoreCase = true)) {
+            // Ссылка хранится целиком, поэтому привязку пересобираем из неё при
+            // каждом запуске: перепривязка аккаунта на VPS не требует правки
+            // конфига. Сохранённое поле — запасной вариант.
+            val rawLink = sel.optString("rawLink", "").trim()
+            mrttBinding = if (rawLink.startsWith("mrtt://", ignoreCase = true) ||
+                rawLink.startsWith("mrttsub://", ignoreCase = true)
+            ) {
+                try {
+                    parseMrtt(rawLink).optString("binding", "").trim()
+                } catch (_: Exception) {
+                    sel.optString("binding", "").trim()
+                }
+            } else {
+                sel.optString("binding", "").trim()
+            }
+            if (mrttBinding.isNotEmpty()) {
+                val bindingError = cm.mrttBindingError(
+                    mrttBinding,
+                    settings.optString("mrttBindingProvider", ""),
+                )
+                if (bindingError != null) return 400 to jsonErr(bindingError)
+                addLog("[VPN] MRTT: серверная привязка TURN подготовлена")
+            } else if (settings.optBoolean("mrttMaxEnabled", false)) {
+                // TURN для личного MAX пишет скрытый WebView (startMaxTurn из
+                // Dart). Файл может появиться позже: ядро повторяет bootstrap.
+                val maxTurn = File(appDir, "max-turn.json")
+                addLog(
+                    if (maxTurn.isFile) "[VPN] MRTT: личный MAX, max-turn.json на месте"
+                    else "[VPN] MRTT: личный MAX, max-turn.json ещё не создан — ядро повторит bootstrap"
+                )
+            }
+        }
+
         val peer = sel.optString("peer", settings.optString("peer", ""))
         if (peer.isNullOrEmpty()) return 400 to jsonErr("no config selected")
 
@@ -1627,11 +1991,22 @@ class Backend(private val context: Context) {
             hashes
         }
 
+        // MRTT без привязки и без личного MAX требует VK-хеши: ядро работает
+        // с `-vk-auth account`, и без -vk соединение не поднимется.
+        if (protocol.equals(PROTO_MRTT, ignoreCase = true) && mrttBinding.isEmpty() &&
+            !settings.optBoolean("mrttMaxEnabled", false) && finalHashes.isBlank()
+        ) {
+            return 400 to jsonErr(
+                "MRTT: нет VK-хешей — включите личный MAX, используйте серверную привязку или укажите хеши"
+            )
+        }
+
         val started = cm.startCore(
             protocol = protocol,
             peer = peer,
             password = password,
             hashes = finalHashes,
+            mrttBinding = mrttBinding,
             onLog = { line -> addCoreLog(line) }
         )
         if (!started) return 500 to jsonErr("$protocol core start failed")

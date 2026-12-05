@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../utils/mrtt_max_turn.dart';
 import 'toast.dart';
 
 final _groupUrl = RegExp(r'^https://web\.max\.ru/-[0-9]+$');
@@ -76,6 +77,15 @@ class MaxBinding extends ChangeNotifier {
     }
     final home = Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
     if (home == null || home.isEmpty) throw const FileSystemException();
+    // Десктопный помощник MAX открывает Chromium с профилем пользователя и
+    // печатает выбранную группу. Старое ядро ToTS остаётся запасным путём.
+    if (maxTurnHelper() != null) {
+      try {
+        return _parse(await pickMaxGroup());
+      } on MaxTurnError catch (error) {
+        throw _BindingError(error.message);
+      }
+    }
     final binary = Platform.isWindows ? 'tots-client.exe' : 'tots-client';
     var core = File('$home/.la-lune/$binary');
     if (Platform.isMacOS) {

@@ -801,12 +801,20 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             ProtocolKind::Csqttr => Some("csqttr-macos-arm64"),
             // WDTToR и ToTS создают интерфейс сами и качаются как отдельные
             // ядра, поэтому рядом с исполняемым файлом их не ищем.
-            ProtocolKind::Tots | ProtocolKind::Wdtt => None,
+            ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt => None,
         };
         filename
             .and_then(|name| std::env::current_exe().ok()?.parent().map(|p| p.join(name)))
             .filter(|path| path.is_file())
             .unwrap_or(core_path)
+    } else {
+        core_path
+    };
+
+    // MRTT приходит вместе со сборкой: если скачанного ядра нет, берём
+    // встроенное и кладём его в каталог данных (дальше его можно обновлять).
+    let core_path = if kind == ProtocolKind::Mrtt && !core_path.is_file() {
+        state::install_bundled_core(&state.app_dir, kind.local_filename()).unwrap_or(core_path)
     } else {
         core_path
     };
@@ -817,7 +825,14 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     } else {
         false
     };
-    if !core_path.is_file() || needs_tots_update {
+    // MRTT обновляется из собственных релизов: ревизия пишется в LATEST.MRTT.
+    let needs_mrtt_update = if kind == ProtocolKind::Mrtt {
+        let local = tokio::fs::read_to_string(state.app_dir.join("LATEST.MRTT")).await.unwrap_or_default();
+        local.trim().is_empty()
+    } else {
+        false
+    };
+    if !core_path.is_file() || needs_tots_update || needs_mrtt_update {
         state.log(format!("[VPN] downloading {} core", kind.id()));
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
@@ -873,6 +888,18 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                     return err(500, format!("download WDTToR failed: {}", e));
                 }
             }
+            ProtocolKind::Mrtt => {
+                if let Err(e) = core_manager::download_mrtt(&client, &core_path, &state.events).await {
+                    if core_path.is_file() {
+                        state.log(format!("[VPN] MRTT update failed; using installed core: {}", e));
+                    } else {
+                        return err(500, format!("download MRTT failed: {}", e));
+                    }
+                }
+                if let Some(version) = core_manager::fetch_latest_mrtt(&client, &state.events).await {
+                    let _ = tokio::fs::write(state.app_dir.join("LATEST.MRTT"), version).await;
+                }
+            }
         }
     }
 
@@ -918,6 +945,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         let call_workers = match kind {
             ProtocolKind::Tots => settings.tots_workers,
             ProtocolKind::Wdtt => settings.wdtt_workers,
+            ProtocolKind::Mrtt => settings.mrtt_workers,
             _ => settings.workers,
         };
         let count = vk::call_count_for_workers(call_workers, settings.auto_api_workers);
@@ -1082,12 +1110,34 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             env.push(("TOTS_MAX_BINDING", binding.to_string_lossy().into_owned()));
         }
     }
+    // MRTT: серверная привязка VK/MAX (grant из ссылки) либо личный MAX,
+    // которому нужен max-turn.json со страницы MAX.
+    if kind == ProtocolKind::Mrtt {
+        if settings.mrtt_max_enabled && protocol::parse_mrtt_config(&config)
+            .map(|link| link.bindings.is_none())
+            .unwrap_or(false)
+        {
+            // Личный MAX: TURN пишет помощник со страницы MAX. Даём ему время
+            // открыть страницу, иначе ядро стартует без учётных данных.
+            if let Err(error) = crate::max_turn::wait_for_assignment(&state.app_dir, &state.events).await {
+                stop_vk_calls(&state, auto_api_call_ids).await;
+                return err(400, format!("MRTT: {error}"));
+            }
+        }
+        match protocol::mrtt_env(&config, &settings, &state.app_dir) {
+            Ok(entries) => env.extend(entries),
+            Err(error) => {
+                stop_vk_calls(&state, auto_api_call_ids).await;
+                return err(400, format!("MRTT: {}", error));
+            }
+        }
+    }
     let core = match CoreProcess::spawn(
         &core_path,
         &args,
         &state.logs_path,
         state.events.clone(),
-        matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Tots),
+        matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Tots | ProtocolKind::Mrtt),
         stdin,
         env,
         wb_session.as_deref(),
@@ -1133,6 +1183,8 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         // WDTToR поднимает по TURN-аллокации на воркер, затем DTLS и
         // WireGuard-хендшейк: на 9 воркерах это занимает до минуты.
         ProtocolKind::Wdtt => Duration::from_secs(180),
+        // MRTT поднимает по TURN-аллокации на поток и ждёт DTLS/SRTP.
+        ProtocolKind::Mrtt => Duration::from_secs(180),
         _ => Duration::from_secs(90),
     };
     let watchdog = tokio::spawn(async move {
@@ -1140,6 +1192,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         let mut last_size = 0u64;
         let mut tun_ip: Option<String> = None;
         let mut tun_dns: Option<String> = None;
+        let mut tun_mtu: Option<u16> = None;
         let mut consecutive_active_ticks: i32 = 0;
         let mut tun_started = false;
         let mut previous_logs_cleared = false;
@@ -1181,6 +1234,13 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                             if let Some((ip, dns)) = vpn::parse_tunconf(line) {
                                 tun_ip = Some(ip);
                                 tun_dns = Some(dns);
+                            }
+                            if kind_for_watchdog == ProtocolKind::Mrtt {
+                                if let Some((ip, dns, mtu)) = vpn::parse_mrtt_rawconf(line) {
+                                    tun_ip = Some(ip);
+                                    tun_dns = Some(dns);
+                                    tun_mtu = Some(mtu);
+                                }
                             }
                             if let Some((active, _traffic)) = vpn::parse_stats(line) {
                                 if active > 0 {
@@ -1237,6 +1297,9 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                 // WDTToR поднимает WireGuard и TUN сам; готовность приходит
                 // событием READY от ядра либо первым активным воркером.
                 ProtocolKind::Wdtt => wdtt_ready || consecutive_active_ticks >= 3,
+                // MRTT работает в packet-режиме: LaLune сама поднимает TUN,
+                // готовность — первые активные потоки.
+                ProtocolKind::Mrtt => consecutive_active_ticks >= 3,
             };
 
             if ready && !core_stopped(&state2) {
@@ -1270,11 +1333,13 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                 let dns = tun_dns
                     .clone()
                     .unwrap_or_else(|| vpn::DEFAULT_DNS.to_string());
+                let mtu = tun_mtu.unwrap_or(vpn::TUN_MTU);
 
                 state2.log(format!(
-                    "[VPN] TUN params: ip={} dns={} (proto={})",
+                    "[VPN] TUN params: ip={} dns={} mtu={} (proto={})",
                     ip,
                     dns,
+                    mtu,
                     kind_for_watchdog.id()
                 ));
 
@@ -1287,6 +1352,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                             state2.vpn.clone(),
                             ip.clone(),
                             dns.clone(),
+                            mtu,
                             state2.events.clone(),
                         )
                     } else {
@@ -1294,6 +1360,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                             state2.vpn.clone(),
                             ip.clone(),
                             dns.clone(),
+                            mtu,
                             state2.events.clone(),
                         )
                     };
@@ -1726,6 +1793,7 @@ fn latest_file_for(state: &AppState, protocol: &str) -> std::path::PathBuf {
             ProtocolKind::Csqttr => "LATEST.Csqttr",
             ProtocolKind::Tots => "LATEST.ToTS",
             ProtocolKind::Wdtt => "LATEST.WDTToR",
+            ProtocolKind::Mrtt => "LATEST.MRTT",
         })
     }
 }
@@ -1764,6 +1832,11 @@ async fn core_latest_p(
             }
             ProtocolKind::Tots => Some(core_manager::TOTS_CORE_VERSION.to_string()),
             ProtocolKind::Wdtt => Some("latest".to_string()),
+            ProtocolKind::Mrtt => Some(
+                core_manager::fetch_latest_mrtt(&client, &state.events)
+                    .await
+                    .unwrap_or_else(|| core_manager::MRTT_CORE_VERSION.to_string()),
+            ),
         }
     };
     match v {
@@ -1793,6 +1866,9 @@ async fn core_check_p(
                 .unwrap_or_default(),
             ProtocolKind::Tots => core_manager::TOTS_CORE_VERSION.to_string(),
             ProtocolKind::Wdtt => "latest".to_string(),
+            ProtocolKind::Mrtt => core_manager::fetch_latest_mrtt(&client, &state.events)
+                .await
+                .unwrap_or_else(|| core_manager::MRTT_CORE_VERSION.to_string()),
         }
     };
     let latest_file = latest_file_for(&state, &proto);
@@ -1832,6 +1908,7 @@ async fn core_download_async_p(
                 ProtocolKind::Csqttr => state2.app_dir.join("LATEST.Csqttr"),
                 ProtocolKind::Tots => state2.app_dir.join("LATEST.ToTS"),
                 ProtocolKind::Wdtt => state2.app_dir.join("LATEST.WDTToR"),
+                ProtocolKind::Mrtt => state2.app_dir.join("LATEST.MRTT"),
             }
         };
 
@@ -1913,6 +1990,23 @@ async fn core_download_async_p(
                     }
                 }
             }
+            ProtocolKind::Mrtt => {
+                state2.events.emit(Event::progress("core_download", 20));
+                match core_manager::download_mrtt(&client, &dest, &state2.events).await {
+                    Ok(_) => {
+                        let version = core_manager::fetch_latest_mrtt(&client, &state2.events)
+                            .await
+                            .unwrap_or_else(|| "latest".to_string());
+                        let _ = tokio::fs::write(&latest_file, &version).await;
+                        state2.events.emit(Event::progress("core_download", 100));
+                        state2.log(format!("[CORE] MRTT updated to {}", version));
+                    }
+                    Err(e) => {
+                        state2.log(format!("[CORE] MRTT download failed: {}", e));
+                        state2.events.emit(Event::error(e.to_string()));
+                    }
+                }
+            }
         }
         *state2.core_downloading.lock() = false;
     });
@@ -1988,6 +2082,18 @@ async fn core_download_sync_p(
                 Ok(_) => {
                     let _ = tokio::fs::write(&latest_file, "latest").await;
                     Ok("latest".to_string())
+                }
+                Err(e) => Err(e),
+            }
+        }
+        ProtocolKind::Mrtt => {
+            match core_manager::download_mrtt(&client, &dest, &state.events).await {
+                Ok(_) => {
+                    let version = core_manager::fetch_latest_mrtt(&client, &state.events)
+                        .await
+                        .unwrap_or_else(|| "latest".to_string());
+                    let _ = tokio::fs::write(&latest_file, &version).await;
+                    Ok(version)
                 }
                 Err(e) => Err(e),
             }

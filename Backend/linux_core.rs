@@ -169,6 +169,60 @@ impl CoreUser {
         Ok(destination)
     }
 
+    /// `max-turn.json` со страницы MAX: ядро MRTT перечитывает его, когда
+    /// назначение TURN истекает, поэтому копия должна быть свежей.
+    pub fn stage_max_turn(&self, source: &Path) -> Result<PathBuf> {
+        const MAX_TURN_SIZE: u64 = 64 * 1024;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(source)
+            .context("Не удалось открыть назначение TURN MAX")?;
+        if !file.metadata()?.is_file() {
+            bail!("MAX: назначение TURN не является файлом");
+        }
+        let mut contents = Vec::new();
+        file.take(MAX_TURN_SIZE + 1).read_to_end(&mut contents)?;
+        if contents.len() as u64 > MAX_TURN_SIZE {
+            bail!("MAX: файл назначения TURN слишком большой");
+        }
+        let data: serde_json::Value = serde_json::from_slice(&contents)
+            .map_err(|_| anyhow::anyhow!("MAX: файл назначения TURN повреждён"))?;
+        for key in ["username", "password"] {
+            if data.get(key).and_then(serde_json::Value::as_str).is_none_or(str::is_empty) {
+                bail!("MAX: назначение TURN неполное");
+            }
+        }
+        if data.get("urls").and_then(serde_json::Value::as_array).is_none_or(|urls| urls.is_empty()) {
+            bail!("MAX: назначение TURN без адресов");
+        }
+        let destination = self.workdir().join("max-turn.json");
+        let staging = self.workdir().join("max-turn.json.new");
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut out = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&staging)?;
+            out.write_all(&contents)?;
+        }
+        std::os::unix::fs::chown(&staging, Some(self.uid), Some(self.uid))?;
+        fs::rename(&staging, &destination)?;
+        Ok(destination)
+    }
+
+    /// Бинарник DNS-туннеля MDTT для серверных привязок MRTT.
+    pub fn stage_helper(&self, source: &Path, name: &str) -> Result<PathBuf> {
+        let destination = self.workdir().join(name);
+        fs::copy(source, &destination).context("Копирование помощника ядра")?;
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))?;
+        std::os::unix::fs::chown(&destination, Some(self.uid), Some(self.uid))?;
+        Ok(destination)
+    }
+
     /// Профиль MAX, доступный ядру (см. [`stage_profile`]).
     pub fn stage_max_profile(&self, source: &Path, destination: &Path) -> Result<PathBuf> {
         stage_profile(source, destination, self.uid)?;

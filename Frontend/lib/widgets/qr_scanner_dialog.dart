@@ -156,7 +156,7 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 11, 16, 15),
               child: Text(
-                'Поддерживаются CSQTT, CSQTTR, ToTS и ссылки подписок HTTP/HTTPS.',
+                'Поддерживаются CSQTT, CSQTTR, ToTS, WDTToR, MRTT и ссылки подписок HTTP/HTTPS.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white.withOpacity(0.62),

@@ -2,7 +2,7 @@
 
 <img src="https://count.owenewans.org/Endlad2/LaLune?theme=moebooru&notitle" alt="count" />
 
-Кроссплатформенный VPN-клиент для протоколов **CSQTT** & **ToTS**. Единый Flutter UI,
+Кроссплатформенный VPN-клиент для протоколов **CSQTT**, **ToTS** и **MRTT**. Единый Flutter UI,
 платформенные бэкенды на Rust / Kotlin / Swift, поддержка десктопа,
 мобильных устройств и роутеров OpenWRT / KeeneticOS.
 
@@ -17,12 +17,12 @@ VK Calls, TURN используется для обхода NAT, WRAP — для
 
 | Платформа | Статус | Стек | Ядро |
 |---|---|---|---|
-| Windows | ✅ | Flutter + Rust (axum) + Wintun + tray | `client-windows-x86_64.exe` |
-| Linux | ✅ | Flutter + Rust (axum) + TUN | `client-linux-x86_64` |
+| Windows | ✅ | Flutter + Rust (axum) + Wintun + tray | `client-windows-x86_64.exe`, `mrtt-client-windows-amd64.exe` |
+| Linux | ✅ | Flutter + Rust (axum) + TUN | `client-linux-x86_64`, `mrtt-client-linux-amd64` |
 | macOS | 🧪 | Flutter + Rust (axum) + utun + DMG installer | `client-macos-x86_64` |
-| Android | ✅ | Flutter + Kotlin + VpnService | `libclient-android-*.so` |
+| Android | ✅ | Flutter + Kotlin + VpnService | `libclient-android-*.so`, `libmrtt.so` |
 | iOS 16.7+ | ✅ | Flutter + Swift + userspace SOCKS5 (incy) | `csqtt-core` (static lib) |
-| OpenWRT | ✅ | Rust (axum) + `lalune0` + policy routing | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 |
+| OpenWRT | ✅ | Rust (axum) + `lalune0` + policy routing | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 (MRTT недоступен) |
 | KeeneticOS | ✅ | Rust (axum) + Entware (OPKG) + `lalune0` | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 |
 
 ## Быстрая установка
@@ -339,12 +339,14 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 | Шрифт Nunito (`Assets/fonts/`) | SIL Open Font License 1.1 |
 | CSQTT и CSQTTR (`Core/csqtt-link/`, `Core/csqtt_decode.lua`, `Core/SmartTunnel.lua`) | PolyForm Noncommercial 1.0.0 |
 | ToTS | Apache 2.0 |
+| MRTT (бинарники `mrtt-client`, `mdtt-client`) | GNU GPL v3 |
 
 Тексты лицензий лежат в `LICENSES/`:
 
 - `LICENSES/Apache-2.0.txt`
 - `LICENSES/OFL-1.1.txt` — Nunito
 - `LICENSES/PolyForm-Noncommercial-1.0.0.txt` — CSQTT/CSQTTR
+- `LICENSES/GPL-3.0.txt` — MRTT
 
 Код протокола CSQTT/CSQTTR лицензирован только для некоммерческого
 использования; для коммерческого нужно отдельное разрешение его авторов.
@@ -356,6 +358,50 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 
 - **LaLune** — [@Endlad7373](https://github.com/Endlad2) & **LaLune Team**
 - **CSQTT** — [@amurcanov](https://github.com/amurcanov)
+
+## MRTT
+
+**MRTT** — туннель через TURN-серверы звонков VK и MAX
+([Endlad2/MRTT](https://github.com/Endlad2/MRTT), форк
+[ttrroyy/MRTT](https://github.com/ttrroyy/MRTT), GPL-3.0). Для провайдера
+соединение выглядит как обычный звонок, а трафик выходит в интернет через VPS.
+
+* **Ссылки.** `mrtt://<base64url>` — зашифрованная ссылка (AES-256-GCM, ключ
+  из строки `mrtt-chiper-key`), внутри `connect?...` с адресом, паролем и, в
+  версии 3, серверной привязкой TURN. `mrttsub://` — подписка с набором
+  профилей. Пароль и привязки извлекаются при каждом запуске, поэтому
+  перепривязка аккаунта на сервере не меняет конфиг.
+* **Ядро.** Собирается из закреплённой ревизии `Endlad2/MRTT` в CI и лежит
+  рядом с клиентом (`mrtt-client`), а при первом подключении копируется в
+  `~/.la-lune/`. Ядро работает в packet-режиме: LaLune сама создаёт TUN и
+  обменивается с ним сырыми IP-пакетами по UDP на `127.0.0.1:52230`, адрес,
+  DNS и MTU приходят от сервера строкой `MRTT_RAWCONF|ip|dns|mtu`. На Android
+  TUN создаёт `VpnService`, на десктопе — Wintun/`tun`.
+* **Настройки.** В разделе «Настройки MRTT»: потоки (1–162), маскировка
+  audio/video, TURN-транспорт UDP/TCP, DNS (Яндекс, Cloudflare, Google, DoH,
+  операторский), режим капчи (auto / WebView / RJS), свой device id, «Без
+  DTLS», режим SRTP (auto/dtls/wrap) и свои TURN-адреса.
+* **Аккаунты.** TURN можно взять тремя способами: серверная привязка VK/MAX
+  из ссылки (VPS держит аккаунт, клиенту он не нужен), личный MAX (TURN
+  выдаёт страница MAX) или VK-хеши, как у CSQTT. Переключатель «Привязка
+  сервера» выбирает VK или MAX, если сервер выдал оба.
+
+### MAX в MRTT
+
+MAX разрешает только один сокет приложения на аккаунт, поэтому TURN для
+звонка выдаёт сама страница MAX:
+
+* на Android — невидимый WebView (`MaxTurnBridge`), как в ToTS;
+* на десктопе — помощник `lalune-max-turn` (Chromium с профилем
+  `~/.la-lune/max-browser`), который LaLune запускает на время подключения.
+
+Оба пишут `~/.la-lune/max-turn.json`, а ядро MRTT перечитывает файл, когда
+назначение TURN истекает. Привязка группы общая с ToTS
+(`~/.la-lune/max-binding.json`): нажмите «Привязать» в строке MAX, войдите в
+аккаунт и откройте нужную группу.
+
+MRTT недоступен на iOS и OpenWRT: там нет системного TUN-провайдера для
+packet-режима в этой сборке.
 
 ## MAX в ToTS
 

@@ -77,6 +77,30 @@ pub struct Settings {
     /// Переопределение device id (пусто — из окружения/по умолчанию).
     pub wdtt_device_id: String,
 
+    // -------- MRTT --------
+    /// Число потоков Go-клиента (1..162, по 10 на группу/набор TURN).
+    pub mrtt_workers: i32,
+    /// Маскировка: audio или video.
+    pub mrtt_obfs: String,
+    /// Транспорт до TURN-relay: udp или tcp.
+    pub mrtt_turn_transport: String,
+    /// DNS для получения TURN: yandex/cloudflare/google/doh-*/operator/custom:IP.
+    pub mrtt_go_dns: String,
+    /// Как обходить капчу VK: auto, wv (WebView) или rjs.
+    pub mrtt_captcha_mode: String,
+    /// Переопределение device id (пусто — стабильный id LaLune).
+    pub mrtt_device_id: String,
+    /// Прямой режим без DTLS (RTP-obfs AEAD, сервер с -listen-direct).
+    pub mrtt_notls: bool,
+    /// Режим нового raw-IP MRTT: auto, dtls или wrap.
+    pub mrtt_native_srtp: String,
+    /// Свои TURN-адреса вместо адресов VK/MAX: IP или IP:порт через запятую.
+    pub mrtt_turn_hosts: String,
+    /// Личный аккаунт MAX: TURN берётся со страницы MAX (max-turn.json).
+    pub mrtt_max_enabled: bool,
+    /// Какая серверная привязка из mrtt:// ссылки используется: "" (из ссылки), vk или max.
+    pub mrtt_binding_provider: String,
+
 
     // -------- Экспериментальное --------
     pub enable_smart_tunnel: bool,
@@ -148,6 +172,18 @@ impl Default for Settings {
             wdtt_local_port: 9000,
             wdtt_device_id: String::new(),
 
+            mrtt_workers: 9,
+            mrtt_obfs: "audio".into(),
+            mrtt_turn_transport: "udp".into(),
+            mrtt_go_dns: "yandex".into(),
+            mrtt_captcha_mode: "auto".into(),
+            mrtt_device_id: String::new(),
+            mrtt_notls: false,
+            mrtt_native_srtp: "auto".into(),
+            mrtt_turn_hosts: String::new(),
+            mrtt_max_enabled: false,
+            mrtt_binding_provider: String::new(),
+
 
             enable_smart_tunnel: false,
             show_core_logs: false,
@@ -186,6 +222,31 @@ impl Settings {
         if self.wdtt_vk_auth_mode != "autoApi" { self.wdtt_vk_auth_mode = "manual".into(); }
         self.wdtt_local_port = self.wdtt_local_port.clamp(1024, 65535);
         self.wdtt_device_id = self.wdtt_device_id.trim().to_string();
+
+        // MRTT: 1..162 потока, маскировка audio/video, транспорт udp/tcp,
+        // SRTP auto/dtls/wrap, привязка "" | vk | max.
+        self.mrtt_workers = self.mrtt_workers.clamp(1, 162);
+        if !matches!(self.mrtt_obfs.as_str(), "audio" | "video") {
+            self.mrtt_obfs = "audio".into();
+        }
+        if !matches!(self.mrtt_turn_transport.as_str(), "udp" | "tcp") {
+            self.mrtt_turn_transport = "udp".into();
+        }
+        if !matches!(self.mrtt_captcha_mode.as_str(), "auto" | "wv" | "rjs") {
+            self.mrtt_captcha_mode = "auto".into();
+        }
+        if !matches!(self.mrtt_native_srtp.as_str(), "auto" | "dtls" | "wrap") {
+            self.mrtt_native_srtp = "auto".into();
+        }
+        if !matches!(self.mrtt_binding_provider.as_str(), "" | "vk" | "max") {
+            self.mrtt_binding_provider.clear();
+        }
+        self.mrtt_device_id = self.mrtt_device_id.trim().to_string();
+        self.mrtt_turn_hosts = self.mrtt_turn_hosts.trim().to_string();
+        self.mrtt_go_dns = self.mrtt_go_dns.trim().to_string();
+        if self.mrtt_go_dns.is_empty() {
+            self.mrtt_go_dns = "yandex".into();
+        }
 
         if !matches!(self.auth_mode.as_str(), "manual" | "autoApi" | "autoVk" | "externalHashes") { self.auth_mode = "manual".into(); }
         self.external_hashes_url = self.external_hashes_url.trim().to_string();

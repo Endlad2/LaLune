@@ -9,11 +9,12 @@ import java.security.MessageDigest
 
 object LogRedactor {
     private val linkRe = Regex(
-        "(?i)\\b(csqttr?|tots|vless|vmess|trojan|ss|ssr|hysteria2?|tuic|wireguard)://[^\\s\"'<>]+"
+        "(?i)\\b(csqttr?|tots|mrtt|mrttsub|vless|vmess|trojan|ss|ssr|hysteria2?|tuic|wireguard)://[^\\s\"'<>]+"
     )
     private val kvRe = Regex(
         "(?i)\\b(access_token|refresh_token|id_token|token|password|passwd|pwd|secret|hashes|hash|profile[_-]?token|relay[_-]?token|" +
-            "relay[_-]?session|maxToken|maxUid|device[_-]?id|api[_-]?key|authorization|cookie)\\b(\\s*[=:]\\s*)(\"?)[^\\s&\"',;]+"
+            "relay[_-]?session|maxToken|maxUid|device[_-]?id|api[_-]?key|authorization|cookie|" +
+            "grant|mrtt[_-]?binding)\\b(\\s*[=:]\\s*)(\"?)[^\\s&\"',;]+"
     )
     private val flagRe = Regex(
         "(?i)(--?(?:password|vk|token|profile-token|relay-token|relay-session|maxToken|maxUid|profile-id|device-id|" +

@@ -192,6 +192,11 @@ pub fn parse_link_for_protocol(link: &str, protocol: &str) -> Result<ConfigItem>
     if lower.starts_with("tots://") || lower.starts_with(r"tots\://") {
         return parse_tots(link);
     }
+    if lower.starts_with("mrtt://") || lower.starts_with(r"mrtt\://")
+        || lower.starts_with("mrttsub://") || lower.starts_with(r"mrttsub\://")
+    {
+        return parse_mrtt(link);
+    }
     log::info!("[PARSE] scheme-detect link={}", short_link(link));
 
     if lower.starts_with("csqtt://") {
@@ -428,8 +433,51 @@ fn parse_tots(link: &str) -> Result<ConfigItem> {
     Ok(cfg)
 }
 
-fn parse_generic(link: &str, protocol: &str, prefix: &str) -> Result<ConfigItem> {
-    log::info!("[PARSE][{}] {}", protocol, short_link(link));
+/// Разбирает `mrtt://` и `mrttsub://`.
+///
+/// Ссылка MRTT зашифрована AES-256-GCM, поэтому пароль и привязки TURN
+/// извлекает `crate::mrtt`. В конфиге остаются адрес, пароль и исходная ссылка:
+/// аргументы ядра и привязки строятся из неё при каждом запуске.
+fn parse_mrtt(link: &str) -> Result<ConfigItem> {
+    let normalized = link
+        .trim()
+        .replace(r"mrtt\://", "mrtt://")
+        .replace(r"mrttsub\://", "mrttsub://");
+    if crate::mrtt::is_mrtt_subscription(&normalized) {
+        let subscription = crate::mrtt::parse_subscription(&normalized)?;
+        log::info!(
+            "[PARSE][MRTT] subscription name={:?} links={}",
+            subscription.name,
+            subscription.links.len()
+        );
+        let (label, first) = subscription
+            .links
+            .first()
+            .cloned()
+            .ok_or_else(|| anyhow!("empty MRTT subscription"))?;
+        let mut cfg = parse_mrtt(&first)?;
+        cfg.name = label;
+        Ok(cfg)
+    } else {
+        let parsed = crate::mrtt::parse_link(&normalized)?;
+        log::info!(
+            "[PARSE][MRTT] v{} peer={} workers={} binding={}",
+            parsed.version,
+            parsed.peer,
+            parsed.workers,
+            parsed.bindings.as_ref().map(|b| b.providers().join("+")).unwrap_or_default()
+        );
+        let mut cfg = ConfigItem::default();
+        cfg.protocol = "MRTT".into();
+        cfg.peer = parsed.peer.clone();
+        cfg.password = parsed.password.clone();
+        cfg.name = parsed.name.clone();
+        cfg.raw_link = parsed.raw_link.clone();
+        Ok(cfg)
+    }
+}
+
+fn parse_generic(link: &str, protocol: &str, prefix: &str) -> Result<ConfigItem> {    log::info!("[PARSE][{}] {}", protocol, short_link(link));
     let rest = link.trim_start_matches(prefix);
     let mut peer = String::new();
     let mut password = String::new();

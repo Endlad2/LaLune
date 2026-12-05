@@ -614,9 +614,9 @@ pub fn ensure_proxy_route(runtime: &VpnRuntime, target: IpAddr, events: &EventBu
 // ============================================================
 
 #[cfg(target_os = "windows")]
-pub fn setup_routes(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, events: &EventBus) {
+pub fn setup_routes(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, mtu: u16, events: &EventBus) {
     #[cfg(target_os = "windows")]
-    setup_routes_windows(runtime, tun_ip, tun_dns, events);
+    setup_routes_windows(runtime, tun_ip, tun_dns, mtu, events);
 }
 
 #[cfg(target_os = "windows")]
@@ -626,7 +626,7 @@ pub fn cleanup_routes(runtime: &VpnRuntime, events: &EventBus) {
 }
 
 #[cfg(target_os = "windows")]
-fn setup_routes_windows(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, events: &EventBus) {
+fn setup_routes_windows(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, mtu: u16, events: &EventBus) {
     use std::process::Command;
 
     let gateway = get_physical_gateway();
@@ -648,7 +648,7 @@ fn setup_routes_windows(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, event
 
     let _ = Command::new("netsh")
         .args(["interface", "ipv4", "set", "subinterface",
-               "\"CSQTT\"", &format!("mtu={}", TUN_MTU), "store=active"])
+               "\"CSQTT\"", &format!("mtu={}", mtu), "store=active"])
         .output();
 
     let mut dns_index = 1;
@@ -715,9 +715,10 @@ pub fn start_tun(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
 ) -> Result<()> {
-    start_tun_windows(runtime, tun_ip, tun_dns, events, true)
+    start_tun_windows(runtime, tun_ip, tun_dns, mtu, events, true)
 }
 
 #[cfg(target_os = "windows")]
@@ -725,13 +726,14 @@ pub fn start_proxy_tun(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
 ) -> Result<()> {
-    start_tun_windows(runtime, tun_ip, tun_dns, events, false)
+    start_tun_windows(runtime, tun_ip, tun_dns, mtu, events, false)
 }
 
 #[cfg(target_os = "windows")]
-fn configure_proxy_adapter_windows(tun_ip: &str, events: &EventBus) {
+fn configure_proxy_adapter_windows(tun_ip: &str, mtu: u16, events: &EventBus) {
     use std::process::Command;
 
     let _ = Command::new("netsh")
@@ -745,7 +747,7 @@ fn configure_proxy_adapter_windows(tun_ip: &str, events: &EventBus) {
     let _ = Command::new("netsh")
         .args([
             "interface", "ipv4", "set", "subinterface",
-            "\"CSQTT\"", &format!("mtu={}", TUN_MTU), "store=active",
+            "\"CSQTT\"", &format!("mtu={}", mtu), "store=active",
         ])
         .output();
 
@@ -765,6 +767,7 @@ fn start_tun_windows(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
     full_tunnel: bool,
 ) -> Result<()> {
@@ -810,7 +813,7 @@ fn start_tun_windows(
     *runtime.tun_conf.lock() = Some(TunConf {
         ip: tun_ip.clone(),
         dns: tun_dns.clone(),
-        mtu: TUN_MTU,
+        mtu,
     });
 
     {
@@ -826,9 +829,9 @@ fn start_tun_windows(
     *runtime.session_id.lock() = uuid::Uuid::new_v4().to_string();
 
     if full_tunnel {
-        setup_routes(&runtime, &tun_ip, &tun_dns, &events);
+        setup_routes(&runtime, &tun_ip, &tun_dns, mtu, &events);
     } else {
-        configure_proxy_adapter_windows(&tun_ip, &events);
+        configure_proxy_adapter_windows(&tun_ip, mtu, &events);
     }
 
     let running_a = runtime.running.clone();
@@ -914,9 +917,10 @@ pub fn start_tun(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
 ) -> Result<()> {
-    start_tun_linux(runtime, tun_ip, tun_dns, events, true)
+    start_tun_linux(runtime, tun_ip, tun_dns, mtu, events, true)
 }
 
 #[cfg(target_os = "linux")]
@@ -924,9 +928,10 @@ pub fn start_proxy_tun(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
 ) -> Result<()> {
-    start_tun_linux(runtime, tun_ip, tun_dns, events, false)
+    start_tun_linux(runtime, tun_ip, tun_dns, mtu, events, false)
 }
 
 #[cfg(target_os = "linux")]
@@ -934,6 +939,7 @@ fn start_tun_linux(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
     full_tunnel: bool,
 ) -> Result<()> {
@@ -942,7 +948,7 @@ fn start_tun_linux(
         CSQTT_TUN_NAME,
         &tun_ip,
         &tun_dns,
-        TUN_MTU,
+        mtu,
         CORE_LISTEN_PORT,
         runtime.core_uid.load(Ordering::Acquire),
         runtime.running.clone(),
@@ -955,7 +961,7 @@ fn start_tun_linux(
     *runtime.handle.lock() = Some(session);
     *runtime.started_at.lock() = Some(Instant::now());
     *runtime.session_id.lock() = uuid::Uuid::new_v4().to_string();
-    *runtime.tun_conf.lock() = Some(TunConf { ip: tun_ip, dns: tun_dns, mtu: TUN_MTU });
+    *runtime.tun_conf.lock() = Some(TunConf { ip: tun_ip, dns: tun_dns, mtu });
     events.emit(Event::log(if full_tunnel {
         "[TUN] bridge started (Linux full tunnel)"
     } else {
@@ -973,9 +979,10 @@ pub fn start_tun(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
 ) -> Result<()> {
-    start_tun_macos(runtime, tun_ip, tun_dns, events, true)
+    start_tun_macos(runtime, tun_ip, tun_dns, mtu, events, true)
 }
 
 #[cfg(target_os = "macos")]
@@ -983,9 +990,10 @@ pub fn start_proxy_tun(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
 ) -> Result<()> {
-    start_tun_macos(runtime, tun_ip, tun_dns, events, false)
+    start_tun_macos(runtime, tun_ip, tun_dns, mtu, events, false)
 }
 
 #[cfg(target_os = "macos")]
@@ -993,6 +1001,7 @@ fn start_tun_macos(
     runtime: Arc<VpnRuntime>,
     tun_ip: String,
     tun_dns: String,
+    mtu: u16,
     events: EventBus,
     full_tunnel: bool,
 ) -> Result<()> {
@@ -1001,7 +1010,7 @@ fn start_tun_macos(
     let session = crate::macos_tun::Session::start(
         &tun_ip,
         &tun_dns,
-        TUN_MTU,
+        mtu,
         CORE_LISTEN_PORT,
         runtime.core_pid.load(Ordering::Acquire),
         &peer,
@@ -1015,7 +1024,7 @@ fn start_tun_macos(
     *runtime.handle.lock() = Some(session);
     *runtime.started_at.lock() = Some(Instant::now());
     *runtime.session_id.lock() = uuid::Uuid::new_v4().to_string();
-    *runtime.tun_conf.lock() = Some(TunConf { ip: tun_ip, dns: tun_dns, mtu: TUN_MTU });
+    *runtime.tun_conf.lock() = Some(TunConf { ip: tun_ip, dns: tun_dns, mtu });
     events.emit(Event::log(if full_tunnel {
         "[TUN] bridge started (macOS full tunnel)"
     } else {
@@ -1027,6 +1036,23 @@ fn start_tun_macos(
 // ============================================================
 //  Парсинг логов ядра
 // ============================================================
+
+/// MRTT в packet-режиме сообщает выданные сервером параметры TUN:
+/// `MRTT_RAWCONF|<ip>|<dns-csv>|<mtu>`.
+pub fn parse_mrtt_rawconf(line: &str) -> Option<(String, String, u16)> {
+    let rest = line.trim().strip_prefix("MRTT_RAWCONF|")?;
+    let parts: Vec<&str> = rest.split('|').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let ip = parts[0].trim();
+    let dns = parts[1].trim();
+    let mtu: u16 = parts[2].trim().parse().ok()?;
+    if ip.is_empty() || dns.is_empty() || !(576..=1400).contains(&mtu) {
+        return None;
+    }
+    Some((ip.to_string(), dns.to_string(), mtu))
+}
 
 pub fn parse_tunconf(line: &str) -> Option<(String, String)> {
     if let Some(rest) = line.strip_prefix("TUNCONF:") {

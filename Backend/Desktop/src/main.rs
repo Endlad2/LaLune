@@ -9,6 +9,8 @@ mod core_manager;
 mod csqtt_link_bridge;
 mod events;
 mod lua_runtime;
+mod max_turn;
+mod mrtt;
 mod protocol;
 mod settings;
 mod socks5;

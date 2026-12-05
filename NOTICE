@@ -49,6 +49,26 @@ their own licenses. They are not covered by the Apache License.
      and `tots-client` binaries bundled into LaLune releases are built from
      that upstream source and remain under Apache License 2.0.
 
+  c) MRTT
+     Binaries:
+       mrtt-client-*            (Go client, `go_client/`)
+       lalune-max-turn-*        (LaLune helper built from Core/MaxTurn)
+       mdtt-client-*            (DNS tunnel used by MRTT server bindings)
+     License: GNU General Public License, Version 3
+     Full text: LICENSES/GPL-3.0.txt
+     Upstream:  https://github.com/Endlad2/MRTT
+                (fork of https://github.com/ttrroyy/MRTT)
+
+     MRTT source code is NOT vendored into this repository. LaLune builds the
+     client from a pinned revision of the upstream fork (the `MRTT_REVISION`
+     workflow variable, recorded in `LATEST.MRTT`) and ships the resulting
+     executable as a separate program that LaLune starts as a child process.
+     The complete corresponding source for every distributed MRTT binary is
+     available at the upstream repository at that revision.
+
+     `Core/MaxTurn` is LaLune's own code (Apache 2.0); it only automates a MAX
+     page in Chromium and does not include MRTT sources.
+
 3. Third-party dependencies
 ---------------------------
 Rust, Dart/Flutter, Kotlin/Android, Swift/iOS and Go dependencies are used

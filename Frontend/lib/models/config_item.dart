@@ -29,6 +29,9 @@ class ConfigItem {
 
   /// Подпись протокола для UI: у WDTToR она отличается от id.
   String get protocolLabel => isWdtt ? 'WDTToR (WDTT)' : protocol;
+
+  /// MRTT — туннель через TURN-серверы звонков VK и MAX (mrtt://, mrttsub://).
+  bool get isMrtt => protocol.toUpperCase() == 'MRTT';
   bool get isCsqtt219 => protocol.toUpperCase() == 'CSQTT 2.1.9';
   bool get isCsqtt251 =>
       protocol.toUpperCase() == 'CSQTT 2.5.1' ||

@@ -329,6 +329,38 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Ядро, лежащее рядом с исполняемым файлом LaLune.
+///
+/// Бэкенд и интерфейс стоят в разных каталогах: бэкенд — в `<app_dir>`
+/// (`~/.la-lune/LaLuneManager`), интерфейс — в `<app_dir>/app/LaLune`.
+/// build.py кладёт ядра в сборку интерфейса, поэтому проверяем оба места.
+pub fn bundled_core(name: &str) -> Option<PathBuf> {
+    let backend_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let mut candidates = vec![backend_dir.join(name), backend_dir.join("app").join(name)];
+    if let Ok(app_dir) = app_dir() {
+        candidates.push(app_dir.join(name));
+        candidates.push(app_dir.join("app").join(name));
+    }
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+/// Копирует встроенное ядро в каталог данных, чтобы его можно было обновлять.
+pub fn install_bundled_core(app_dir: &PathBuf, name: &str) -> Option<PathBuf> {
+    let destination = app_dir.join(name);
+    if destination.is_file() {
+        return Some(destination);
+    }
+    let source = bundled_core(name)?;
+    std::fs::create_dir_all(app_dir).ok()?;
+    std::fs::copy(&source, &destination).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o755));
+    }
+    Some(destination)
+}
+
 pub fn core_path_for(app_dir: &PathBuf, protocol_id: &str) -> PathBuf {
     if protocol_id.trim().eq_ignore_ascii_case("CSQTT 2.1.9") {
         #[cfg(target_os = "windows")]

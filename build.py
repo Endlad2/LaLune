@@ -307,6 +307,8 @@ def build_frontend(target_os: str) -> Path:
     if target_os != "macos":
         rename_to_laLune(result_dir, target_os)
     bundle_wb_chat_login(result_dir, target_os)
+    bundle_max_turn(result_dir, target_os)
+    bundle_mrtt_core(result_dir, target_os)
     return result_dir
 
 def bundle_wb_chat_login(result_dir: Path, target_os: str) -> None:
@@ -325,6 +327,54 @@ def bundle_wb_chat_login(result_dir: Path, target_os: str) -> None:
     if not destination.is_file() or destination.stat().st_size == 0:
         die(f"missing or empty WB Chat login helper: {destination}")
     destination.chmod(0o755)
+
+def bundle_max_turn(result_dir: Path, target_os: str) -> None:
+    """Кладёт помощник MAX (Core/MaxTurn) рядом с клиентом.
+
+    Помощник открывает Chromium с профилем пользователя и пишет
+    max-turn.json: MAX выдаёт TURN только своей странице, а ядро MRTT
+    работает в packet-режиме без браузера.
+    """
+    suffix = ".exe" if target_os == "windows" else ""
+    directory = result_dir / "Contents" / "Resources" if target_os == "macos" else result_dir
+    destination = directory / f"lalune-max-turn{suffix}"
+    source_dir = ROOT / "Core" / "MaxTurn"
+    if not source_dir.exists():
+        status("WARN", f"MAX helper sources not found: {source_dir}")
+        return
+    asset = BACKEND_DESKTOP / "assets" / f"max-turn-{target_os}-amd64{suffix}.gz"
+    if os.environ.get("GITHUB_ACTIONS") == "true" and target_os in {"linux", "windows"}:
+        if not asset.is_file():
+            die(f"missing prebuilt MAX helper: {asset}")
+        with gzip.open(asset, "rb") as source, destination.open("wb") as target:
+            shutil.copyfileobj(source, target)
+    else:
+        run(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", str(destination), "."],
+            cwd=source_dir, label="build MAX TURN helper")
+    if not destination.is_file() or destination.stat().st_size == 0:
+        die(f"missing or empty MAX helper: {destination}")
+    destination.chmod(0o755)
+
+
+def bundle_mrtt_core(result_dir: Path, target_os: str) -> None:
+    """Кладёт ядро MRTT и клиент DNS-туннеля рядом с клиентом.
+
+    Ядро запускается из `~/.la-lune/` (его же скачивает бэкенд), но в сборке
+    лежит готовый бинарник: первое подключение работает без сети к релизам.
+    MDTT нужен серверным привязкам VK/MAX: TURN выдаёт VPS через DNS-туннель.
+    """
+    suffix = ".exe" if target_os == "windows" else ""
+    directory = result_dir / "Contents" / "Resources" if target_os == "macos" else result_dir
+    for name in ("mrtt-client", "mdtt-client"):
+        destination = directory / f"{name}{suffix}"
+        asset = BACKEND_DESKTOP / "assets" / f"{name}-{target_os}-amd64{suffix}.gz"
+        if not asset.is_file():
+            status("WARN", f"{name} asset not bundled: {asset}")
+            continue
+        with gzip.open(asset, "rb") as source, destination.open("wb") as target:
+            shutil.copyfileobj(source, target)
+        destination.chmod(0o755)
+
 
 def rename_to_laLune(result_dir: Path, target_os: str) -> None:
     """

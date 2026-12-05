@@ -133,6 +133,60 @@ pub fn wdtt_local_filename() -> &'static str {
     { "wdtt-core" }
 }
 
+// ============================================================
+//  MRTT: Go-клиент из релизов Endlad2/MRTT
+// ============================================================
+
+/// Ядро MRTT публикуется в релизах Endlad2/MRTT под фиксированными именами.
+pub const MRTT_URL_TEMPLATE: &str =
+    "https://github.com/Endlad2/MRTT/releases/latest/download/{FILE}";
+pub const MRTT_LATEST_URL: &str =
+    "https://github.com/Endlad2/MRTT/releases/latest/download/LATEST";
+/// Закреплённая ревизия ядра, встроенная в сборку LaLune.
+pub const MRTT_CORE_VERSION: &str = "stable";
+
+pub fn mrtt_asset_name() -> &'static str {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    { "mrtt-client-windows-amd64.exe" }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { "mrtt-client-linux-amd64" }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    { "mrtt-client-linux-arm64" }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    { "mrtt-client-darwin-arm64" }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    { "mrtt-client-darwin-amd64" }
+    #[cfg(any(
+        all(target_os = "windows", not(target_arch = "x86_64")),
+        all(target_os = "linux", not(any(target_arch = "x86_64", target_arch = "aarch64"))),
+        all(target_os = "macos", not(any(target_arch = "aarch64", target_arch = "x86_64"))),
+        not(any(target_os = "windows", target_os = "linux", target_os = "macos"))
+    ))]
+    { "mrtt-client-unsupported" }
+}
+
+pub fn mrtt_local_filename() -> &'static str {
+    #[cfg(target_os = "windows")]
+    { "mrtt-client.exe" }
+    #[cfg(not(target_os = "windows"))]
+    { "mrtt-client" }
+}
+
+/// Скачивает LATEST (ревизию) ядра MRTT.
+pub async fn fetch_latest_mrtt(client: &reqwest::Client, events: &EventBus) -> Option<String> {
+    fetch_latest_generic(client, events, MRTT_LATEST_URL).await
+}
+
+/// Скачивает ядро MRTT для текущей платформы.
+pub async fn download_mrtt(
+    client: &reqwest::Client,
+    dest: &Path,
+    events: &EventBus,
+) -> Result<()> {
+    let url = MRTT_URL_TEMPLATE.replace("{FILE}", mrtt_asset_name());
+    download_binary(client, &url, dest, events).await
+}
+
 /// Список поддерживаемых протоколов (делегируем в protocol.rs).
 pub fn supported_protocols() -> Vec<serde_json::Value> {
     crate::protocol::supported_protocols()
@@ -546,6 +600,84 @@ impl CoreProcess {
             // The binding file is 0600 and belongs to the GUI user; the group
             // already arrives in --provider-data, so the core does not need it.
             env.retain(|(key, _)| *key != "TOTS_MAX_BINDING");
+            // MRTT reads its MAX assignment and the MDTT tunnel from files the
+            // isolated core UID cannot reach; stage copies into its workdir.
+            if let Some(index) = env.iter().position(|(key, _)| *key == "MRTT_MAX_TURN_FILE") {
+                let source = std::path::PathBuf::from(&env[index].1);
+                match user.stage_max_turn(&source) {
+                    Ok(staged) => {
+                        events.emit(Event::log(format!(
+                            "[CORE] MAX TURN staged for the core: {}",
+                            staged.display()
+                        )));
+                        env[index].1 = staged.to_string_lossy().into_owned();
+                        // Ядро перечитывает файл, когда назначение TURN
+                        // истекает, поэтому копию нужно обновлять: страница
+                        // MAX пишет новый набор каждые ~45 секунд.
+                        let uid = user.uid;
+                        let staged_for_refresh = staged.clone();
+                        tokio::spawn(async move {
+                            let mut last = std::fs::metadata(&source)
+                                .and_then(|meta| meta.modified())
+                                .ok();
+                            loop {
+                                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                                let modified = std::fs::metadata(&source)
+                                    .and_then(|meta| meta.modified())
+                                    .ok();
+                                if modified == last || modified.is_none() {
+                                    continue;
+                                }
+                                last = modified;
+                                let contents = match std::fs::read(&source) {
+                                    Ok(contents) => contents,
+                                    Err(_) => continue,
+                                };
+                                let staging = staged_for_refresh.with_extension("json.new");
+                                let written = (|| -> std::io::Result<()> {
+                                    use std::io::Write;
+                                    use std::os::unix::fs::OpenOptionsExt;
+                                    let mut file = std::fs::OpenOptions::new()
+                                        .write(true)
+                                        .create(true)
+                                        .truncate(true)
+                                        .mode(0o600)
+                                        .open(&staging)?;
+                                    file.write_all(&contents)?;
+                                    drop(file);
+                                    std::os::unix::fs::chown(
+                                        &staging,
+                                        Some(uid),
+                                        Some(uid),
+                                    )?;
+                                    std::fs::rename(&staging, &staged_for_refresh)
+                                })();
+                                if let Err(error) = written {
+                                    log::warn!("[CORE] MAX TURN refresh failed: {error}");
+                                }
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        events.emit(Event::log(format!(
+                            "[CORE] MAX TURN is not staged yet: {error}"
+                        )));
+                        env.remove(index);
+                    }
+                }
+            }
+            if let Some(index) = env.iter().position(|(key, _)| *key == "MRTT_DNS_TUNNEL_BIN") {
+                let source = std::path::PathBuf::from(&env[index].1);
+                match user.stage_helper(&source, "mdtt-client") {
+                    Ok(staged) => env[index].1 = staged.to_string_lossy().into_owned(),
+                    Err(error) => {
+                        events.emit(Event::log(format!(
+                            "[CORE] MDTT tunnel is unavailable: {error}"
+                        )));
+                        env.remove(index);
+                    }
+                }
+            }
         }
 
         if let Some(path) = wb_session {

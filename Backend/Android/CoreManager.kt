@@ -57,6 +57,9 @@ class CoreManager(private val context: Context) {
 
         /** WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS). */
         const val PROTO_WDTT = "WDTToR"
+
+        /** MRTT — Go-клиент MRTT: raw-IP пакеты поверх TURN звонков VK/MAX. */
+        const val PROTO_MRTT = "MRTT"
         const val CSQTT_219_RELEASE = "2026.09.17.17.36"
 
         const val LATEST_CSQTT_URL =
@@ -72,6 +75,8 @@ class CoreManager(private val context: Context) {
             "https://github.com/Endlad2/LaLune/releases/latest/download/tots-android-multiabi.zip"
         const val WDTT_ANDROID_URL =
             "https://github.com/Endlad2/wdtt-rslib/releases/latest/download/wdtt-android-multiabi.zip"
+        const val MRTT_ANDROID_URL =
+            "https://github.com/Endlad2/MRTT/releases/latest/download/mrtt-android-multiabi.zip"
 
         const val PROXY_URL = "http://31.77.148.203:8855/?url="
         const val UA_BROWSER =
@@ -95,6 +100,7 @@ class CoreManager(private val context: Context) {
     private val latestCsqttr = File(appDir, "LATEST.CSQTTR")
     private val latestTots = File(appDir, "LATEST.ToTS")
     private val latestWdtt = File(appDir, "LATEST.WDTToR")
+    private val latestMrtt = File(appDir, "LATEST.MRTT")
 
     // The core process is process-wide: a restarted Backend creates a new
     // CoreManager, and it must still be able to stop the core started by the
@@ -134,6 +140,8 @@ class CoreManager(private val context: Context) {
             // Android пакует исполняемые файлы как .so в jniLibs: ядро
             // запускается из nativeLibraryDir через ProcessBuilder.
             PROTO_WDTT.uppercase() -> "libwdtt.so"
+            // MRTT: одно имя на все ABI, каталог ABI выбирает Android.
+            PROTO_MRTT.uppercase() -> "libmrtt.so"
             else -> null
         }
     }
@@ -172,6 +180,16 @@ class CoreManager(private val context: Context) {
                 }
                 "jniLibs/$abiDir/libwdtt.so"
             }
+            PROTO_MRTT.uppercase() -> {
+                val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: return null
+                val abiDir = when {
+                    abi.contains("arm64") -> "arm64-v8a"
+                    abi.contains("armeabi-v7a") || abi.contains("arm") -> "armeabi-v7a"
+                    abi.contains("x86_64") -> "x86_64"
+                    else -> return null
+                }
+                "jniLibs/$abiDir/libmrtt.so"
+            }
             else -> null
         }
     }
@@ -193,6 +211,21 @@ class CoreManager(private val context: Context) {
             if (native.exists()) return native.absolutePath
             return if (cachedReady) cached.absolutePath else null
         }
+        if (protocol.equals(PROTO_MRTT, ignoreCase = true)) {
+            // Та же логика, что и у ToTS: скачанное ядро MRTT важнее
+            // встроенного, если ревизия в assets/LATEST.MRTT отличается.
+            val bundled = bundledMrttRevision()
+            if (bundled.isEmpty()) {
+                // CI не положил маркер в APK — считаем скачанное ядро новее.
+                if (cachedReady) return cached.absolutePath
+                return if (native.exists()) native.absolutePath else null
+            }
+            if (cachedReady && readLatest(PROTO_MRTT) != bundled) {
+                return cached.absolutePath
+            }
+            if (native.exists()) return native.absolutePath
+            return if (cachedReady) cached.absolutePath else null
+        }
         if (native.exists()) return native.absolutePath
         if (cachedReady) return cached.absolutePath
         return null
@@ -206,6 +239,25 @@ class CoreManager(private val context: Context) {
         ""
     }
 
+    /**
+     * Ревизия MRTT-ядра, встроенного в APK (assets/LATEST.MRTT).
+     * Пустая строка — маркера нет: тогда приоритет у скачанного ядра.
+     */
+    fun bundledMrttRevision(): String {
+        val candidates = listOf(
+            "flutter_assets/assets/LATEST.MRTT",
+            "assets/LATEST.MRTT",
+        )
+        for (path in candidates) {
+            try {
+                return context.assets.open(path).bufferedReader().use { it.readText().trim() }
+            } catch (_: Exception) {
+                // Пробуем следующий путь.
+            }
+        }
+        return ""
+    }
+
     fun readLatest(protocol: String = PROTO_CSQTT): String = try {
         val f = latestFileFor(protocol)
         if (f.exists()) f.readText().trim() else ""
@@ -216,6 +268,7 @@ class CoreManager(private val context: Context) {
         protocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> latestCsqtt219
         protocol.equals(PROTO_TOTS, ignoreCase = true) -> latestTots
         protocol.equals(PROTO_WDTT, ignoreCase = true) -> latestWdtt
+        protocol.equals(PROTO_MRTT, ignoreCase = true) -> latestMrtt
         else -> latestCsqtt
     }
 
@@ -223,6 +276,7 @@ class CoreManager(private val context: Context) {
         if (protocol.equals(PROTO_CSQTT_219, ignoreCase = true)) return CSQTT_219_RELEASE
         if (protocol.equals(PROTO_TOTS, ignoreCase = true)) return "latest"
         if (protocol.equals(PROTO_WDTT, ignoreCase = true)) return "latest"
+        if (protocol.equals(PROTO_MRTT, ignoreCase = true)) return "latest"
         val baseUrl = when {
             protocol.equals(PROTO_CSQTTR, ignoreCase = true) -> LATEST_CSQTTR_URL
             else -> LATEST_CSQTT_URL
@@ -260,6 +314,7 @@ class CoreManager(private val context: Context) {
             protocol.equals(PROTO_CSQTTR, ignoreCase = true) -> downloadCsqttr()
             protocol.equals(PROTO_TOTS, ignoreCase = true) -> downloadTots()
             protocol.equals(PROTO_WDTT, ignoreCase = true) -> downloadWdtt()
+            protocol.equals(PROTO_MRTT, ignoreCase = true) -> downloadMrtt()
             else -> downloadCsqtt()
         }
     }
@@ -364,6 +419,45 @@ class CoreManager(private val context: Context) {
         return false
     }
 
+    /** Скачивает и распаковывает ядро MRTT (libmrtt.so из multi-ABI zip). */
+    private fun downloadMrtt(): Boolean {
+        val remoteEntry = getRemoteAssetName(PROTO_MRTT) ?: return false
+        Log.i(TAG, "[CORE] downloading MRTT $MRTT_ANDROID_URL")
+        for (level in 1..3) {
+            try {
+                val useUrl = if (level == 1) MRTT_ANDROID_URL
+                    else PROXY_URL + URLEncoder.encode(MRTT_ANDROID_URL, "UTF-8")
+                val conn = URL(useUrl).openConnection() as HttpURLConnection
+                conn.connectTimeout = 30_000
+                conn.readTimeout = 120_000
+                conn.setRequestProperty("User-Agent", if (level == 3) UA_CURL else UA_BROWSER)
+                if (conn.responseCode == 200) {
+                    val tmpZip = File(coreDir, "mrtt-android-multiabi.zip.tmp")
+                    conn.inputStream.use { input -> FileOutputStream(tmpZip).use { input.copyTo(it) } }
+                    if (tmpZip.length() < 1024) { tmpZip.delete(); continue }
+                    val dest = File(coreDir, "libmrtt.so")
+                    if (extractFileFromZip(tmpZip, remoteEntry, dest)) {
+                        dest.setExecutable(true, false)
+                        // Версия из архива: по ней getCorePath понимает, что
+                        // скачанное ядро новее встроенного в APK.
+                        val version = listOf("LATEST.MRTT", "LATEST")
+                            .map { name -> extractTextFromZip(tmpZip, name) }
+                            .firstOrNull { it.isNotEmpty() }
+                            .orEmpty()
+                        try { latestMrtt.writeText(version.ifEmpty { "latest" }) } catch (_: Exception) {}
+                        tmpZip.delete()
+                        Log.i(TAG, "[CORE] MRTT extracted OK (${dest.length()} bytes, version=${version.ifEmpty { "latest" }})")
+                        return true
+                    }
+                    tmpZip.delete()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "[DOWNLOAD][MRTT][LEVEL $level] ${e.message}")
+            }
+        }
+        return false
+    }
+
     private fun extractFileFromZip(zip: File, entryName: String, dest: File): Boolean {
         return try {
             java.util.zip.ZipFile(zip).use { zf ->
@@ -430,6 +524,7 @@ class CoreManager(private val context: Context) {
         password: String = "",
         hashes: String = "",
         args: List<String>? = null,
+        mrttBinding: String = "",
         onLog: (String) -> Unit,
     ): Boolean {
         val corePath = getCorePath(protocol) ?: run {
@@ -441,6 +536,8 @@ class CoreManager(private val context: Context) {
             listOf(corePath) + args
         } else if (protocol.equals(PROTO_WDTT, ignoreCase = true)) {
             buildWdttArgs(corePath, peer, password, hashes)
+        } else if (protocol.equals(PROTO_MRTT, ignoreCase = true)) {
+            buildMrttArgs(corePath, peer, password, hashes, mrttBinding)
         } else {
             buildCsqttArgs(corePath, protocol, peer, password, hashes)
         }
@@ -466,6 +563,21 @@ class CoreManager(private val context: Context) {
                 // всегда: файл может появиться позже, а воркеры повторяют bootstrap.
                 pb.environment()["TOTS_MAX_TURN_FILE"] =
                     File(context.filesDir, "la-lune/max-turn.json").absolutePath
+            }
+            if (protocol.equals(PROTO_MRTT, ignoreCase = true)) {
+                // Серверная привязка VK/MAX: Go-клиент читает ключ доступа из
+                // окружения (пароль и grant в аргументы не попадают).
+                if (mrttBinding.isNotBlank()) {
+                    val env = mrttBindingEnv(mrttBinding)
+                    if (env.isEmpty()) {
+                        // Ядро без MRTT_BINDING_* не сможет взять TURN у VPS:
+                        // лучше не стартовать, чем поднимать пустой туннель.
+                        Log.e(TAG, "[CORE] MRTT binding is set but no account could be selected")
+                        onLog("[CORE] MRTT binding error: no account selected")
+                        return false
+                    }
+                    env.forEach { (key, value) -> pb.environment()[key] = value }
+                }
             }
             pb.redirectErrorStream(true)
             pb.directory(coreDir)
@@ -521,11 +633,7 @@ class CoreManager(private val context: Context) {
         password: String,
         hashes: String,
     ): List<String> {
-        val settingsFile = File(appDir, "settings.json")
-        val settings = if (settingsFile.exists()) {
-            try { org.json.JSONObject(settingsFile.readText()) }
-            catch (_: Exception) { org.json.JSONObject() }
-        } else org.json.JSONObject()
+        val settings = readSettings()
 
         var workers = settings.optInt("wdttWorkers", 9)
         workers = ((workers.coerceIn(9, 108)) / 9) * 9
@@ -577,6 +685,207 @@ class CoreManager(private val context: Context) {
         return args
     }
 
+    // ============================================================
+    //  MRTT
+    // ============================================================
+
+    /**
+     * Аргументы ядра MRTT.
+     *
+     * Ядро работает в packet-режиме: слушает `-listen 127.0.0.1:52230` и
+     * обменивается сырыми IP-пакетами с UDP-мостом LaLuneVpnService — тот же
+     * порт, что у CSQTT, поэтому VpnService не меняется.
+     *
+     * [mrttBinding] — JSON серверной привязки TURN из конфига (v3-ссылка).
+     * При привязке свой аккаунт VK/MAX не нужен: ключ доступа уходит в
+     * окружение процесса (MRTT_BINDING_*), а не в аргументы.
+     */
+    private fun buildMrttArgs(
+        corePath: String,
+        peer: String,
+        password: String,
+        hashes: String,
+        mrttBinding: String = "",
+    ): List<String> {
+        val settings = readSettings()
+
+        val workers = settings.optInt("mrttWorkers", 9).coerceIn(1, 162)
+        val obfs = if (settings.optString("mrttObfs", "audio").equals("video", ignoreCase = true)) {
+            "video"
+        } else {
+            "audio"
+        }
+        val turnTransport =
+            if (settings.optString("mrttTurnTransport", "udp").equals("tcp", ignoreCase = true)) "tcp" else "udp"
+        val captchaMode = settings.optString("mrttCaptchaMode", "auto").lowercase().let {
+            if (it == "wv" || it == "rjs") it else "auto"
+        }
+        val nativeSrtp = settings.optString("mrttNativeSrtp", "auto").lowercase().let {
+            if (it == "dtls" || it == "wrap") it else "auto"
+        }
+        // Пустой -go-dns означает дефолт ядра (yandex): передаём явно.
+        val goDns = settings.optString("mrttGoDns", "").trim().ifEmpty { "yandex" }
+        val deviceId = mrttDeviceId(settings)
+        val hasBinding = mrttBinding.isNotBlank()
+
+        val args = mutableListOf(
+            corePath,
+            "-peer", peer,
+            "-password", password,
+            "-n", workers.toString(),
+            "-listen", "127.0.0.1:52230",
+            "-mode", "packet",
+            "-device-id", deviceId,
+            "-obfs", obfs,
+            "-turn-transport", turnTransport,
+            "-go-dns", goDns,
+            "-captcha-mode", captchaMode,
+            "-vk-auth", "account",
+            "-native-srtp", nativeSrtp,
+        )
+        if (settings.optBoolean("mrttNotls", false)) args.add("-notls")
+
+        // При серверной привязке TURN выдаёт VPS: ни -vk, ни -turn не нужны
+        // (ключ доступа приходит в окружении, см. mrttBindingEnv).
+        if (!hasBinding) {
+            val turnHosts = settings.optString("mrttTurnHosts", "").trim()
+            if (turnHosts.isNotEmpty()) {
+                args.add("-turn")
+                args.add(turnHosts)
+            }
+            if (settings.optBoolean("mrttMaxEnabled", false)) {
+                // Личный MAX: TURN пишет скрытый WebView (MaxTurnBridge) в
+                // max-turn.json, ядро перечитывает файл, когда назначение
+                // истекает.
+                args.add("-personal-max")
+                args.add("-vk")
+                args.add("personal-max")
+                args.add("-max-turn-file")
+                args.add(File(appDir, "max-turn.json").absolutePath)
+            } else {
+                val normalized = hashes.replace(' ', ',').replace('\t', ',')
+                    .replace('\n', ',').replace('\r', ',')
+                val clean = normalized.split(',').map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .take(10)
+                if (clean.isNotEmpty()) {
+                    args.add("-vk")
+                    args.add(clean.joinToString(","))
+                }
+            }
+        }
+        return args
+    }
+
+    /**
+     * Переменные окружения серверной привязки MRTT. Пустая карта — привязки
+     * нет (тогда работают личный MAX или VK-хеши из аргументов).
+     */
+    private fun mrttBindingEnv(mrttBinding: String): Map<String, String> {
+        val provider = readSettings().optString("mrttBindingProvider", "").trim()
+        val entry = selectMrttBinding(mrttBinding, provider).first ?: return emptyMap()
+        val env = LinkedHashMap<String, String>()
+        env["MRTT_BINDING_PROVIDER"] = entry.optString("provider", "").trim()
+        env["MRTT_BINDING_URL"] = entry.optString("url", "").trim()
+        env["MRTT_BINDING_GRANT"] = entry.optString("grant", "").trim()
+        val pin = entry.optString("pin", "").trim()
+        if (pin.isNotEmpty()) env["MRTT_BINDING_PIN"] = pin
+        val dnsDomain = entry.optString("dns", "").trim()
+        val dnsKey = entry.optString("dk", "").trim()
+        if (dnsDomain.isNotEmpty() && dnsKey.isNotEmpty()) {
+            env["MRTT_BINDING_DNS_DOMAIN"] = dnsDomain
+            env["MRTT_BINDING_DNS_KEY"] = dnsKey
+            // Клиент DNS-туннеля (MDTT) ставится в nativeLibraryDir рядом с ядром.
+            val tunnel = File(context.applicationInfo.nativeLibraryDir, "libmdtt.so")
+            if (tunnel.isFile) env["MRTT_DNS_TUNNEL_BIN"] = tunnel.absolutePath
+        }
+        return env
+    }
+
+    /**
+     * Проверяет серверную привязку до запуска ядра: null — всё в порядке,
+     * иначе текст ошибки для API (например в ссылке нет выбранного провайдера).
+     */
+    fun mrttBindingError(mrttBinding: String, provider: String = ""): String? =
+        selectMrttBinding(mrttBinding, provider).second
+
+    /**
+     * Активная привязка: `mrttBindingProvider` (vk/max) важнее `selected` из
+     * ссылки. Первый элемент — привязка, второй — ошибка.
+     */
+    private fun selectMrttBinding(
+        mrttBinding: String,
+        provider: String,
+    ): Pair<org.json.JSONObject?, String?> {
+        if (mrttBinding.isBlank()) return null to null
+        val root = try {
+            org.json.JSONObject(mrttBinding)
+        } catch (_: Exception) {
+            return null to "Некорректная привязка TURN в ссылке MRTT"
+        }
+        val entries = try {
+            mrttBindingEntries(root)
+        } catch (e: IllegalArgumentException) {
+            return null to e.message
+        }
+        val requested = provider.trim().lowercase()
+        val selected = if (requested == "vk" || requested == "max") {
+            requested
+        } else {
+            // Одиночная привязка (без массива bindings) не несёт `selected`:
+            // тогда активен её единственный провайдер.
+            root.optString("selected", "").trim()
+                .ifEmpty { entries.first().optString("provider", "").trim() }
+        }
+        val entry = entries.firstOrNull { it.optString("provider", "").trim() == selected }
+            ?: return null to "В этой привязке MRTT нет аккаунта ${selected.uppercase()}"
+        return entry to null
+    }
+
+    /** Привязки из JSON: массив `bindings` или одиночный объект. */
+    private fun mrttBindingEntries(root: org.json.JSONObject): List<org.json.JSONObject> {
+        val raw = root.opt("bindings")
+        val entries: List<org.json.JSONObject> = when (raw) {
+            null -> listOf(root)
+            is org.json.JSONArray -> (0 until raw.length()).map { index ->
+                raw.optJSONObject(index)
+                    ?: throw IllegalArgumentException("Некорректный список привязок TURN")
+            }
+            is org.json.JSONObject -> listOf(raw)
+            else -> throw IllegalArgumentException("Некорректный список привязок TURN")
+        }
+        require(entries.size in 1..2) { "Привязка MRTT должна содержать один или два аккаунта" }
+        return entries
+    }
+
+    /**
+     * Device ID для ядра MRTT: настройка `mrttDeviceId`, иначе ANDROID_ID
+     * (его же использует приложение MRTT).
+     */
+    private fun mrttDeviceId(settings: org.json.JSONObject): String {
+        val configured = settings.optString("mrttDeviceId", "").trim()
+        if (configured.isNotEmpty()) return configured
+        val androidId = try {
+            android.provider.Settings.Secure.getString(
+                context.contentResolver,
+                android.provider.Settings.Secure.ANDROID_ID,
+            ).orEmpty().trim()
+        } catch (_: Exception) {
+            ""
+        }
+        return androidId.ifEmpty { "unknown" }
+    }
+
+    private fun readSettings(): org.json.JSONObject {
+        val settingsFile = File(appDir, "settings.json")
+        return if (settingsFile.exists()) {
+            try { org.json.JSONObject(settingsFile.readText()) }
+            catch (_: Exception) { org.json.JSONObject() }
+        } else {
+            org.json.JSONObject()
+        }
+    }
+
     /** buildCsqttArgs: deviceId УБРАН — новое ядро его не принимает. */
     private fun buildCsqttArgs(
         corePath: String,
@@ -585,11 +894,7 @@ class CoreManager(private val context: Context) {
         password: String,
         hashes: String,
     ): List<String> {
-        val settingsFile = File(appDir, "settings.json")
-        val settings = if (settingsFile.exists()) {
-            try { org.json.JSONObject(settingsFile.readText()) }
-            catch (_: Exception) { org.json.JSONObject() }
-        } else org.json.JSONObject()
+        val settings = readSettings()
 
         var workers = settings.optInt("workers", 9)
         if (workers < 1) workers = 9
@@ -692,7 +997,11 @@ class CoreManager(private val context: Context) {
             "--tun-fd", "--relay-only",
             // WDTToR
             "--obfs", "--vk-auth-mode", "--listen", "--workers", "--device-id",
-            "--log-level", "--tun-name", "--mtu"
+            "--log-level", "--tun-name", "--mtu",
+            // MRTT: значения этих флагов не секретные. Пароль (-password),
+            // хеши (-vk), device id, TURN-хосты и путь к max-turn.json
+            // остаются скрытыми (grant вообще не попадает в argv, он в env).
+            "-mode", "-listen", "-go-dns", "-native-srtp", "-vk-auth"
         )
         var redactNext = false
         return args.mapIndexed { i, arg ->

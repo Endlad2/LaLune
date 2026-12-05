@@ -81,6 +81,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _wdttLocalPortCtl = TextEditingController();
   final _wdttDeviceIdCtl = TextEditingController();
 
+  // MRTT
+  final _mrttWorkersCtl = TextEditingController();
+  final _mrttDeviceIdCtl = TextEditingController();
+  final _mrttTurnHostsCtl = TextEditingController();
+
   final _ipRoutingIpsCtl = TextEditingController();
   String _ipRoutingMode = 'blacklist';
   String _androidAppRoutingMode = 'blacklist';
@@ -101,6 +106,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   bool get _isTots => _selectedConfig?.isTots == true;
   bool get _isWdtt => _selectedConfig?.isWdtt == true;
+  bool get _isMrtt => _selectedConfig?.isMrtt == true;
   bool get _isCsqtt219 => _selectedConfig?.isCsqtt219 == true;
 
   @override
@@ -144,6 +150,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _wdttWorkersCtl.dispose();
     _wdttLocalPortCtl.dispose();
     _wdttDeviceIdCtl.dispose();
+    _mrttWorkersCtl.dispose();
+    _mrttDeviceIdCtl.dispose();
+    _mrttTurnHostsCtl.dispose();
     _ipRoutingIpsCtl.dispose();
     super.dispose();
   }
@@ -211,6 +220,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _wdttWorkersCtl.text = s.wdttWorkers.toString();
     _wdttLocalPortCtl.text = s.wdttLocalPort.toString();
     _wdttDeviceIdCtl.text = s.wdttDeviceId;
+
+    _mrttWorkersCtl.text = s.mrttWorkers.toString();
+    _mrttDeviceIdCtl.text = s.mrttDeviceId;
+    _mrttTurnHostsCtl.text = s.mrttTurnHosts;
     if (_isTots) {
       // A provider cannot be visually enabled when there is no data to put into
       // ToTS provider_data. This also makes the switch state match launch behavior.
@@ -323,6 +336,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       wdttLocalPort:
           (int.tryParse(_wdttLocalPortCtl.text.trim()) ?? 9000).clamp(1024, 65535).toInt(),
       wdttDeviceId: _wdttDeviceIdCtl.text.trim(),
+      mrttWorkers: _normalizedMrttWorkers(),
+      mrttDeviceId: _mrttDeviceIdCtl.text.trim(),
+      mrttTurnHosts: _mrttTurnHostsCtl.text.trim(),
     );
 
     setState(() => _busy = true);
@@ -474,7 +490,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => _sectionTitle('Основные настройки'),
         (_) => GlassCard(child: _buildMainBlock(isOpenWrt: isOpenWrt)),
         (_) => const SizedBox(height: 18),
-        if (!_isTots) ...[
+        // MRTT берёт привязку сервера из ссылки mrtt://, поэтому режимы
+        // авторизации CSQTT (хеши/АвтоAPI/АвтоВК) к нему не применяются.
+        if (!_isTots && !_isMrtt) ...[
           (_) => _sectionTitle('Авторизация'),
           (_) => _buildAuthBlock(vk),
           (_) => const SizedBox(height: 18),
@@ -490,12 +508,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => _sectionTitle(
             _isTots
                 ? 'Настройки ToTS'
-                : (_isWdtt ? 'Настройки WDTToR' : 'Продвинутые настройки')),
+                : (_isWdtt
+                    ? 'Настройки WDTToR'
+                    : (_isMrtt ? 'Настройки MRTT' : 'Продвинутые настройки'))),
         (_) => _isTots
             ? GlassCard(child: _buildTotsBlock(vk, forRouter: isOpenWrt))
             : (_isWdtt
                 ? GlassCard(child: _buildWdttBlock(vk))
-                : GlassCard(child: _buildCsqttAdvancedBlock())),
+                : (_isMrtt
+                    ? GlassCard(child: _buildMrttBlock(forRouter: isOpenWrt))
+                    : GlassCard(child: _buildCsqttAdvancedBlock()))),
         (_) => const SizedBox(height: 18),
         if (_isAndroid && routerState.activeRouter == null) ...[
           (_) => _sectionTitle('Продвинутые настройки Android'),
@@ -534,6 +556,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Widget _buildMainBlock({required bool isOpenWrt}) {
     final cfg = _selectedConfig;
     final automaticWorkers = isOpenWrt && _s.autoWorkers;
+    // Peer/password/CSQTT workers belong to the CSQTT link. MRTT keeps them
+    // inside its own settings block (own workers, no peer/password).
+    final showCsqttCore = !_isTots && !_isMrtt;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -566,7 +591,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
 
-        if (!_isTots) ...[
+        if (showCsqttCore) ...[
           InputRow(label: 'Peer', controller: _peerCtl, readOnly: true),
           InputRow(
             label: 'Password',
@@ -576,7 +601,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ],
 
-        if (!_isTots) Padding(
+        if (showCsqttCore) Padding(
           padding: const EdgeInsets.symmetric(vertical: 5),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -628,7 +653,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ],
           ),
         ),
-        if (!_isTots && isOpenWrt)
+        if (showCsqttCore && isOpenWrt)
           _toggleRow('Авто воркеры', _s.autoWorkers, (v) {
             setState(() => _s = _s.copyWith(autoWorkers: v));
             _markDirty();
@@ -1166,6 +1191,173 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         Text(
           'Пароль подключения и адрес сервера задаются в ссылке wdtt:// самого конфига.',
           style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+        ),
+      ],
+    );
+  }
+
+  /// MRTT: MTU назначает сервер, поэтому отдельного поля MTU нет.
+  int _normalizedMrttWorkers() {
+    final raw = int.tryParse(_mrttWorkersCtl.text.trim()) ?? 9;
+    return raw.clamp(1, 162).toInt();
+  }
+
+  Widget _fieldRow(
+    String label,
+    TextEditingController controller, {
+    String? hint,
+    String? helper,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 130,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(label,
+                  style: TextStyle(color: Colors.white.withOpacity(0.7))),
+            ),
+          ),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              style: const TextStyle(fontSize: 13.5),
+              decoration: InputDecoration(
+                hintText: hint,
+                helperText: helper,
+                helperMaxLines: 4,
+                helperStyle: const TextStyle(fontSize: 10.5),
+              ),
+              onChanged: (_) => _markDirty(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMrttBlock({required bool forRouter}) {
+    final bindingProvider = _s.mrttBindingProvider == 'vk'
+        ? 'VK'
+        : (_s.mrttBindingProvider == 'max' ? 'MAX' : 'Из ссылки');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InputRow(
+          label: 'Workers',
+          controller: _mrttWorkersCtl,
+          onChanged: (_) => _markDirty(),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'От 1 до 162. MTU назначает сервер — отдельного поля нет.',
+            style: TextStyle(
+                fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+          ),
+        ),
+        _rowDropdown('Обфускация', _s.mrttObfs, const ['audio', 'video'], (v) {
+          setState(() => _s = _s.copyWith(mrttObfs: v));
+          _markDirty();
+        }),
+        _rowDropdown('TURN-транспорт', _s.mrttTurnTransport.toUpperCase(),
+            const ['UDP', 'TCP'], (v) {
+          setState(() => _s = _s.copyWith(mrttTurnTransport: v.toLowerCase()));
+          _markDirty();
+        }),
+        _rowDropdown(
+          'DNS',
+          _s.mrttGoDns,
+          const [
+            'yandex',
+            'cloudflare',
+            'google',
+            'doh-yandex',
+            'doh-cloudflare',
+            'doh-google',
+            'operator',
+          ],
+          (v) {
+            setState(() => _s = _s.copyWith(mrttGoDns: v));
+            _markDirty();
+          },
+        ),
+        _rowDropdown('Captcha', _s.mrttCaptchaMode, const ['auto', 'wv', 'rjs'],
+            (v) {
+          setState(() => _s = _s.copyWith(mrttCaptchaMode: v));
+          _markDirty();
+        }),
+        _fieldRow('Device ID', _mrttDeviceIdCtl,
+            hint: 'авто', helper: 'Пусто — Device ID выводится автоматически.'),
+        _toggleRow('Без DTLS (RTP-obfs)', _s.mrttNotls, (v) {
+          setState(() => _s = _s.copyWith(mrttNotls: v));
+          _markDirty();
+        }),
+        _rowDropdown('SRTP', _s.mrttNativeSrtp, const ['auto', 'dtls', 'wrap'],
+            (v) {
+          setState(() => _s = _s.copyWith(mrttNativeSrtp: v));
+          _markDirty();
+        }),
+        _fieldRow('Свои TURN-адреса', _mrttTurnHostsCtl,
+            hint: 'IP или IP:порт через запятую',
+            helper: 'Пусто — TURN из VK/MAX.'),
+        const SizedBox(height: 10),
+        const Divider(height: 1),
+        const SizedBox(height: 12),
+        _rowDropdown('Серверная привязка', bindingProvider,
+            const ['Из ссылки', 'VK', 'MAX'], (v) {
+          setState(() => _s = _s.copyWith(
+              mrttBindingProvider: v == 'VK' ? 'vk' : (v == 'MAX' ? 'max' : '')));
+          _markDirty();
+        }),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, right: 4, bottom: 6),
+          child: Text(
+            'Серверная привязка задаётся ссылкой mrtt:// — клиент только выбирает, '
+            'к какому привязанному аккаунту подключиться.',
+            style: TextStyle(
+                fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+          ),
+        ),
+        _toggleRow('MAX (личный аккаунт)', _s.mrttMaxEnabled, (v) {
+          setState(() => _s = _s.copyWith(mrttMaxEnabled: v));
+          _markDirty();
+        }),
+        MaxBindingActions(
+          onEnabled: (value) {
+            setState(() => _s = _s.copyWith(mrttMaxEnabled: value));
+            _markDirty();
+          },
+          onChanged: () {
+            setState(() {});
+            _markDirty();
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            'Личный MAX требует входа на страницу MAX: Chromium на десктопе, '
+            'WebView на Android. MAX из серверной привязки работает без локального входа.',
+            style: TextStyle(
+                fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
+          ),
+        ),
+        if (forRouter)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'Для роутера сохраните max-binding.json в каталог данных LaLune.',
+              style: TextStyle(fontSize: 11.5, height: 1.4),
+            ),
+          ),
+        const SizedBox(height: 10),
+        Text(
+          'Параметры подключения задаются в ссылке mrtt:// самого конфига.',
+          style: TextStyle(
+              fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
         ),
       ],
     );

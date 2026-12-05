@@ -10,9 +10,11 @@ import '../api/api_exception.dart';
 import '../api/sse_client.dart';
 import '../models/config_item.dart';
 import '../models/vpn_status.dart';
+import '../utils/mrtt_max_turn.dart';
 import '../utils/wb_chat_session.dart';
 import 'configs_notifier.dart';
 import 'providers.dart';
+import 'settings_notifier.dart';
 
 class VpnNotifier extends StateNotifier<VpnStatus> {
   final Ref _ref;
@@ -22,6 +24,7 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
   StreamSubscription<String>? _wbSessionSub;
   bool _reconnectingForSession = false;
   bool _refreshInFlight = false;
+  bool _settingsReloadTried = false;
   DateTime? _connectingSince;
   DateTime? _disconnectingSince;
 
@@ -33,14 +36,51 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
   bool _isConnectTransition(String value) =>
       _connectTransitionStates.contains(value);
 
-  /// Скрытый WebView MAX (только Android). На остальных платформах TURN
+  /// Скрытый WebView MAX (Android) или помощник MAX на десктопе. На iOS TURN
   /// получает само ядро ToTS.
   void _syncMaxBridge(bool start) {
-    if (!Platform.isAndroid) return;
-    const channel = MethodChannel('com.lalune/native');
-    channel.invokeMethod<void>(start ? 'startMaxTurn' : 'stopMaxTurn').catchError(
-      (Object _) {},
-    );
+    if (Platform.isAndroid) {
+      const channel = MethodChannel('com.lalune/native');
+      channel
+          .invokeMethod<void>(start ? 'startMaxTurn' : 'stopMaxTurn')
+          .catchError((Object _) {});
+      return;
+    }
+    unawaited(_syncDesktopMaxTurn(start));
+  }
+
+  /// Конфиг, к которому относится текущее подключение.
+  ConfigItem? _activeConfig() {
+    final configs = _ref.read(configsProvider);
+    final id = state.configId != 0 ? state.configId : configs.selectedId;
+    if (id == null) return null;
+    for (final item in configs.items) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
+  /// MRTT с личным MAX: помощник lalune-max-turn держит max-turn.json, пока
+  /// поднят туннель. Бэкенд сам ждёт этот файл, дополнительных запросов нет.
+  Future<void> _syncDesktopMaxTurn(bool start) async {
+    if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
+    if (!start) {
+      _settingsReloadTried = false;
+      await MrttMaxTurn.instance.stop();
+      return;
+    }
+    final config = _activeConfig();
+    if (config == null || !config.isMrtt) return;
+    var enabled = _ref.read(settingsProvider).data.mrttMaxEnabled;
+    if (!enabled && !_settingsReloadTried) {
+      // Настройки читает только страница настроек, поэтому при подключении
+      // сразу после запуска приложения их нужно загрузить.
+      _settingsReloadTried = true;
+      await _ref.read(settingsProvider.notifier).reload();
+      enabled = _ref.read(settingsProvider).data.mrttMaxEnabled;
+    }
+    if (!enabled) return;
+    await MrttMaxTurn.instance.start();
   }
 
   VpnNotifier(this._ref) : super(VpnStatus.empty) {
@@ -254,6 +294,7 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
     _sse?.dispose();
     _baseUrlSub?.cancel();
     _wbSessionSub?.cancel();
+    unawaited(MrttMaxTurn.instance.stop());
     super.dispose();
   }
 }

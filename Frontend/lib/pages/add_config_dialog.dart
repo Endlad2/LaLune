@@ -24,6 +24,7 @@ const _protocols = <String>[
   'CSQTTR',
   'ToTS',
   'WDTToR',
+  'MRTT',
   'LaLuneSUB',
 ];
 
@@ -41,6 +42,8 @@ String _placeholderFor(String protocol) {
       return 'tots://eyJ2ZXJzaW9uIjoxLC4uLn0';
     case 'WDTToR':
       return 'wdtt://host:56000:56001:9000:пароль:хеш1,хеш2';
+    case 'MRTT':
+      return 'mrtt://<base64url>';
     default:
       return 'csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2';
   }
@@ -110,6 +113,15 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
     Navigator.of(context, rootNavigator: true).pop(
       AddConfigResult(_protocol, link),
     );
+  }
+
+  /// Ссылка `mrtt://` однозначно определяет протокол: выбираем MRTT сразу при
+  /// вставке, чтобы профиль не сохранился с чужим протоколом.
+  void _onLinkChanged(String value) {
+    if (_protocol == 'MRTT') return;
+    if (value.trimLeft().toLowerCase().startsWith('mrtt://')) {
+      setState(() => _protocol = 'MRTT');
+    }
   }
 
   @override
@@ -188,6 +200,7 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
                 smartQuotesType: SmartQuotesType.disabled,
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _save(),
+                onChanged: _onLinkChanged,
                 maxLines: 4,
                 minLines: keyboardVisible ? 1 : 2,
                 style: const TextStyle(fontSize: 13),

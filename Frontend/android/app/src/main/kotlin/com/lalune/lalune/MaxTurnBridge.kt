@@ -28,7 +28,9 @@ import java.net.URL
  * просим у него токен звонка и параметры ICE через тот же сокет.
  *
  * Файл `max-turn.json` пишется в каталог данных LaLune; ядро читает его при
- * каждом bootstrap и не требует браузера на телефоне.
+ * каждом bootstrap и не требует браузера на телефоне. Мост не зависит от
+ * протокола: его используют и ToTS (`TOTS_MAX_TURN_FILE`), и MRTT
+ * (`-personal-max -max-turn-file`).
  */
 @SuppressLint("SetJavaScriptEnabled")
 class MaxTurnBridge(private val context: Context) {

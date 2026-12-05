@@ -37,6 +37,7 @@ DetectedConfigInput? detectConfigInput(String raw) {
     'tots://',
     r'tots\://',
     'wdtt://',
+    'mrtt://',
   ];
   int? schemeIndex;
   String? scheme;
@@ -78,6 +79,9 @@ DetectedConfigInput? detectConfigInput(String raw) {
     case 'wdtt':
       protocol = 'WDTToR';
       break;
+    case 'mrtt':
+      protocol = 'MRTT';
+      break;
     default:
       if (scheme == 'csqttr://') {
         protocol = 'CSQTTR';
@@ -85,6 +89,8 @@ DetectedConfigInput? detectConfigInput(String raw) {
         protocol = 'ToTS';
       } else if (scheme == 'wdtt://') {
         protocol = 'WDTToR';
+      } else if (scheme == 'mrtt://') {
+        protocol = 'MRTT';
       } else {
         // A plain connect?... link is the legacy 2.1.9 format. Opaque csqtt
         // payloads are handled by the 2.5.1 parser/core in the backends.

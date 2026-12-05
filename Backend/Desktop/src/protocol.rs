@@ -21,6 +21,8 @@ pub enum ProtocolKind {
     Tots,
     /// WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS).
     Wdtt,
+    /// MRTT — Go-клиент: туннель через TURN-серверы звонков VK и MAX.
+    Mrtt,
 }
 
 impl ProtocolKind {
@@ -31,6 +33,7 @@ impl ProtocolKind {
             "TOTS" => Some(Self::Tots),
             // Сравнение идёт по upper-case строке: "WDTToR" → "WDTTOR".
             "WDTTOR" | "WDTTOR (WDTT)" | "WDTTO" | "WDTT" => Some(Self::Wdtt),
+            "MRTT" | "MRTT (TURN VK/MAX)" => Some(Self::Mrtt),
             _ => None,
         }
     }
@@ -41,6 +44,7 @@ impl ProtocolKind {
             Self::Csqttr => "CSQTTR",
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR",
+            Self::Mrtt => "MRTT",
         }
     }
 
@@ -50,6 +54,7 @@ impl ProtocolKind {
             Self::Csqttr => "CSQTTR",
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR (WDTT)",
+            Self::Mrtt => "MRTT (TURN VK/MAX)",
         }
     }
 
@@ -59,6 +64,7 @@ impl ProtocolKind {
             Self::Csqttr => "Endlad2/csqttr-core",
             Self::Tots => "Endlad2/ToTS",
             Self::Wdtt => "Endlad2/wdtt-rslib",
+            Self::Mrtt => "Endlad2/MRTT",
         }
     }
 
@@ -68,6 +74,7 @@ impl ProtocolKind {
             Self::Csqttr => "CSQTTR 2.5.2.",
             Self::Tots => "ToTS: multi-provider transport (VK, Jazz, Ya Docs, Mail Docs, Cups).",
             Self::Wdtt => "WDTToR: WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
+            Self::Mrtt => "MRTT: туннель через TURN-серверы звонков VK и MAX.",
         }
     }
 
@@ -77,6 +84,7 @@ impl ProtocolKind {
             Self::Csqttr => crate::core_manager::csqttr_asset_name(),
             Self::Tots => crate::core_manager::tots_asset_name(),
             Self::Wdtt => crate::core_manager::wdtt_asset_name(),
+            Self::Mrtt => crate::core_manager::mrtt_asset_name(),
         }
     }
 
@@ -86,6 +94,7 @@ impl ProtocolKind {
             Self::Csqttr => crate::core_manager::csqttr_local_filename(),
             Self::Tots => crate::core_manager::tots_local_filename(),
             Self::Wdtt => crate::core_manager::wdtt_local_filename(),
+            Self::Mrtt => crate::core_manager::mrtt_local_filename(),
         }
     }
 }
@@ -132,6 +141,14 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             "description": "WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
             "coreAsset": crate::core_manager::wdtt_asset_name(),
         }),
+        serde_json::json!({
+            "id": "MRTT",
+            "displayName": "MRTT (TURN VK/MAX)",
+            "repo": "Endlad2/MRTT",
+            "realtime": true,
+            "description": "Туннель через TURN-серверы звонков VK и MAX; личный MAX или серверная привязка.",
+            "coreAsset": crate::core_manager::mrtt_asset_name(),
+        }),
     ]
 }
 
@@ -171,6 +188,12 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
             "wdttDeviceId", "autoApiWorkers",
             "showCoreLogs", "ipRoutingMode", "ipRoutingIps",
         ],
+        ProtocolKind::Mrtt => vec![
+            "mrttWorkers", "mrttObfs", "mrttTurnTransport", "mrttGoDns",
+            "mrttCaptchaMode", "mrttDeviceId", "mrttNotls", "mrttNativeSrtp",
+            "mrttTurnHosts", "mrttMaxEnabled", "mrttBindingProvider",
+            "shareVpn", "showCoreLogs", "ipRoutingMode", "ipRoutingIps",
+        ],
     }
 }
 
@@ -186,6 +209,7 @@ pub fn build_args(
         ProtocolKind::Csqtt | ProtocolKind::Csqttr => build_csqtt_args(config, settings, listen_port),
         ProtocolKind::Tots => build_tots_args(config, settings)?,
         ProtocolKind::Wdtt => build_wdtt_args(config, settings)?,
+        ProtocolKind::Mrtt => build_mrtt_args(config, settings, listen_port, &crate::state::app_dir()?)?,
     })
 }
 
@@ -250,6 +274,206 @@ fn build_wdtt_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     args.push("--log-level".into());
     args.push("info".into());
 
+    Ok(args)
+}
+
+
+// ============================================================
+//  MRTT
+// ============================================================
+
+/// Декодированная ссылка MRTT из конфига.
+///
+/// Ссылка хранится целиком: адрес, пароль и серверные привязки из неё
+/// извлекаются при каждом запуске, поэтому перепривязка аккаунта на VPS не
+/// требует менять конфиг.
+pub fn parse_mrtt_config(config: &ConfigItem) -> Result<crate::mrtt::MrttLink> {
+    let raw = config.raw_link.trim();
+    if raw.to_ascii_lowercase().starts_with("mrtt://") {
+        return crate::mrtt::parse_link(raw);
+    }
+    if config.peer.trim().is_empty() || config.password.is_empty() {
+        return Err(anyhow!("MRTT: пустой peer или пароль в конфиге"));
+    }
+    // Конфиг, сохранённый до появления mrtt://, но с заполненными полями.
+    Ok(crate::mrtt::MrttLink {
+        version: 2,
+        name: config.name.clone(),
+        host: config.peer.clone(),
+        peer: config.peer.clone(),
+        password: config.password.clone(),
+        listen_port: 9000,
+        workers: 9,
+        diag_key: String::new(),
+        server_access: None,
+        bindings: None,
+        raw_link: raw.to_string(),
+    })
+}
+
+/// Переменные окружения ядра MRTT: серверная привязка VK/MAX или личный MAX.
+pub fn mrtt_env(
+    config: &ConfigItem,
+    settings: &Settings,
+    app_dir: &std::path::Path,
+) -> Result<Vec<(&'static str, String)>> {
+    let link = parse_mrtt_config(config)?;
+    let mut env: Vec<(&'static str, String)> = Vec::new();
+    if let Some(bindings) = &link.bindings {
+        let binding = bindings.active(&settings.mrtt_binding_provider)?;
+        env.push(("MRTT_BINDING_PROVIDER", binding.provider.clone()));
+        env.push(("MRTT_BINDING_URL", binding.url.clone()));
+        env.push(("MRTT_BINDING_GRANT", binding.grant.clone()));
+        if !binding.pin.is_empty() {
+            env.push(("MRTT_BINDING_PIN", binding.pin.clone()));
+        }
+        if binding.has_dns_tunnel() {
+            // TURN выдаёт VPS через DNS-туннель MDTT: клиенту нужен путь к
+            // бинарнику туннеля. На десктопе его кладёт установщик рядом с ядром.
+            env.push(("MRTT_BINDING_DNS_DOMAIN", binding.dns_domain.clone()));
+            env.push(("MRTT_BINDING_DNS_KEY", binding.dns_key.clone()));
+            if let Some(bin) = mdtt_binary_path(app_dir) {
+                env.push(("MRTT_DNS_TUNNEL_BIN", bin));
+            }
+        }
+        return Ok(env);
+    }
+    if settings.mrtt_max_enabled {
+        // Личный MAX: TURN пишет мост страницы MAX (max-turn.json), ядро
+        // перечитывает файл, когда назначение истекает.
+        env.push((
+            "MRTT_MAX_TURN_FILE",
+            crate::max_turn::turn_file(app_dir).to_string_lossy().into_owned(),
+        ));
+    }
+    Ok(env)
+}
+
+/// Путь к клиенту DNS-туннеля MDTT, если он установлен рядом с ядром.
+fn mdtt_binary_path(app_dir: &std::path::Path) -> Option<String> {
+    let name = if cfg!(target_os = "windows") {
+        "mdtt-client.exe"
+    } else {
+        "mdtt-client"
+    };
+    let installed = app_dir.join(name);
+    if installed.is_file() {
+        return Some(installed.to_string_lossy().into_owned());
+    }
+    // Сборка кладёт туннель рядом с интерфейсом; копируем в каталог данных,
+    // чтобы ядро под отдельным UID могло его запустить.
+    crate::state::install_bundled_core(&app_dir.to_path_buf(), name)
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+/// Аргументы ядра MRTT.
+///
+/// Ядро запускается в packet-режиме: LaLune сама создаёт TUN и обменивается с
+/// ядром сырыми IP-пакетами по UDP на `127.0.0.1:{listen_port}` — одинаково на
+/// Windows, Linux и macOS.
+fn build_mrtt_args(
+    config: &ConfigItem,
+    settings: &Settings,
+    listen_port: u16,
+    app_dir: &std::path::Path,
+) -> Result<Vec<String>> {
+    let link = parse_mrtt_config(config)?;
+    let workers = settings.mrtt_workers.clamp(1, 162);
+    let obfs = if settings.mrtt_obfs.eq_ignore_ascii_case("video") { "video" } else { "audio" };
+    let transport = if settings.mrtt_turn_transport.eq_ignore_ascii_case("tcp") { "tcp" } else { "udp" };
+    let captcha = match settings.mrtt_captcha_mode.to_ascii_lowercase().as_str() {
+        "wv" => "wv",
+        "rjs" => "rjs",
+        _ => "auto",
+    };
+    let srtp = match settings.mrtt_native_srtp.to_ascii_lowercase().as_str() {
+        "dtls" => "dtls",
+        "wrap" => "wrap",
+        _ => "auto",
+    };
+    let dns = settings.mrtt_go_dns.trim();
+    let dns = if dns.is_empty() { "yandex" } else { dns };
+    // Device id сервер запоминает в пароле подключения, поэтому он должен
+    // быть стабильным: сначала настройка MRTT, затем общий id LaLune, иначе
+    // детерминированный id из адреса и пароля конфига.
+    let device = {
+        let configured = settings.mrtt_device_id.trim();
+        if !configured.is_empty() {
+            configured.to_string()
+        } else if !settings.device_id.trim().is_empty() {
+            settings.device_id.trim().to_string()
+        } else {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(format!("mrtt\u{0}{}\u{0}{}", link.peer, link.password).as_bytes());
+            let mut bytes = [0u8; 16];
+            bytes.copy_from_slice(&digest[..16]);
+            uuid::Uuid::from_bytes(bytes).to_string()
+        }
+    };
+
+    let mut args: Vec<String> = vec![
+        "-peer".into(), link.peer.clone(),
+        "-password".into(), link.password.clone(),
+        "-n".into(), workers.to_string(),
+        "-listen".into(), format!("127.0.0.1:{listen_port}"),
+        "-mode".into(), "packet".into(),
+        "-device-id".into(), device.to_string(),
+        "-obfs".into(), obfs.into(),
+        "-turn-transport".into(), transport.into(),
+        "-go-dns".into(), dns.into(),
+        "-captcha-mode".into(), captcha.into(),
+        "-vk-auth".into(), "account".into(),
+        "-native-srtp".into(), srtp.into(),
+    ];
+    if settings.mrtt_notls {
+        args.push("-notls".into());
+    }
+    if link.bindings.is_none() {
+        let hosts = settings.mrtt_turn_hosts.trim();
+        if !hosts.is_empty() {
+            args.push("-turn".into());
+            args.push(hosts.to_string());
+        }
+    }
+    if !link.diag_key.is_empty() {
+        args.push("-diag-key".into());
+        args.push(link.diag_key.clone());
+    }
+
+    if link.bindings.is_some() {
+        // TURN выдаёт сервер: своего аккаунта VK/MAX не нужно, ключ привязки
+        // приходит в окружении (см. mrtt_env). `-vk` при привязке не требуется.
+    } else if settings.mrtt_max_enabled {
+        if crate::mrtt::bound_max_group(app_dir)?.is_none() {
+            return Err(anyhow!(
+                "MAX не привязан: нажмите «Привязать» в настройках MRTT"
+            ));
+        }
+        args.push("-personal-max".into());
+        args.push("-vk".into());
+        args.push("personal-max".into());
+        // Путь к max-turn.json передаётся в MRTT_MAX_TURN_FILE: на Linux ядро
+        // работает под отдельным UID и получает подготовленную копию файла.
+    } else {
+        let source = if config.hashes.trim().is_empty() {
+            settings.vk_hashes.as_str()
+        } else {
+            config.hashes.as_str()
+        };
+        let hashes: Vec<&str> = source
+            .split([',', ' ', '\t', '\n', '\r'])
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .take(10)
+            .collect();
+        if hashes.is_empty() {
+            return Err(anyhow!(
+                "MRTT: нет VK-хешей — включите личный MAX, используйте серверную привязку или укажите хеши"
+            ));
+        }
+        args.push("-vk".into());
+        args.push(hashes.join(","));
+    }
     Ok(args)
 }
 
@@ -683,6 +907,7 @@ pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
         }
         ProtocolKind::Tots => "tots://<base64url-json>",
         ProtocolKind::Wdtt => "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2",
+        ProtocolKind::Mrtt => "mrtt://<base64url>",
     }
 }
 
@@ -750,7 +975,6 @@ mod tots_tests {
         assert_eq!(providers["max"]["group_id"], "-80425095163241");
         assert!(providers["max"].get("access_token").is_none());
 
-        std::env::remove_var("LALUNE_APP_DIR");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -836,6 +1060,246 @@ mod tots_tests {
         assert!(args.iter().all(|arg| !arg.contains("wb-chat")));
     }
 
+}
+
+#[cfg(test)]
+mod mrtt_tests {
+    use super::*;
+    use crate::config::ConfigItem;
+
+    const NONCE: [u8; 12] = [3u8; 12];
+
+    fn link_with(fields: &[(&str, &str)]) -> String {
+        crate::mrtt::encode_link(fields, &NONCE)
+    }
+
+    fn v2_config() -> ConfigItem {
+        let link = link_with(&[
+            ("v", "2"),
+            ("name", "MRTT"),
+            ("host", "203.0.113.7"),
+            ("peer", "56001"),
+            ("password", "fixture-password"),
+            ("workers", "18"),
+        ]);
+        let mut config = crate::config::parse_link(&link).unwrap();
+        assert_eq!(config.protocol, "MRTT");
+        assert_eq!(config.peer, "203.0.113.7:56001");
+        config
+    }
+
+    #[test]
+    fn mrtt_is_advertised_to_the_ui() {
+        let protocols = supported_protocols();
+        let mrtt = protocols
+            .iter()
+            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some("MRTT"))
+            .expect("MRTT must be advertised");
+        assert_eq!(mrtt.get("repo").and_then(|v| v.as_str()), Some("Endlad2/MRTT"));
+        assert!(!mrtt
+            .get("coreAsset")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .is_empty());
+        assert_eq!(link_placeholder(ProtocolKind::Mrtt), "mrtt://<base64url>");
+    }
+
+    #[test]
+    fn recognizes_mrtt_ids() {
+        for id in ["MRTT", "mrtt", "MRTT (TURN VK/MAX)"] {
+            assert_eq!(ProtocolKind::from_id(id), Some(ProtocolKind::Mrtt), "{id}");
+        }
+        assert_eq!(ProtocolKind::Mrtt.id(), "MRTT");
+        assert_eq!(ProtocolKind::Mrtt.local_filename(), "mrtt-client");
+    }
+
+    #[test]
+    fn packet_mode_arguments_carry_the_server_and_password() {
+        let mut settings = Settings::default();
+        settings.vk_hashes = "hashone,hashtwo".into();
+        settings.mrtt_workers = 18;
+        settings.mrtt_obfs = "video".into();
+        settings.mrtt_turn_transport = "tcp".into();
+        settings.mrtt_captcha_mode = "wv".into();
+        settings.mrtt_notls = true;
+        let root = std::env::temp_dir().join(format!("lalune-mrtt-args-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let args = build_mrtt_args(&v2_config(), &settings, CORE_LISTEN_PORT, &root).unwrap();
+        let value = |flag: &str| -> String {
+            let index = args.iter().position(|arg| arg == flag).expect(flag);
+            args[index + 1].clone()
+        };
+        assert_eq!(value("-peer"), "203.0.113.7:56001");
+        assert_eq!(value("-password"), "fixture-password");
+        assert_eq!(value("-mode"), "packet");
+        assert_eq!(value("-listen"), format!("127.0.0.1:{CORE_LISTEN_PORT}"));
+        assert_eq!(value("-n"), "18");
+        assert_eq!(value("-obfs"), "video");
+        assert_eq!(value("-turn-transport"), "tcp");
+        assert_eq!(value("-captcha-mode"), "wv");
+        assert_eq!(value("-vk"), "hashone,hashtwo");
+        assert!(args.iter().any(|arg| arg == "-notls"));
+        // Packet mode never asks for a TUN fd.
+        assert!(!args.iter().any(|arg| arg == "-tun-fd-sock"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn personal_max_needs_a_binding_and_passes_the_turn_key() {
+        let root = std::env::temp_dir().join(format!("lalune-mrtt-max-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut settings = Settings::default();
+        settings.mrtt_max_enabled = true;
+        let error = build_mrtt_args(&v2_config(), &settings, CORE_LISTEN_PORT, &root)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("MAX не привязан"), "{error}");
+
+        std::fs::write(
+            root.join("max-binding.json"),
+            br#"{"group_url":"https://web.max.ru/-80425095163241","group_id":"-80425095163241"}"#,
+        )
+        .unwrap();
+        let args = build_mrtt_args(&v2_config(), &settings, CORE_LISTEN_PORT, &root).unwrap();
+        assert!(args.windows(2).any(|pair| pair == ["-vk", "personal-max"]));
+        assert!(args.iter().any(|arg| arg == "-personal-max"));
+        let env = mrtt_env(&v2_config(), &settings, &root).unwrap();
+        assert!(env.iter().any(|(key, value)| *key == "MRTT_MAX_TURN_FILE"
+            && value.ends_with("max-turn.json")));
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    fn binding_json(selected: &str) -> String {
+        serde_json::json!({
+            "selected": selected,
+            "bindings": [
+                {
+                    "provider": "vk",
+                    "peer": "203.0.113.7:56001",
+                    "url": "https://203.0.113.7:56002/api/turn-binding",
+                    "grant": "A".repeat(43),
+                    "workers": 60
+                },
+                {
+                    "provider": "max",
+                    "peer": "203.0.113.7:56001",
+                    "url": "https://203.0.113.7:56002/api/turn-binding",
+                    "grant": "B".repeat(43),
+                    "workers": 100,
+                    "dns": "t.example.org",
+                    "dk": "0123456789abcdef0123456789abcdef"
+                }
+            ]
+        })
+        .to_string()
+    }
+
+    fn v3_config() -> ConfigItem {
+        let binding = binding_json("vk");
+        let link = link_with(&[
+            ("v", "3"),
+            ("name", "MRTT bound"),
+            ("host", "203.0.113.7"),
+            ("peer", "56001"),
+            ("password", "fixture-password"),
+            ("binding", &binding),
+        ]);
+        crate::config::parse_link(&link).unwrap()
+    }
+
+    #[test]
+    fn server_binding_goes_to_the_environment_and_not_to_arguments() {
+        let config = v3_config();
+        let root = std::env::temp_dir().join(format!("lalune-mrtt-bound-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut settings = Settings::default();
+        let env = mrtt_env(&config, &settings, &root).unwrap();
+        let field = |key: &str| {
+            env.iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(field("MRTT_BINDING_PROVIDER"), "vk");
+        assert_eq!(field("MRTT_BINDING_URL"), "https://203.0.113.7:56002/api/turn-binding");
+        assert_eq!(field("MRTT_BINDING_GRANT"), "A".repeat(43));
+        assert!(field("MRTT_BINDING_DNS_DOMAIN").is_empty());
+
+        settings.mrtt_binding_provider = "max".into();
+        let env = mrtt_env(&config, &settings, &root).unwrap();
+        let field = |key: &str| {
+            env.iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(field("MRTT_BINDING_PROVIDER"), "max");
+        assert_eq!(field("MRTT_BINDING_GRANT"), "B".repeat(43));
+        assert_eq!(field("MRTT_BINDING_DNS_DOMAIN"), "t.example.org");
+
+        // A server binding needs no VK hashes and no personal MAX.
+        let args = build_mrtt_args(&config, &settings, CORE_LISTEN_PORT, &root).unwrap();
+        assert!(!args.iter().any(|arg| arg == "-vk"));
+        assert!(!args.iter().any(|arg| arg == "-personal-max"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn mrtt_without_hashes_is_rejected() {
+        let settings = Settings::default();
+        let root = std::env::temp_dir().join(format!("lalune-mrtt-nohash-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let error = build_mrtt_args(&v2_config(), &settings, CORE_LISTEN_PORT, &root)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("нет VK-хешей"), "{error}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn settings_normalize_sanitizes_mrtt_fields() {
+        let mut settings = Settings::default();
+        settings.mrtt_workers = 500;
+        settings.mrtt_obfs = "nonsense".into();
+        settings.mrtt_turn_transport = "quic".into();
+        settings.mrtt_captcha_mode = "weird".into();
+        settings.mrtt_native_srtp = "plain".into();
+        settings.mrtt_binding_provider = "telemost".into();
+        settings.mrtt_go_dns = "  ".into();
+        settings.normalize();
+        assert_eq!(settings.mrtt_workers, 162);
+        assert_eq!(settings.mrtt_obfs, "audio");
+        assert_eq!(settings.mrtt_turn_transport, "udp");
+        assert_eq!(settings.mrtt_captcha_mode, "auto");
+        assert_eq!(settings.mrtt_native_srtp, "auto");
+        assert_eq!(settings.mrtt_binding_provider, "");
+        assert_eq!(settings.mrtt_go_dns, "yandex");
+    }
+
+    #[test]
+    fn mrtt_subscription_imports_the_first_profile() {
+        let inner = link_with(&[
+            ("v", "2"),
+            ("host", "203.0.113.7"),
+            ("peer", "56001"),
+            ("password", "fixture-password"),
+        ]);
+        let document = serde_json::json!({
+            "v": 1,
+            "name": "MRTT подписка",
+            "links": [{"name": "Первый", "link": inner}]
+        })
+        .to_string();
+        let link = format!("mrttsub://{}", crate::mrtt::encrypt_payload(&document, &NONCE));
+        let config = crate::config::parse_link(&link).unwrap();
+        assert_eq!(config.protocol, "MRTT");
+        assert_eq!(config.name, "Первый");
+        assert_eq!(config.peer, "203.0.113.7:56001");
+        assert!(config.raw_link.starts_with("mrtt://"));
+    }
 }
 
 #[cfg(test)]
