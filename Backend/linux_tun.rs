@@ -243,6 +243,28 @@ fn tun_config(name: &str) -> Result<tun::Configuration> {
     Ok(config)
 }
 
+/// Поднимает SO_RCVBUF/SO_SNDBUF моста до 8 МиБ.
+///
+/// Значение просим «на всякий случай» большое: Linux молча урезает его до
+/// net.core.rmem_max, поэтому ошибки здесь нет и быть не должно — если ядро
+/// дало меньше, работает меньше. Отказ setsockopt не фатален: туннель
+/// поднимется и на дефолтном буфере, просто под нагрузкой будет терять пакеты.
+fn tune_socket_buffers(socket: &std::net::UdpSocket) {
+    use std::os::fd::AsRawFd;
+    const SIZE: libc::c_int = 8 * 1024 * 1024;
+    for option in [libc::SO_RCVBUF, libc::SO_SNDBUF] {
+        unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                option,
+                &SIZE as *const libc::c_int as *const libc::c_void,
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+    }
+}
+
 fn configure_interface(name: &str, address: Ipv4Addr, mtu: u16, events: &EventBus) -> Result<()> {
     // Конфигурируем и проверяем интерфейс ДО смены default route.
     // Если хоть один шаг не удался, функция вернёт ошибку, fd закроется и
@@ -316,6 +338,15 @@ impl Session {
         let socket = UdpSocket::from_std({
             let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
             socket.connect((Ipv4Addr::LOCALHOST, core_port))?;
+            // ⚠️ Буферы — не украшение. Мост качает весь трафик машины через
+            // один UDP-сокет, а ядро MRTT/CSQTT шлёт в него со всех своих
+            // воркеров (девять по умолчанию). Дефолтный rmem (~208 КиБ) на
+            // несколько мегабит уже переполняется: ядро отправляет пакеты, а
+            // мост их не успевает забрать — и они теряются молча, потому что
+            // UDP. Снаружи это выглядит как «запросы уходят, ответы не
+            // приходят»: аплинк растёт, даунлинк стоит. На Windows те же 8 МиБ
+            // выставляются в start_tun_windows по той же причине.
+            tune_socket_buffers(&socket);
             socket.set_nonblocking(true)?;
             socket
         })?;
