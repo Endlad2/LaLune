@@ -641,6 +641,24 @@ mod tests {
     }
 
     #[test]
+    fn parses_a_link_the_panel_bot_issues() {
+        // Вывод build_mrtt_link из Telegram-бота панели: v2 без привязки,
+        // поля в порядке контракта, хеши через запятую. Ссылка вшита как
+        // фикстура — если формат разойдётся, сломается именно этот тест.
+        const LINK: &str = "mrtt://esGfmRMlw4WskQz9o81o8OmVZMRL_QBfAcx_KCuON21Bsz-Ph7h7OEXRTASVVHB\
+                            hCUKH-WoBziu1qKz1t8OYg4nctRQjNj3YS2PuzYgp4j3YoPbbolnY81w7HRNrCj_8knUjQBA0Se\
+                            o9vJI5kohWFPgtw7Nh1X0ywKLwjwkQI68t5TTcqETEItHfRYYmwW7Ppf3R3NGnO_NeuvZIG5FP\
+                            cIkzLMlZFlSFDnvt1VTGre4aWo6_";
+        let parsed = parse_link(LINK).unwrap();
+        assert_eq!(parsed.version, 2);
+        assert_eq!(parsed.peer, "203.0.113.10:56010");
+        assert_eq!(parsed.password, "AAECAwQFBgcICQoLDA0ODxAR");
+        assert_eq!(parsed.name, "user · MRTT #1");
+        assert_eq!(parsed.hashes, "hashOne,hashTwo");
+        assert!(parsed.bindings.is_none());
+    }
+
+    #[test]
     fn reads_vk_hashes_embedded_by_a_panel() {
         // Панель кладёт хеши в ссылку: формат MRTT их не описывает, но
         // неизвестное поле собственный клиент игнорирует.
