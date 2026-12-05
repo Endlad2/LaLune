@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +18,16 @@ import (
 
 	"github.com/mxschmitt/playwright-go"
 )
+
+// The script installed into every chat.wb.ru document before the site bundle
+// runs. It captures the session from the running page and posts it back; the
+// same file is shipped as a Flutter asset for the phone WebViews.
+//
+//go:embed wb_chat_session.js
+var wbChatSessionScript string
+
+// wbSessionTimeout bounds one interactive login attempt.
+const wbSessionTimeout = 15 * time.Minute
 
 type chromiumDriver interface {
 	hasChromium() bool
@@ -119,12 +131,16 @@ func launchPlaywright(target string, installOnly bool, sessionPath string) error
 	window.OnClose(func(playwright.BrowserContext) { once.Do(func() { close(closed) }) })
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var requests <-chan playwright.Request
+
+	collector := newSessionCollector()
 	if sessionPath != "" {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 15*time.Minute)
+		ctx, cancel = context.WithTimeout(ctx, wbSessionTimeout)
 		defer cancel()
-		requests = watchSession(window)
+		if err := installSessionCapture(window, collector); err != nil {
+			return err
+		}
+		collector.watchSession(window)
 	}
 
 	var page playwright.Page
@@ -143,38 +159,56 @@ func launchPlaywright(target string, installOnly bool, sessionPath string) error
 		fmt.Fprintln(os.Stderr, "ВБ Чат не загрузился:", err)
 	}
 
-	if target == wbChatURL {
-		go openPrivacyAfterLogin(
-			func() error {
-				// This is an ordinary signed-in navigation label, not account data.
-				return page.GetByText("Все чаты", playwright.PageGetByTextOptions{
-					Exact: playwright.Bool(true),
-				}).First().WaitFor(playwright.LocatorWaitForOptions{
-					State:   playwright.WaitForSelectorStateVisible,
-					Timeout: playwright.Float(15 * 60 * 1000),
-				})
-			},
-			page.URL,
-			func(url string) {
-				if ctx.Err() != nil || page.IsClosed() {
-					return
-				}
-				if _, err := page.Goto(url, playwright.PageGotoOptions{
-					Timeout:   playwright.Float(30000),
-					WaitUntil: playwright.WaitUntilStateCommit,
-				}); err != nil && !page.IsClosed() {
-					fmt.Fprintln(os.Stderr, "Не удалось открыть настройки конфиденциальности ВБ Чата")
-				}
-			},
-		)
+	if sessionPath == "" {
+		select {
+		case <-closed:
+		case <-ctx.Done():
+		}
+		return nil
 	}
 
-	if sessionPath != "" {
-		return saveSessionAfterLogin(ctx, closed, requests, sessionPath)
+	// The address is checked every three seconds on both sides: the page script
+	// does it for its own document, this loop covers a document that loaded
+	// before the script was registered.
+	go collector.pollURL(wbPollInterval, func() string {
+		if page.IsClosed() {
+			return ""
+		}
+		return page.URL()
+	}, closed)
+
+	session, err := collector.await(ctx, closed)
+	if err != nil {
+		return err
 	}
-	select {
-	case <-closed:
-	case <-ctx.Done():
+	data, err := json.Marshal(session)
+	if err != nil {
+		return fmt.Errorf("некорректная сессия ВБ Чата")
+	}
+	return writeSessionFile(sessionPath, data)
+}
+
+// installSessionCapture puts the page script into every document of the window
+// and exposes the bridge it posts the session to.
+//
+// The page script only sends the session while the privacy settings page is
+// open, and this handler checks the address again on its own: the answer tells
+// the page whether to retry, so a save from any other page is not mistaken for
+// a success.
+func installSessionCapture(window playwright.BrowserContext, collector *sessionCollector) error {
+	if wbChatSessionScript == "" {
+		return errors.New("скрипт сессии ВБ Чата не встроен в сборку")
+	}
+	if err := window.AddInitScript(playwright.Script{Content: playwright.String(wbChatSessionScript)}); err != nil {
+		return fmt.Errorf("не удалось установить скрипт сессии ВБ Чата: %w", err)
+	}
+	if err := window.ExposeBinding("laluneWbSession", func(source *playwright.BindingSource, args ...any) any {
+		if source == nil || source.Page == nil || !isPrivacyPage(source.Page.URL()) {
+			return false
+		}
+		return collector.acceptPageSession(args...)
+	}); err != nil {
+		return fmt.Errorf("не удалось открыть канал сессии ВБ Чата: %w", err)
 	}
 	return nil
 }

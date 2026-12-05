@@ -9,7 +9,6 @@ import (
 )
 
 func TestRun(t *testing.T) {
-	const settings = "https://chat.wb.ru/test-settings"
 	tests := []struct {
 		name        string
 		args        []string
@@ -21,13 +20,10 @@ func TestRun(t *testing.T) {
 	}{
 		{name: "login", wantURL: wbChatURL},
 		{name: "save session", args: []string{"--session-path", "test.wb-session"}, wantURL: wbChatURL, wantSession: "test.wb-session"},
-		{name: "cancel session", openErr: errSessionNotReceived, wantURL: wbChatURL, wantCode: 3},
+		{name: "cancel session", args: []string{"--session-path", "test.wb-session"}, openErr: errSessionNotReceived, wantURL: wbChatURL, wantSession: "test.wb-session", wantCode: 3},
 		{name: "install browser", args: []string{"--install-browser"}, wantURL: wbChatURL, wantInstall: true},
-		{name: "confirmed target fixture", args: []string{"--privacy-url", settings}, wantURL: settings},
-		{name: "foreign site", args: []string{"--privacy-url", "https://chat.wb.ru.example.org/privacy"}, wantCode: 2},
-		{name: "HTTP", args: []string{"--privacy-url", "http://chat.wb.ru/privacy"}, wantCode: 2},
-		{name: "userinfo", args: []string{"--privacy-url", "https://name@chat.wb.ru/privacy"}, wantCode: 2},
-		{name: "query data", args: []string{"--privacy-url", "https://chat.wb.ru/privacy?some=thing"}, wantCode: 2},
+		{name: "install and session", args: []string{"--install-browser", "--session-path", "test"}, wantCode: 2},
+		{name: "unexpected argument", args: []string{"privacy-url"}, wantCode: 2},
 		{name: "launch error", openErr: errors.New("test error"), wantURL: wbChatURL, wantCode: 1},
 		{name: "help", args: []string{"--help"}},
 	}
@@ -44,7 +40,8 @@ func TestRun(t *testing.T) {
 				return tt.openErr
 			})
 			if code != tt.wantCode || gotURL != tt.wantURL || gotInstall != tt.wantInstall || gotSession != tt.wantSession {
-				t.Fatalf("run() launched %q (install %t) and returned %d, want %q (%t) and %d (%s)", gotURL, gotInstall, code, tt.wantURL, tt.wantInstall, tt.wantCode, &output)
+				t.Fatalf("run() launched %q (install %t, session %q) and returned %d, want %q (%t, %q) and %d (%s)",
+					gotURL, gotInstall, gotSession, code, tt.wantURL, tt.wantInstall, tt.wantSession, tt.wantCode, &output)
 			}
 		})
 	}

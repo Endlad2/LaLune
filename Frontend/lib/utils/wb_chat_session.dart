@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -89,10 +90,53 @@ Future<void> _writeSession(File destination, Uint8List bytes) async {
   }
 }
 
+/// Событие «сессия ВБ Чата сохранена сама».
+///
+/// Android-страница ВБ Чата каждые 3 секунды проверяет адрес и, когда открыта
+/// https://chat.wb.ru/profile/privacySettings, сохраняет сессию и сообщает об
+/// этом сюда: UI обновляет состояние, а ядро ToTS берёт новый файл при
+/// следующем подключении.
+final wbChatSessionSaved = StreamController<String>.broadcast();
+
+/// Сообщает приложению, что сессия сохранена и её можно использовать.
+void _announce(String account) {
+  if (!wbChatSessionSaved.isClosed) wbChatSessionSaved.add(account);
+}
+
+bool _wbChatEventsBound = false;
+
+void _bindWbChatEvents() {
+  if (_wbChatEventsBound) return;
+  _wbChatEventsBound = true;
+  const MethodChannel('com.lalune/native').setMethodCallHandler((call) async {
+    if (call.method == 'wbSessionSaved' && call.arguments is String) {
+      wbChatSessionSaved.add(call.arguments as String);
+    }
+    return null;
+  });
+}
+
+/// Запускает постоянную страницу ВБ Чата (Android): вход и проверка адреса
+/// происходят без участия пользователя.
+Future<void> watchWbChatSession() async {
+  if (defaultTargetPlatform != TargetPlatform.android) return;
+  final script = await rootBundle.loadString('auth/wb_chat_session.js');
+  await const MethodChannel('com.lalune/native')
+      .invokeMethod<bool>('startWbChatSession', script);
+}
+
+/// Останавливает постоянную страницу ВБ Чата.
+Future<void> stopWbChatSession() async {
+  if (defaultTargetPlatform != TargetPlatform.android) return;
+  await const MethodChannel('com.lalune/native')
+      .invokeMethod<bool>('stopWbChatSession');
+}
+
 Future<bool> openWbChatLogin({File? destination}) async {
   final platform = defaultTargetPlatform;
   final file = destination ?? await _sessionFile();
   if (platform == TargetPlatform.android || platform == TargetPlatform.iOS) {
+    if (platform == TargetPlatform.android) _bindWbChatEvents();
     final script = await rootBundle.loadString('auth/wb_chat_session.js');
     final android = platform == TargetPlatform.android;
     final result = await MethodChannel(
@@ -100,9 +144,11 @@ Future<bool> openWbChatLogin({File? destination}) async {
     ).invokeMethod<String>(android ? 'openWbChat' : 'login', script);
     if (result == null) return false;
     final bytes = Uint8List.fromList(utf8.encode(result));
-    if (_accountId(bytes) == null) throw const FormatException();
+    final account = _accountId(bytes);
+    if (account == null) throw const FormatException();
     await file.parent.create(recursive: true);
     await _writeSession(file, bytes);
+    _announce(account);
     return true;
   }
   if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
@@ -121,7 +167,9 @@ Future<bool> openWbChatLogin({File? destination}) async {
       if (result.exitCode != 0) throw const FileSystemException();
       final bytes = await _readSession(staging);
       if (bytes == null) throw const FormatException();
+      final account = _accountId(bytes);
       await _writeSession(file, bytes);
+      if (account != null) _announce(account);
       return true;
     } finally {
       await directory.delete(recursive: true);
@@ -159,6 +207,8 @@ Future<bool> importWbChatSession() async {
   final destination = await _sessionFile();
   await destination.parent.create(recursive: true);
   await _writeSession(destination, bytes);
+  final account = _accountId(bytes);
+  if (account != null) _announce(account);
   return true;
 }
 

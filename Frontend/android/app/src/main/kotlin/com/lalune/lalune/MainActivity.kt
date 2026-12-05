@@ -21,35 +21,24 @@ import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.Color
-import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import android.os.Message
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
-import androidx.webkit.WebMessageCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -226,7 +215,6 @@ class MainActivity : FlutterActivity() {
     }
 
     private var methodChannel: MethodChannel? = null
-    private var wbChatDialog: Dialog? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var watchdogJob: Job? = null
 
@@ -273,6 +261,27 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "openWbChat" -> openWbChat(call.arguments as? String, result)
+                // Постоянная страница ВБ Чата: адрес проверяется каждые
+                // 3 секунды, сессия сохраняется и импортируется сама.
+                "startWbChatSession" -> {
+                    // Скрипт приходит из Dart (тот же asset, что и в окне
+                    // входа), поэтому путь к asset здесь не угадывается.
+                    val host = findViewById<ViewGroup>(android.R.id.content)
+                    val script = call.arguments as? String
+                    if (host == null) {
+                        result.error("wb_chat_host", "no view root", null)
+                    } else if (script.isNullOrBlank()) {
+                        result.error("wb_chat_script", null, null)
+                    } else {
+                        runOnUiThread { startWbChat(script, host) }
+                        result.success(true)
+                    }
+                }
+                "stopWbChatSession" -> {
+                    wbChatBridge?.stop()
+                    result.success(true)
+                }
+                "wbChatSession" -> result.success(wbChatBridge?.readSession())
                 "openMaxBinding" -> openMaxBinding(result)
                 // Скрытый WebView с MAX: держит страницу открытой, пока идёт
                 // туннель, и пишет max-turn.json для ядра ToTS.
@@ -463,176 +472,41 @@ private val maxSessionProbe = """
     })()
 """.trimIndent()
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private var wbChatBridge: WbChatSessionBridge? = null
+
+    /// Окно входа в ВБ Чат. Сессия берётся из самой страницы: токен не
+    /// вводится и не передаётся, скрипт отдаёт то, что видит браузер.
     private fun openWbChat(script: String?, result: MethodChannel.Result) {
-        if (wbChatDialog != null) {
-            result.error("wb_chat_busy", "Окно ВБ Чата уже открыто", null)
-            return
-        }
         if (script.isNullOrBlank()) {
             result.error("wb_chat_script", null, null)
             return
         }
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
-            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+        if (wbChatBridge?.isShowing == true) {
+            result.error("wb_chat_busy", "Окно ВБ Чата уже открыто", null)
+            return
+        }
+        if (!WbChatSessionBridge.isSupported()) {
+            // Dart показывает по этому коду подсказку обновить WebView.
             result.error("wb_chat_webview_outdated", null, null)
             return
         }
+        val bridge = wbChatBridge
+            ?: WbChatSessionBridge(this, script) { account ->
+                // Сессия сохранена сама: сообщаем UI, чтобы он обновил
+                // состояние и импортировал её без действий пользователя.
+                methodChannel?.invokeMethod("wbSessionSaved", account)
+            }.also { wbChatBridge = it }
+        bridge.show(this) { session -> result.success(session) }
+    }
 
-        val origin = "https://chat.wb.ru"
-        var session: String? = null
-        val title = "Вход в ВБ Чат"
-        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
-        val ui = dialog.context
-        fun dp(value: Int): Int = (value * ui.resources.displayMetrics.density + 0.5f).toInt()
-
-        val titleView = TextView(ui).apply {
-            text = title
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
-        }
-        val toolbar = LinearLayout(ui).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.rgb(21, 26, 34))
-            setPaddingRelative(dp(16), dp(4), dp(8), dp(4))
-            addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(Button(ui, null, android.R.attr.borderlessButtonStyle).apply {
-                text = "Закрыть"
-                setTextColor(Color.WHITE)
-                setOnClickListener { dialog.dismiss() }
-            })
-        }
-        val frame = FrameLayout(ui).apply {
-            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        }
-        val content = LinearLayout(ui).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(toolbar, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-            // Give the WebView a measured area, including after the IME appears.
-            addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        }
-        // Full-screen dialogs can draw under system bars on recent Android.
-        // Leave the toolbar and WebView inside the visible area, including with the IME open.
-        ViewCompat.setOnApplyWindowInsetsListener(content) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
-            )
-            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
-        dialog.setContentView(content)
-        dialog.window?.apply {
-            WindowCompat.setDecorFitsSystemWindows(this, false)
-            clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
-        }
-
-        val client = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                request.url.scheme != "https"
-
-            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (frame.getChildAt(frame.childCount - 1) === view) {
-                    titleView.text = Uri.parse(url).host ?: title
-                }
-            }
-        }
-        fun newWebView() = WebView(ui).apply {
-            isFocusable = true
-            isFocusableInTouchMode = true
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                useWideViewPort = true
-                allowFileAccess = false
-                allowContentAccess = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            }
-            webViewClient = client
-            WebViewCompat.addWebMessageListener(this, "laluneWbSession", setOf(origin)) {
-                _, message, sourceOrigin, isMainFrame, _ ->
-                if (isMainFrame && sourceOrigin.scheme == "https" && sourceOrigin.host == "chat.wb.ru" &&
-                    (sourceOrigin.port == -1 || sourceOrigin.port == 443) &&
-                    message.type == WebMessageCompat.TYPE_STRING && session == null && dialog.isShowing) {
-                    val data = message.data
-                    if (data != null && data.length <= 32768) {
-                        session = data
-                        dialog.dismiss()
-                    }
-                }
-            }
-            WebViewCompat.addDocumentStartJavaScript(this, script, setOf(origin))
-        }
-        fun destroy(view: WebView) {
-            view.stopLoading()
-            frame.removeView(view)
-            view.destroy()
-        }
-
-        val webView = try {
-            newWebView()
-        } catch (_: RuntimeException) {
-            result.error("wb_chat_webview", "Не удалось запустить Android WebView", null)
-            return
-        }
-        var popup: WebView? = null
-        webView.settings.setSupportMultipleWindows(true)
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onCreateWindow(
-                view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message
-            ): Boolean {
-                if (!isUserGesture || popup != null || !view.url.orEmpty().startsWith("$origin/")) {
-                    return false
-                }
-                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-                val child = try {
-                    newWebView()
-                } catch (_: RuntimeException) {
-                    return false
-                }
-                child.webChromeClient = object : WebChromeClient() {
-                    override fun onCloseWindow(window: WebView) {
-                        if (popup !== window) return
-                        popup = null
-                        destroy(window)
-                        titleView.text = webView.url?.let { Uri.parse(it).host } ?: title
-                        webView.requestFocus()
-                    }
-                }
-                popup = child
-                frame.addView(child, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                transport.webView = child
-                resultMsg.sendToTarget()
-                child.requestFocus()
-                return true
-            }
-        }
-        frame.addView(webView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        dialog.setOnDismissListener {
-            wbChatDialog = null
-            val child = popup
-            popup = null
-            child?.let(::destroy)
-            destroy(webView)
-            result.success(session)
-        }
-        wbChatDialog = dialog
-        dialog.show()
-        dialog.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        ViewCompat.requestApplyInsets(content)
-        webView.requestFocus()
-        webView.loadUrl("$origin/")
+    /// Скрытая страница ВБ Чата на всё время работы приложения: она держит
+    /// вход и каждые 3 секунды проверяет адрес, чтобы сохранить сессию.
+    private fun startWbChat(script: String, host: ViewGroup) {
+        val bridge = wbChatBridge
+            ?: WbChatSessionBridge(this, script) { account ->
+                methodChannel?.invokeMethod("wbSessionSaved", account)
+            }.also { wbChatBridge = it }
+        bridge.start(host)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -692,7 +566,8 @@ private val maxSessionProbe = """
     override fun onDestroy() {
         maxTurnBridge.stop()
         maxBindingDialog?.dismiss()
-        wbChatDialog?.dismiss()
+        wbChatBridge?.stop()
+        wbChatBridge = null
         watchdogJob?.cancel()
         watchdogJob = null
         scope.cancel()

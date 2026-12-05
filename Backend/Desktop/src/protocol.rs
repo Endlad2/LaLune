@@ -272,6 +272,34 @@ pub struct TotsUriConfig {
 
 fn default_tots_mtu() -> u16 { 1200 }
 
+/// Only the group hint of a MAX provider object.
+///
+/// Old configs carried `access_token`, `device_id` and `user_agent`; those are
+/// dropped here so they can never reach the core, its arguments or its logs.
+fn max_group_hint(data: &Value) -> Value {
+    let text = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let digits = |raw: &str| {
+        let tail = raw
+            .trim_end_matches('/')
+            .trim_start_matches("https://web.max.ru/");
+        let digits = tail.strip_prefix('-').unwrap_or("");
+        (!digits.is_empty() && digits.len() <= 19 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| format!("-{digits}"))
+    };
+    if let Some(group) = text("group_id").and_then(digits) {
+        return serde_json::json!({ "group_id": group });
+    }
+    if let Some(group) = text("group_url").and_then(digits) {
+        return serde_json::json!({ "group_id": group });
+    }
+    serde_json::json!({})
+}
+
 pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
     let trimmed = link.trim();
     let (scheme, payload) = trimmed.split_once("://")
@@ -296,8 +324,17 @@ pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
     if cfg.provider == "wb-chat" && cfg.provider_data.get("client_user_id").is_some() {
         cfg.provider_data = serde_json::json!({"wb-chat": cfg.provider_data});
     }
-    if cfg.provider == "max" && cfg.provider_data.get("access_token").is_some() {
-        cfg.provider_data = serde_json::json!({"max": cfg.provider_data});
+    if cfg.provider == "max" {
+        // An old config may still carry a MAX account. Neither the account nor
+        // its token belongs in a config any more: the core drives the page the
+        // user signed in with and only needs the group.
+        if !cfg.provider_data.get("max").is_some_and(Value::is_object) {
+            let group = max_group_hint(&cfg.provider_data);
+            cfg.provider_data = serde_json::json!({ "max": group });
+        } else if let Some(max) = cfg.provider_data.get_mut("max") {
+            let group = max_group_hint(max);
+            *max = group;
+        }
     }
     Ok(cfg)
 }
@@ -679,6 +716,52 @@ mod tots_tests {
         assert_eq!(args.iter().any(|arg| arg == "--tun-default-route"), cfg!(windows));
         assert_eq!(args.iter().any(|arg| arg == "--tun-fd"), cfg!(target_os = "linux"));
     }
+    #[test]
+    fn legacy_max_config_keeps_only_the_group() {
+        // Old profiles still carried the account, its token, the device id and
+        // the user agent. None of that may reach the core any more.
+        let data = serde_json::json!({
+            "version": 1,
+            "peer": "203.0.113.1",
+            "webrtc_port": 7800,
+            "turn_port": 7801,
+            "password": "fixture-password",
+            "device_id": "00000000-0000-4000-8000-000000000001",
+            "provider": "max",
+            "provider_data": {
+                "access_token": "secret-token",
+                "device_id": "device",
+                "user_agent": "agent",
+                "group_url": "https://web.max.ru/-80425095163241"
+            },
+            "mtu": 1200
+        });
+        let link = format!("tots://{}", URL_SAFE_NO_PAD.encode(data.to_string()));
+        let config = crate::config::parse_link(&link).unwrap();
+        let parsed = parse_tots_uri(&config.raw_link).unwrap();
+        assert_eq!(parsed.provider_data, serde_json::json!({"max": {"group_id": "-80425095163241"}}));
+        assert!(!config.raw_link.is_empty());
+    }
+
+    #[test]
+    fn max_config_without_a_group_migrates_to_an_empty_relay() {
+        let data = serde_json::json!({
+            "version": 1,
+            "peer": "203.0.113.1",
+            "webrtc_port": 7800,
+            "turn_port": 7801,
+            "password": "fixture-password",
+            "device_id": "00000000-0000-4000-8000-000000000001",
+            "provider": "max",
+            "provider_data": {"access_token": "secret-token"},
+            "mtu": 1200
+        });
+        let link = format!("tots://{}", URL_SAFE_NO_PAD.encode(data.to_string()));
+        let config = crate::config::parse_link(&link).unwrap();
+        let parsed = parse_tots_uri(&config.raw_link).unwrap();
+        assert_eq!(parsed.provider_data, serde_json::json!({"max": {}}));
+    }
+
     #[test]
     fn wb_chat_profile_preserves_account_ids_and_can_be_disabled() {
         let data = serde_json::json!({

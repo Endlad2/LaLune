@@ -6,7 +6,8 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
-import 'package:flutter/services.dart' show MethodCall, MethodChannel;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, StandardMethodCodec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lalune/utils/wb_chat_session.dart';
 
@@ -77,6 +78,46 @@ void main() {
       expect(await destination.readAsString(), session);
     });
   }
+
+  test('a saved session reaches the UI without manual import', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    const channel = MethodChannel('com.lalune/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return call.method == 'startWbChatSession' ? true : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    // Страница ВБ Чата запускается со скриптом из assets.
+    await watchWbChatSession();
+    expect(
+      calls.map((call) => call.method),
+      contains('startWbChatSession'),
+    );
+    expect(
+      calls.last.arguments as String,
+      contains('/profile/privacySettings'),
+    );
+
+    // Сохранение сообщается приложению и доходит до слушателей.
+    final saved = <String>[];
+    final subscription = wbChatSessionSaved.stream.listen(saved.add);
+    addTearDown(subscription.cancel);
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('wbSessionSaved', 'account'),
+      ),
+      (_) {},
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(saved, ['account']);
+  });
 
   test(
     'writes the original session only after a save location is chosen',

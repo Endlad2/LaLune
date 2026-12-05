@@ -65,11 +65,49 @@ pub fn parse_uri(link: &str) -> Result<TotsUri> {
         let data = Value::Object(std::mem::take(&mut uri.provider_data));
         uri.provider_data.insert("wb-chat".into(), data);
     }
-    if uri.provider == "max" && uri.provider_data.contains_key("access_token") {
-        let data = Value::Object(std::mem::take(&mut uri.provider_data));
-        uri.provider_data.insert("max".into(), data);
+    if uri.provider == "max" {
+        // Neither the MAX account nor its token belongs in a config any more.
+        // Only a group hint survives the migration; everything else stays on
+        // the client, where the logged-in page supplies the call.
+        if !uri.provider_data.get("max").is_some_and(Value::is_object) {
+            let group = max_group_hint(&Value::Object(std::mem::take(&mut uri.provider_data)));
+            uri.provider_data.insert("max".into(), group);
+        } else if let Some(max) = uri.provider_data.get_mut("max") {
+            let group = max_group_hint(max);
+            *max = group;
+        }
     }
     Ok(uri)
+}
+
+/// Только подсказка группы из MAX-объекта конфига.
+///
+/// Старые конфиги могли нести `access_token`, `device_id` и `user_agent`;
+/// они отбрасываются, чтобы аккаунт никогда не попадал в ядро и его логи.
+fn max_group_hint(data: &Value) -> Value {
+    let text = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let digits = |raw: &str| {
+        let tail = raw
+            .trim_end_matches('/')
+            .trim_start_matches("https://web.max.ru/");
+        let digits = tail.strip_prefix('-').unwrap_or("");
+        (!digits.is_empty()
+            && digits.len() <= 19
+            && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| format!("-{digits}"))
+    };
+    if let Some(group) = text("group_id").and_then(digits) {
+        return serde_json::json!({ "group_id": group });
+    }
+    if let Some(group) = text("group_url").and_then(digits) {
+        return serde_json::json!({ "group_id": group });
+    }
+    serde_json::json!({})
 }
 
 /// Группа MAX из привязки (max-binding.json).
@@ -222,6 +260,38 @@ mod tests {
         let profile = parse_uri(&link(&config.to_string())).unwrap();
         assert_eq!(profile.provider, "wb-chat");
         assert_eq!(profile.provider_data["wb-chat"], accounts);
+    }
+
+    #[test]
+    fn normalizes_legacy_max_data_to_the_group_only() {
+        let mut config: Value = serde_json::from_str(valid_json()).unwrap();
+        config["provider"] = Value::String("max".into());
+        config["provider_data"] = serde_json::json!({
+            "access_token": "secret-token",
+            "device_id": "device",
+            "user_agent": "agent",
+            "group_url": "https://web.max.ru/-80425095163241"
+        });
+
+        let profile = parse_uri(&link(&config.to_string())).unwrap();
+        assert_eq!(profile.provider, "max");
+        assert_eq!(
+            profile.provider_data["max"],
+            serde_json::json!({"group_id": "-80425095163241"})
+        );
+        assert!(!Value::Object(profile.provider_data.clone())
+            .to_string()
+            .contains("secret-token"));
+    }
+
+    #[test]
+    fn max_config_without_a_group_keeps_an_empty_relay() {
+        let mut config: Value = serde_json::from_str(valid_json()).unwrap();
+        config["provider"] = Value::String("max".into());
+        config["provider_data"] = serde_json::json!({"access_token": "secret-token"});
+
+        let profile = parse_uri(&link(&config.to_string())).unwrap();
+        assert_eq!(profile.provider_data["max"], serde_json::json!({}));
     }
 
     #[test]

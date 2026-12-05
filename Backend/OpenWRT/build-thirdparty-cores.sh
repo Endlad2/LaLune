@@ -17,8 +17,8 @@
 # Ревизии закреплены так же, как у CSQTT-ядер: сборка должна быть
 # воспроизводимой, а не «что сейчас в main».
 TOTS_REPO=Endlad2/ToTS
-TOTS_COMMIT=${LALUNE_TOTS_COMMIT:-5150eac6a17d8e55b4c1052412663f686e8238ff}
-TOTS_SHA256=${LALUNE_TOTS_SHA256:-43b3aac848eddcf80cd74ecafcfaef2da432f1e60b2857bfee3f9d5714561422}
+TOTS_COMMIT=${LALUNE_TOTS_COMMIT:-196e24432d3e60f4b54ad2204964199386ab0e99}
+TOTS_SHA256=${LALUNE_TOTS_SHA256:-d75602dcb0e3bef105945a38a16afa05b42c486dd4a3146c7b5e3889980c69be}
 
 WDTT_REPO=Endlad2/wdtt-rslib
 WDTT_COMMIT=${LALUNE_WDTT_COMMIT:-71dc0da}
@@ -131,7 +131,10 @@ build_tots_core() {
     log_cores "ToTS source: $TOTS_REPO@$TOTS_COMMIT"
 
     local patch_arg=()
-    if target_needs_portable_atomics; then
+    # MAX больше не использует kolibri-net (звонок идёт через страницу
+    # браузера), поэтому патч нужен только в старых ревизиях, где эта
+    # зависимость ещё есть в lock-файле.
+    if target_needs_portable_atomics && grep -q 'name = "kolibri-net"' "$src/Cargo.lock"; then
         local kolibri
         kolibri=$(prepare_kolibri)
         log_cores "patching kolibri-net for 32-bit atomics: $kolibri"

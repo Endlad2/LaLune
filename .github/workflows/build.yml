@@ -20,7 +20,7 @@ env:
   PYTHONUTF8: "1"
   FLUTTER_VERSION: "3.47.5"
   RUST_VERSION: "stable"
-  TOTS_REVISION: 5150eac6a17d8e55b4c1052412663f686e8238ff
+  TOTS_REVISION: 196e24432d3e60f4b54ad2204964199386ab0e99
   LALUNE_VERSION: ${{ inputs.stable_version }}
 
 jobs:
@@ -786,6 +786,11 @@ jobs:
           done
           install -m 644 tots-source/LICENSE tots-source/NOTICE "$staging/"
           install -D -m 644 tots-source/Providers/jazz-session/LICENSE "$staging/Providers/jazz-session/LICENSE"
+          # Ревизия ядра кладётся и в архив, и в assets APK: приложение
+          # сравнивает их и понимает, что скачанное ядро новее встроенного.
+          printf '%s\n' "$TOTS_REVISION" > "$staging/LATEST.ToTS"
+          mkdir -p Frontend/assets
+          printf '%s\n' "$TOTS_REVISION" > Frontend/assets/LATEST.ToTS
           artifact="$PWD/tots-android-multiabi.zip"
           (cd "$staging" && zip -qr "$artifact" .)
 

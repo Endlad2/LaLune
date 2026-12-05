@@ -179,10 +179,31 @@ class CoreManager(private val context: Context) {
     fun getCorePath(protocol: String): String? {
         val name = getCoreName(protocol) ?: return null
         val native = File(context.applicationInfo.nativeLibraryDir, name)
-        if (native.exists()) return native.absolutePath
         val cached = File(coreDir, name)
-        if (cached.exists() && cached.length() > 1024) return cached.absolutePath
+        val cachedReady = cached.exists() && cached.length() > 1024
+        if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
+            // Ядро ToTS обновляется отдельно от APK. Скачанное ядро новее
+            // встроенного, если его ревизия отличается от той, что лежит в
+            // assets APK: иначе исправления провайдеров (например MAX без
+            // токена) не доезжали бы до пользователя.
+            val bundled = bundledTotsRevision()
+            if (cachedReady && bundled.isNotEmpty() && readLatest(PROTO_TOTS) != bundled) {
+                return cached.absolutePath
+            }
+            if (native.exists()) return native.absolutePath
+            return if (cachedReady) cached.absolutePath else null
+        }
+        if (native.exists()) return native.absolutePath
+        if (cachedReady) return cached.absolutePath
         return null
+    }
+
+    /// Ревизия ToTS-ядра, встроенного в APK (assets/LATEST.ToTS).
+    fun bundledTotsRevision(): String = try {
+        context.assets.open("flutter_assets/assets/LATEST.ToTS")
+            .bufferedReader().use { it.readText().trim() }
+    } catch (_: Exception) {
+        ""
     }
 
     fun readLatest(protocol: String = PROTO_CSQTT): String = try {
@@ -293,9 +314,12 @@ class CoreManager(private val context: Context) {
                     val dest = File(coreDir, "libtots.so")
                     if (extractFileFromZip(tmpZip, remoteEntry, dest)) {
                         dest.setExecutable(true, false)
-                        try { latestTots.writeText("latest") } catch (_: Exception) {}
+                        // Версия из архива: по ней приложение понимает, что
+                        // скачанное ядро новее встроенного в APK.
+                        val version = extractTextFromZip(tmpZip, "LATEST.ToTS")
+                        try { latestTots.writeText(version.ifEmpty { "latest" }) } catch (_: Exception) {}
                         tmpZip.delete()
-                        Log.i(TAG, "[CORE] ToTS extracted OK (${dest.length()} bytes)")
+                        Log.i(TAG, "[CORE] ToTS extracted OK (${dest.length()} bytes, version=${version.ifEmpty { "latest" }})")
                         return true
                     }
                     tmpZip.delete()
@@ -355,6 +379,18 @@ class CoreManager(private val context: Context) {
             Log.w(TAG, "extractFileFromZip: ${e.message}")
             false
         }
+    }
+
+    /// Читает небольшой текстовый файл из архива (например LATEST.ToTS).
+    private fun extractTextFromZip(zip: File, entryName: String): String = try {
+        java.util.zip.ZipFile(zip).use { zf ->
+            val entry = zf.entries().asSequence()
+                .firstOrNull { it.name.replace('\\', '/') == entryName }
+            if (entry == null || entry.size > 4096) ""
+            else zf.getInputStream(entry).bufferedReader().use { it.readText().trim() }
+        }
+    } catch (_: Exception) {
+        ""
     }
 
     private fun downloadFrom(baseUrl: String, dest: File): Boolean {

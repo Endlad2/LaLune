@@ -8,7 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_exception.dart';
 import '../api/sse_client.dart';
+import '../models/config_item.dart';
 import '../models/vpn_status.dart';
+import '../utils/wb_chat_session.dart';
+import 'configs_notifier.dart';
 import 'providers.dart';
 
 class VpnNotifier extends StateNotifier<VpnStatus> {
@@ -16,6 +19,8 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
   Timer? _poll;
   SseClient? _sse;
   StreamSubscription<String>? _baseUrlSub;
+  StreamSubscription<String>? _wbSessionSub;
+  bool _reconnectingForSession = false;
   bool _refreshInFlight = false;
   DateTime? _connectingSince;
   DateTime? _disconnectingSince;
@@ -50,6 +55,34 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
       _startSse();
       _refresh();
     });
+    // Сессия ВБ Чата сохранилась автоматически (страница настроек
+    // конфиденциальности открыта в браузере). Ядро читает файл при запуске,
+    // поэтому активный ToTS-туннель перезапускается и сразу импортирует её.
+    _wbSessionSub = wbChatSessionSaved.stream.listen((_) {
+      unawaited(_adoptSavedWbSession());
+    });
+  }
+
+  /// Перезапуск активного ToTS-подключения после автосохранения сессии.
+  Future<void> _adoptSavedWbSession() async {
+    if (_reconnectingForSession || !state.connected) return;
+    final id = state.configId;
+    if (id == 0) return;
+    ConfigItem? config;
+    for (final item in _ref.read(configsProvider).items) {
+      if (item.id == id) {
+        config = item;
+        break;
+      }
+    }
+    if (config == null || !config.isTots) return;
+    _reconnectingForSession = true;
+    try {
+      await disconnect();
+      await connect(id);
+    } finally {
+      _reconnectingForSession = false;
+    }
   }
 
   void _startPolling() {
@@ -220,6 +253,7 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
     _poll?.cancel();
     _sse?.dispose();
     _baseUrlSub?.cancel();
+    _wbSessionSub?.cancel();
     super.dispose();
   }
 }

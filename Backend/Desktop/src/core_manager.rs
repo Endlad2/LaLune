@@ -25,7 +25,7 @@ pub const CSQTT_URL_TEMPLATE: &str =
 pub const CSQTT_219_RELEASE: &str = "2026.09.17.17.36";
 const TOTS_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/{FILE}";
-pub const TOTS_CORE_VERSION: &str = "5150eac6a17d8e55b4c1052412663f686e8238ff";
+pub const TOTS_CORE_VERSION: &str = "196e24432d3e60f4b54ad2204964199386ab0e99";
 
 pub const PROXY_URL: &str = "http://31.77.148.203:8855/?url=";
 pub const USER_AGENT_BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";

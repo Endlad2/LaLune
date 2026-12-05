@@ -239,12 +239,24 @@ import WebKit
     }
 }
 
+/// Окно входа в ВБ Чат.
+///
+/// Сессия не вводится и не передаётся токеном: скрипт
+/// `assets/auth/wb_chat_session.js` работает внутри страницы и отдаёт то, что
+/// видит браузер. Адрес проверяется каждые три секунды, и как только открыта
+/// страница https://chat.wb.ru/profile/privacySettings, сессия сохраняется и
+/// сразу импортируется в ядро ToTS.
 private final class WbChatLoginController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    private static let privacyPath = "/profile/privacySettings"
+    private static let pollInterval: TimeInterval = 3
+
     private let script: String
     private var result: FlutterResult?
     private let content = WKUserContentController()
     private var browser: WKWebView?
     private var popup: WKWebView?
+    private var poll: Timer?
+    private var delivered = false
 
     init(script: String, result: @escaping FlutterResult) {
         self.script = script
@@ -271,6 +283,16 @@ private final class WbChatLoginController: UIViewController, WKNavigationDelegat
         let web = addWebView(configuration)
         browser = web
         web.load(URLRequest(url: URL(string: "https://chat.wb.ru/")!))
+        // Требование: адрес проверяется каждые 3 секунды.
+        poll = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
+            self?.checkAddress()
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        poll?.invalidate()
+        poll = nil
     }
 
     private func addWebView(_ configuration: WKWebViewConfiguration) -> WKWebView {
@@ -280,6 +302,20 @@ private final class WbChatLoginController: UIViewController, WKNavigationDelegat
         web.uiDelegate = self
         view.addSubview(web)
         return web
+    }
+
+    /// Сохраняет сессию только на странице настроек конфиденциальности.
+    private func checkAddress() {
+        guard !delivered, result != nil, let web = browser, let url = web.url else { return }
+        guard url.scheme == "https", url.host == "chat.wb.ru",
+              url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == Self.privacyPath
+        else { return }
+        // Сессию отдаёт сама страница: она уже знает и аккаунт, и токен.
+        web.evaluateJavaScript("(window.__laluneWbChat && window.__laluneWbChat.session()) || ''") {
+            [weak self] value, _ in
+            guard let self, let raw = value as? String, !raw.isEmpty else { return }
+            self.finish(raw)
+        }
     }
 
     func webView(
@@ -315,6 +351,10 @@ private final class WbChatLoginController: UIViewController, WKNavigationDelegat
         guard message.frameInfo.isMainFrame, isChat(message.frameInfo.securityOrigin),
               let value = message.body as? String, value.utf8.count <= 32768
         else { return }
+        // Сообщение принимается только со страницы настроек, как и в Android.
+        guard let url = browser?.url, url.scheme == "https", url.host == "chat.wb.ru",
+              url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == Self.privacyPath
+        else { return }
         finish(value)
     }
 
@@ -332,7 +372,10 @@ private final class WbChatLoginController: UIViewController, WKNavigationDelegat
     }
 
     private func finish(_ value: String?) {
-        guard let result else { return }
+        guard let result, !delivered else { return }
+        delivered = true
+        poll?.invalidate()
+        poll = nil
         self.result = nil
         content.removeScriptMessageHandler(forName: "laluneWbSession")
         browser?.stopLoading()

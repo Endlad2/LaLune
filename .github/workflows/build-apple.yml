@@ -15,7 +15,7 @@ env:
   # pubspec are shared, and a mismatch produces different Dart SDKs for the
   # same source tree.
   RUST_VERSION: stable
-  TOTS_REVISION: 5150eac6a17d8e55b4c1052412663f686e8238ff
+  TOTS_REVISION: 196e24432d3e60f4b54ad2204964199386ab0e99
   FLUTTER_VERSION: "3.47.5"
   XCODE_APP: /Applications/Xcode_15.4.app
   CSQTT_IOS_CORE_URL: https://github.com/Endlad2/csqtt-core/releases/latest/download/libcsqtt_ios_core.a

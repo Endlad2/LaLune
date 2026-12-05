@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
@@ -21,10 +23,27 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
   bool _busy = false;
   bool _openingLogin = false;
 
+  late final StreamSubscription<String> _saved;
+
   @override
   void initState() {
     super.initState();
+    // Сессия сохраняется сама, как только в браузере открыта страница
+    // настроек конфиденциальности: обновляем состояние без действий
+    // пользователя и сразу сообщаем, что она импортирована в ядро.
+    _saved = wbChatSessionSaved.stream.listen((account) {
+      if (!mounted) return;
+      setState(() => _account = account);
+      Toast.show(context, 'Сессия ВБ Чата сохранена и импортирована');
+    });
     _refresh();
+    watchWbChatSession().catchError((Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _saved.cancel();
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -135,6 +154,15 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
             TargetPlatform.macOS,
           }.contains(defaultTargetPlatform))
         const Text('Ожидаю завершения входа в Chromium.'),
+      if (_account == null)
+        const Text(
+          'Откройте https://chat.wb.ru/profile/privacySettings в окне ВБ Чата — '
+          'сессия сохранится автоматически.',
+        ),
+      const Text(
+        'Адрес проверяется каждые 3 секунды: как только открыта страница '
+        'настроек конфиденциальности, сессия сохраняется и импортируется в ToTS.',
+      ),
       if (_account == null)
         const Text('Можно также импортировать файл .wb-session из ToTS.'),
       if (widget.forRouter)
