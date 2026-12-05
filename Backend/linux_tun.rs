@@ -151,11 +151,23 @@ impl Routes {
                 "-4", "rule", "add", "priority", "10622", "lookup", TABLE,
             ]))?;
         } else {
-            // Смена UID/policy routing относится только к CSQTT. Другие ядра
-            // сохраняют прежние пути, права и способ настройки маршрута.
-            if let Err(error) = routes.add(strings(&["-4", "route", "add", "default", "dev", name])) {
-                routes.events.emit(Event::error(error.to_string()));
-            }
+            // Без изолированного UID — один default на туннель, с метрикой.
+            //
+            // ⚠️ Не `add`: на любой машине уже есть default через физический
+            // шлюз, и `ip route add default dev <tun>` падает с
+            // "RTNETLINK answers: File exists". Ошибка уходила только в
+            // событие, туннель объявлялся подключённым, ядро исправно писало
+            // пакеты в TUN — и они там и оставались: интернета нет, а счётчики
+            // растут. `replace` создаёт маршрут или обновляет свой же, поэтому
+            // повторное подключение и остаток от упавшего прошлого раза его не
+            // ломают.
+            //
+            // Метрика 5 ниже физической (100/600), поэтому default уходит в
+            // туннель, а bypass-маршруты остаются на физическом шлюзе: у них
+            // метрика 1 и более длинный префикс.
+            routes.add(strings(&[
+                "-4", "route", "replace", "default", "dev", name, "metric", "5",
+            ]))?;
         }
         let path = PathBuf::from("/etc/resolv.conf");
         let previous = fs::read(&path).context("Чтение исходного resolv.conf")?;
