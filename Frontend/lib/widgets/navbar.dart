@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/assets.dart';
+import 'glass_card.dart';
 
 class NavBar extends StatelessWidget {
   final int currentIndex;
@@ -27,7 +28,8 @@ class NavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final borderRadius = BorderRadius.circular(20);
+    const radius = 20.0;
+    final borderRadius = BorderRadius.circular(radius);
     final bar = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -39,7 +41,6 @@ class NavBar extends StatelessWidget {
           ],
         ),
         borderRadius: borderRadius,
-        border: Border.all(color: Colors.white.withOpacity(0.15), width: 1),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -55,6 +56,11 @@ class NavBar extends StatelessWidget {
           }),
         ),
       ),
+    );
+
+    final glassBar = CustomPaint(
+      foregroundPainter: const GlassRimPainter(radius),
+      child: bar,
     );
 
     final sigma =
@@ -78,8 +84,8 @@ class NavBar extends StatelessWidget {
       child: ClipRRect(
         borderRadius: borderRadius,
         child: BackdropGroup.of(context) == null
-            ? BackdropFilter(filter: filter, child: bar)
-            : BackdropFilter.grouped(filter: filter, child: bar),
+            ? BackdropFilter(filter: filter, child: glassBar)
+            : BackdropFilter.grouped(filter: filter, child: glassBar),
       ),
     );
 

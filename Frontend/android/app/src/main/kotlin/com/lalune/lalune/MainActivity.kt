@@ -33,7 +33,10 @@ import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -480,6 +483,7 @@ private val maxSessionProbe = """
         }
 
         val origin = "https://chat.wb.ru"
+        val cookies = CookieManager.getInstance()
         var session: String? = null
         val title = "Вход в ВБ Чат"
         val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
@@ -540,6 +544,18 @@ private val maxSessionProbe = """
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 request.url.scheme != "https"
 
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) {
+                    Log.w(TAG, "WB Chat main page load failed: WebView code ${error.errorCode}")
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame) {
+                    Log.w(TAG, "WB Chat main page HTTP status ${response.statusCode}")
+                }
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if (frame.getChildAt(frame.childCount - 1) === view) {
                     titleView.text = Uri.parse(url).host ?: title
@@ -557,6 +573,9 @@ private val maxSessionProbe = """
                 allowContentAccess = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             }
+            // The WB ID flow can use embedded cross-site authentication requests.
+            // Enable their cookies only on the dedicated login views.
+            cookies.setAcceptThirdPartyCookies(this, true)
             webViewClient = client
             WebViewCompat.addWebMessageListener(this, "laluneWbSession", setOf(origin)) {
                 _, message, sourceOrigin, isMainFrame, _ ->
@@ -603,6 +622,7 @@ private val maxSessionProbe = """
                     override fun onCloseWindow(window: WebView) {
                         if (popup !== window) return
                         popup = null
+                        cookies.flush()
                         destroy(window)
                         titleView.text = webView.url?.let { Uri.parse(it).host } ?: title
                         webView.requestFocus()
@@ -619,6 +639,7 @@ private val maxSessionProbe = """
         frame.addView(webView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         dialog.setOnDismissListener {
             wbChatDialog = null
+            cookies.flush()
             val child = popup
             popup = null
             child?.let(::destroy)
