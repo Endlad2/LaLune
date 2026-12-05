@@ -15,6 +15,134 @@ use crate::lua_runtime::LuaRuntime;
 use crate::settings::Settings;
 use crate::vpn::VpnRuntime;
 
+/// Files the backend owns in the data directory and can safely carry over.
+const MIGRATED_FILES: [&str; 7] = [
+    "configs.db",
+    "settings.json",
+    "token.json",
+    "session.wb-session",
+    "selected_config_id.txt",
+    "logs_config_id.txt",
+    "device_id.json",
+];
+
+/// Cores that were downloaded into the old directory. Copying them avoids a
+/// pointless re-download after the directory moves.
+#[cfg(not(target_os = "windows"))]
+const MIGRATED_CORES: [&str; 6] = [
+    "tots-client",
+    "csqtt-core",
+    "csqtt-219",
+    "csqttr-core",
+    "wdtt-core",
+    "wintun.dll",
+];
+
+/// Give the data directory back to the user who started the app.
+///
+/// The backend runs elevated, so everything it creates would otherwise belong to
+/// root: the user could not write `session.wb-session` next to it, nor remove an
+/// old installation. Only the directory itself and the files the backend owns
+/// are adopted; the MAX browser profile and the core's copy stay with their own
+/// owners.
+#[cfg(not(target_os = "windows"))]
+fn adopt_ownership(app_dir: &std::path::Path) {
+    let Some(uid) = session_user_uid() else { return; };
+    let chown = |path: &std::path::Path| {
+        if path.exists() {
+            let _ = std::os::unix::fs::chown(path, Some(uid), Some(uid));
+        }
+    };
+    chown(app_dir);
+    for name in [
+        "configs.db",
+        "settings.json",
+        "token.json",
+        "session.wb-session",
+        "logs.log",
+        "LaLuneManager.log",
+        "selected_config_id.txt",
+        "logs_config_id.txt",
+        "device_id.json",
+    ] {
+        chown(&app_dir.join(name));
+    }
+}
+
+/// Copy the data that was written while the backend used root's `HOME`.
+///
+/// Before the app directory followed the GUI user, pkexec made the backend
+/// create `/root/.la-lune`: the saved configs, settings and VK token ended up
+/// there. Moving the directory would silently look like "no configs", so the
+/// first start with the corrected path imports that data once.
+#[cfg(not(target_os = "windows"))]
+fn migrate_from_root_home(app_dir: &std::path::Path) {
+    if app_dir.join("configs.db").exists() {
+        return;
+    }
+    let Some(root_home) = dirs::home_dir() else { return; };
+    let source = root_home.join(".la-lune");
+    if source == app_dir {
+        return;
+    }
+    import_data(&source, app_dir, session_user_uid());
+}
+
+/// Copies the backend-owned files from `source` into `app_dir`.
+#[cfg(not(target_os = "windows"))]
+fn import_data(source: &std::path::Path, app_dir: &std::path::Path, uid: Option<u32>) {
+    if source == app_dir || !source.join("configs.db").exists() {
+        return;
+    }
+    for name in MIGRATED_FILES {
+        let from = source.join(name);
+        if !from.is_file() {
+            continue;
+        }
+        let to = app_dir.join(name);
+        if to.exists() {
+            continue;
+        }
+        if std::fs::copy(&from, &to).is_ok() {
+            if let Some(uid) = uid {
+                let _ = std::os::unix::fs::chown(&to, Some(uid), Some(uid));
+            }
+            log::info!("[INFO] imported {} from {}", name, from.display());
+        }
+    }
+    for name in MIGRATED_CORES {
+        let from = source.join(name);
+        let to = app_dir.join(name);
+        if !from.is_file() || to.exists() {
+            continue;
+        }
+        if std::fs::copy(&from, &to).is_ok() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755));
+            if let Some(uid) = uid {
+                let _ = std::os::unix::fs::chown(&to, Some(uid), Some(uid));
+            }
+            log::info!("[INFO] imported core {}", name);
+        }
+    }
+    // LATEST markers keep an already downloaded core from being fetched again.
+    if let Ok(entries) = std::fs::read_dir(&source) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("LATEST.") {
+                continue;
+            }
+            let to = app_dir.join(name.as_ref());
+            if !to.exists() && std::fs::copy(entry.path(), &to).is_ok() {
+                if let Some(uid) = uid {
+                    let _ = std::os::unix::fs::chown(&to, Some(uid), Some(uid));
+                }
+            }
+        }
+    }
+}
+
 pub struct AppState {
     pub app_dir: PathBuf,
     pub configs_path: PathBuf,
@@ -50,11 +178,21 @@ pub struct AppState {
     shutdown: Notify,
 }
 
+/// The data directory of the GUI user.
+///
+/// On Linux the GUI elevates the backend with pkexec/sudo, which resets `HOME`
+/// to `/root`. Without an override the backend would then read a *different*
+/// `~/.la-lune` than the app: the MAX binding, the WB Chat session, the saved
+/// configs and the downloaded core would all appear missing. The runner passes
+/// `LALUNE_APP_DIR`, and `PKEXEC_UID`/`SUDO_UID` cover a runner that does not.
 pub fn app_dir() -> Result<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         // The Windows runner stores its backend in %APPDATA%; respect the
         // same environment path here, including redirected roaming profiles.
+        if let Some(dir) = std::env::var_os("LALUNE_APP_DIR").filter(|value| !value.is_empty()) {
+            return Ok(PathBuf::from(dir));
+        }
         let dir = std::env::var_os("APPDATA")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
@@ -65,11 +203,72 @@ pub fn app_dir() -> Result<PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        if let Some(dir) = std::env::var_os("LALUNE_APP_DIR").filter(|value| !value.is_empty()) {
+            return Ok(PathBuf::from(dir));
+        }
+        // Elevation dropped the original HOME: recover the GUI user's one.
+        // The data directory itself may not exist yet (fresh install), so only
+        // the home directory is required.
+        if let Some(home) = session_user_home() {
+            if home.is_dir() {
+                return Ok(home.join(".la-lune"));
+            }
+        }
         let dir = dirs::home_dir()
             .ok_or_else(|| anyhow!("cannot resolve HOME"))?
             .join(".la-lune");
         Ok(dir)
     }
+}
+
+/// Home directory of the user who elevated this process, if any.
+///
+/// `PKEXEC_UID` is set by pkexec and `SUDO_UID` by sudo; both are only trusted
+/// while the process really runs as root.
+#[cfg(not(target_os = "windows"))]
+pub fn session_user_home() -> Option<PathBuf> {
+    if unsafe { libc::geteuid() } != 0 {
+        return None;
+    }
+    let uid = ["PKEXEC_UID", "SUDO_UID"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok())
+        .and_then(|value| value.trim().parse::<u32>().ok())?;
+    if uid == 0 {
+        return None;
+    }
+    // Read the passwd database directly: no libc getpwuid state, no allocation
+    // rules and it also works in a stripped container.
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    home_of_uid(&passwd, uid)
+}
+
+/// UID of the user who elevated this process, if any.
+#[cfg(not(target_os = "windows"))]
+pub fn session_user_uid() -> Option<u32> {
+    if unsafe { libc::geteuid() } != 0 {
+        return None;
+    }
+    ["PKEXEC_UID", "SUDO_UID"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok())
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|uid| *uid != 0)
+}
+
+/// Home directory of `uid` in the passwd database text.
+#[cfg(not(target_os = "windows"))]
+fn home_of_uid(passwd: &str, uid: u32) -> Option<PathBuf> {
+    passwd.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        let _name = fields.next()?;
+        let _password = fields.next()?;
+        let id = fields.next()?.parse::<u32>().ok()?;
+        let _gid = fields.next()?;
+        let _gecos = fields.next()?;
+        let home = fields.next()?;
+        (id == uid && !home.is_empty() && home != "/").then(|| PathBuf::from(home))
+    })
 }
 
 // Install packaged cores into the same data directory used by the download API.
@@ -173,6 +372,8 @@ impl AppState {
     pub async fn new() -> Result<Self> {
         let app_dir = app_dir()?;
         std::fs::create_dir_all(&app_dir)?;
+        #[cfg(not(target_os = "windows"))]
+        migrate_from_root_home(&app_dir);
         #[cfg(target_os = "macos")]
         seed_macos_cores(&app_dir)?;
 
@@ -197,6 +398,8 @@ impl AppState {
         let device_id = ensure_device_id(&app_dir, &settings.device_id)?;
         settings.device_id = device_id;
         std::fs::write(&settings_path, serde_json::to_string_pretty(&settings)?)?;
+        #[cfg(not(target_os = "windows"))]
+        adopt_ownership(&app_dir);
 
         let configs = ConfigStore::open(&configs_path)?;
         let selected_config = std::fs::read_to_string(&selected_config_path)
@@ -312,5 +515,69 @@ impl AppState {
 
     pub fn uptime(&self) -> u64 {
         0
+    }
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice:/home/alice:/bin/bash\nsvc:x:61062:61062::/:/usr/sbin/nologin\n";
+
+    #[test]
+    fn imports_the_data_left_in_the_root_home() {
+        let root = std::env::temp_dir().join(format!("lalune-import-{}", uuid::Uuid::new_v4()));
+        let source = root.join("root-home/.la-lune");
+        let target = root.join("user-home/.la-lune");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(source.join("configs.db"), b"db").unwrap();
+        std::fs::write(source.join("settings.json"), b"{}").unwrap();
+        std::fs::write(source.join("LATEST.ToTS"), b"rev").unwrap();
+        std::fs::write(source.join("secret-unrelated"), b"x").unwrap();
+        // An existing file in the target must win over the imported one.
+        std::fs::write(target.join("settings.json"), b"{\"mine\":1}").unwrap();
+
+        import_data(&source, &target, None);
+
+        assert_eq!(std::fs::read(target.join("configs.db")).unwrap(), b"db");
+        assert_eq!(std::fs::read(target.join("settings.json")).unwrap(), b"{\"mine\":1}");
+        assert_eq!(std::fs::read(target.join("LATEST.ToTS")).unwrap(), b"rev");
+        assert!(!target.join("secret-unrelated").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn imports_a_downloaded_core() {
+        let root = std::env::temp_dir().join(format!("lalune-core-{}", uuid::Uuid::new_v4()));
+        let source = root.join("root/.la-lune");
+        let target = root.join("user/.la-lune");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(source.join("configs.db"), b"db").unwrap();
+        std::fs::write(source.join("tots-client"), b"binary").unwrap();
+        std::fs::write(source.join("LATEST.ToTS"), b"rev").unwrap();
+
+        import_data(&source, &target, None);
+
+        let core = target.join("tots-client");
+        assert_eq!(std::fs::read(&core).unwrap(), b"binary");
+        assert_eq!(std::fs::metadata(&core).unwrap().permissions().mode() & 0o111, 0o111);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn resolves_the_gui_user_home() {
+        assert_eq!(home_of_uid(PASSWD, 1000), Some(PathBuf::from("/home/alice")));
+        assert_eq!(home_of_uid(PASSWD, 0), Some(PathBuf::from("/root")));
+    }
+
+    #[test]
+    fn ignores_unknown_users_and_empty_homes() {
+        assert_eq!(home_of_uid(PASSWD, 4242), None);
+        // A service account with "/" as its home is not a usable data dir.
+        assert_eq!(home_of_uid(PASSWD, 61062), None);
+        assert_eq!(home_of_uid("", 1000), None);
     }
 }

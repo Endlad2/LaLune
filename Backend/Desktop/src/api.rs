@@ -1056,7 +1056,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     #[cfg(not(target_os = "linux"))]
     let stdin = std::process::Stdio::null();
     #[cfg(target_os = "macos")]
-    let env = if kind == ProtocolKind::Tots {
+    let mut env = if kind == ProtocolKind::Tots {
         match crate::macos_tun::tots_egress_env() {
             Ok(env) => env,
             Err(error) => {
@@ -1068,7 +1068,20 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         Vec::new()
     };
     #[cfg(not(target_os = "macos"))]
-    let env = Vec::new();
+    let mut env = Vec::new();
+    // MAX работает через уже авторизованную страницу в профиле пользователя.
+    // Бэкенд запущен от root с чужим HOME, поэтому профиль и привязку передаём
+    // явно: иначе ядро открыло бы пустой профиль и не нашло вход.
+    if kind == ProtocolKind::Tots {
+        let profile = state.app_dir.join("max-browser");
+        if profile.is_dir() {
+            env.push(("TOTS_MAX_PROFILE", profile.to_string_lossy().into_owned()));
+        }
+        let binding = state.app_dir.join("max-binding.json");
+        if binding.is_file() {
+            env.push(("TOTS_MAX_BINDING", binding.to_string_lossy().into_owned()));
+        }
+    }
     let core = match CoreProcess::spawn(
         &core_path,
         &args,

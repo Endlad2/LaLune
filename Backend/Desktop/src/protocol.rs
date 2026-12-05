@@ -717,6 +717,44 @@ mod tots_tests {
         assert_eq!(args.iter().any(|arg| arg == "--tun-fd"), cfg!(target_os = "linux"));
     }
     #[test]
+    fn max_binding_from_the_app_dir_reaches_the_core() {
+        // The «Привязать» button writes max-binding.json into the app dir; the
+        // arguments must carry its group even when the config itself has none.
+        let root = std::env::temp_dir().join(format!("lalune-max-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("max-binding.json"),
+            br#"{"group_url":"https://web.max.ru/-80425095163241","group_id":"-80425095163241"}"#,
+        ).unwrap();
+        std::env::set_var("LALUNE_APP_DIR", &root);
+
+        let data = serde_json::json!({
+            "version": 1,
+            "peer": "203.0.113.1",
+            "webrtc_port": 7800,
+            "turn_port": 7801,
+            "password": "fixture-password",
+            "device_id": "00000000-0000-4000-8000-000000000001",
+            "provider": "max",
+            "provider_data": {"max": {}},
+            "mtu": 1200
+        });
+        let link = format!("tots://{}", URL_SAFE_NO_PAD.encode(data.to_string()));
+        let config = crate::config::parse_link(&link).unwrap();
+        let mut settings = Settings::default();
+        settings.tots_max_enabled = true;
+
+        let args = build_tots_args(&config, &settings).unwrap();
+        let provider_data = args.windows(2).find(|p| p[0] == "--provider-data").unwrap();
+        let providers: Value = serde_json::from_str(&provider_data[1]).unwrap();
+        assert_eq!(providers["max"]["group_id"], "-80425095163241");
+        assert!(providers["max"].get("access_token").is_none());
+
+        std::env::remove_var("LALUNE_APP_DIR");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn legacy_max_config_keeps_only_the_group() {
         // Old profiles still carried the account, its token, the device id and
         // the user agent. None of that may reach the core any more.

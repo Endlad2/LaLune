@@ -169,6 +169,12 @@ impl CoreUser {
         Ok(destination)
     }
 
+    /// Профиль MAX, доступный ядру (см. [`stage_profile`]).
+    pub fn stage_max_profile(&self, source: &Path, destination: &Path) -> Result<PathBuf> {
+        stage_profile(source, destination, self.uid)?;
+        Ok(destination.to_path_buf())
+    }
+
     pub fn configure(&self, command: &mut tokio::process::Command, args: &[String]) -> Result<()> {
         let mut args = args.to_vec();
         // Файлы, доступные root, могут лежать в закрытом домашнем каталоге.
@@ -207,5 +213,183 @@ impl Drop for CoreUser {
         if let Err(error) = fs::remove_dir_all(&self.directory) {
             log::warn!("Не удалось удалить временный каталог ядра: {error}");
         }
+    }
+}
+
+/// Файлы профиля MAX, в которых живёт вход в аккаунт.
+const MAX_PROFILE_ENTRIES: [&str; 9] = [
+    "Local State",
+    "First Run",
+    "Default/Preferences",
+    "Default/Secure Preferences",
+    "Default/Cookies",
+    "Default/Network",
+    "Default/Local Storage",
+    "Default/Session Storage",
+    "Default/IndexedDB",
+];
+
+/// Каталог, по наличию которого видно, что копия содержит вход.
+const MAX_PROFILE_SESSION: &str = "Default/Local Storage";
+
+/// Готовит копию профиля MAX для ядра, работающего под `uid`.
+///
+/// Ядро запускается под отдельным UID и своим HOME, поэтому профиль
+/// пользователя (`~/.la-lune/max-browser`) ему недоступен: Chrome не смог бы
+/// ни прочитать сохранённый вход, ни записать свои файлы.
+///
+/// Копия переиспользуется между запусками: страница обновляет токен в своей
+/// localStorage, и перезапись копии из пользовательского профиля на каждом
+/// старте откатила бы этот токен назад. Поэтому копия обновляется только
+/// когда в ней ещё нет сессии или когда пользователь вошёл заново (исходный
+/// профиль стал новее).
+pub fn stage_profile(source: &Path, destination: &Path, uid: u32) -> Result<()> {
+    fs::create_dir_all(destination)?;
+    let seeded = destination.join(MAX_PROFILE_SESSION).is_dir();
+    // Chrome writes into leveldb files below the session directory, so the
+    // newest timestamp in the whole subtree decides, not the directory itself.
+    let user_changed = newest(&source.join(MAX_PROFILE_SESSION))
+        > newest(&destination.join(MAX_PROFILE_SESSION));
+    if !seeded || user_changed {
+        for entry in MAX_PROFILE_ENTRIES {
+            let from = source.join(entry);
+            if !from.exists() {
+                continue;
+            }
+            let to = destination.join(entry);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            copy_tree(&from, &to)?;
+        }
+    }
+    chown_tree(destination, uid)?;
+    Ok(())
+}
+
+/// Самое свежее время изменения в поддереве; отсутствующий путь считается старым.
+fn newest(path: &Path) -> std::time::SystemTime {
+    let mut latest = fs::symlink_metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                latest = latest.max(newest(&entry.path()));
+            }
+        }
+    }
+    latest
+}
+
+/// Копирует файл или каталог; символические ссылки пропускаются, чтобы профиль
+/// не мог увести копию за свои пределы.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(from)?;
+    if metadata.file_type().is_symlink() {
+        return Ok(());
+    }
+    if metadata.is_dir() {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    if !metadata.is_file() {
+        return Ok(());
+    }
+    fs::copy(from, to)?;
+    fs::set_permissions(to, fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+fn chown_tree(path: &Path, uid: u32) -> Result<()> {
+    std::os::unix::fs::chown(path, Some(uid), Some(uid))?;
+    if fs::symlink_metadata(path)?.is_dir() {
+        for entry in fs::read_dir(path)? {
+            chown_tree(&entry?.path(), uid)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn seed_profile(source: &std::path::Path, token: &str) {
+        std::fs::create_dir_all(source.join("Default/Local Storage/leveldb")).unwrap();
+        std::fs::write(source.join("Local State"), b"state").unwrap();
+        std::fs::write(source.join("Default/Local Storage/leveldb/000003.log"), token).unwrap();
+    }
+
+    #[test]
+    fn stages_the_profile_for_the_core_uid() {
+        let root = temp_dir("lalune-stage");
+        let source = root.join("max-browser");
+        let destination = root.join("max-browser-core");
+        seed_profile(&source, "session");
+
+        stage_profile(&source, &destination, unsafe { libc::geteuid() }).unwrap();
+
+        assert_eq!(std::fs::read(destination.join("Local State")).unwrap(), b"state");
+        assert_eq!(
+            std::fs::read(destination.join("Default/Local Storage/leveldb/000003.log")).unwrap(),
+            b"session"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_refreshed_session_survives_the_next_start() {
+        let root = temp_dir("lalune-refresh");
+        let source = root.join("max-browser");
+        let destination = root.join("max-browser-core");
+        seed_profile(&source, "old-token");
+        let uid = unsafe { libc::geteuid() };
+        stage_profile(&source, &destination, uid).unwrap();
+
+        // The core refreshed the token in its copy; the user's profile is older,
+        // so a restart must keep the refreshed copy instead of overwriting it.
+        let copy = destination.join("Default/Local Storage/leveldb/000003.log");
+        std::fs::write(&copy, b"refreshed-token").unwrap();
+        stage_profile(&source, &destination, uid).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"refreshed-token");
+
+        // A fresh sign-in in the user's profile must win over the copy.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        seed_profile(&source, "new-login");
+        stage_profile(&source, &destination, uid).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"new-login");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn copies_a_profile_tree_and_skips_symlinks() {
+        let root = std::env::temp_dir().join(format!("lalune-copy-{}", uuid::Uuid::new_v4()));
+        let source = root.join("profile");
+        std::fs::create_dir_all(source.join("Default/Local Storage/leveldb")).unwrap();
+        std::fs::write(source.join("Local State"), b"state").unwrap();
+        std::fs::write(source.join("Default/Local Storage/leveldb/000003.log"), b"session").unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", source.join("leak")).unwrap();
+
+        let destination = root.join("copy");
+        copy_tree(&source, &destination).unwrap();
+
+        assert_eq!(std::fs::read(destination.join("Local State")).unwrap(), b"state");
+        assert_eq!(
+            std::fs::read(destination.join("Default/Local Storage/leveldb/000003.log")).unwrap(),
+            b"session"
+        );
+        assert!(!destination.join("leak").exists(), "symlinks must not be followed");
+        std::fs::remove_dir_all(&root).ok();
     }
 }

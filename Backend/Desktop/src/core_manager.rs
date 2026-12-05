@@ -519,6 +519,35 @@ impl CoreProcess {
         #[cfg(not(target_os = "linux"))]
         { let _ = isolate_network; cmd.args(args); }
 
+        // The isolated core UID cannot read the GUI user's MAX profile, so the
+        // browser gets a writable copy of just the files that hold the session.
+        #[cfg(target_os = "linux")]
+        if let Some(user) = &user {
+            if let Some(index) = env.iter().position(|(key, _)| *key == "TOTS_MAX_PROFILE") {
+                let source = std::path::PathBuf::from(&env[index].1);
+                if source.is_dir() {
+                    // A copy next to the user's profile: the isolated core UID
+                    // cannot read the original, and the copy must keep the
+                    // refreshed session between runs.
+                    let destination = source
+                        .parent()
+                        .map(|parent| parent.join("max-browser-core"))
+                        .unwrap_or_else(|| source.with_extension("core"));
+                    let staged = user.stage_max_profile(&source, &destination)?;
+                    events.emit(Event::log(format!(
+                        "[CORE] MAX profile staged for the core: {}",
+                        staged.display()
+                    )));
+                    env[index].1 = staged.to_string_lossy().into_owned();
+                } else {
+                    env.remove(index);
+                }
+            }
+            // The binding file is 0600 and belongs to the GUI user; the group
+            // already arrives in --provider-data, so the core does not need it.
+            env.retain(|(key, _)| *key != "TOTS_MAX_BINDING");
+        }
+
         if let Some(path) = wb_session {
             #[cfg(target_os = "linux")]
             let staged;

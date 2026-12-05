@@ -105,9 +105,16 @@ static void start_backend() {
     return;
   }
 
-  const std::string wb_session = lalune_home() + "/.la-lune/session.wb-session";
+  // pkexec/sudo сбрасывают HOME на /root: без явного каталога бэкенд читал бы
+  // чужой ~/.la-lune и не видел ни привязку MAX, ни сессию ВБ Чата, ни конфиги.
+  const std::string app_dir = lalune_home() + "/.la-lune";
+  const std::string wb_session = app_dir + "/session.wb-session";
+  g_autofree char* quoted_app_dir = g_shell_quote(app_dir.c_str());
+  g_autofree char* quoted_home = g_shell_quote(lalune_home().c_str());
   g_autofree char* quoted_session = g_shell_quote(wb_session.c_str());
-  std::string cmd = std::string("TOTS_WB_CHAT_SESSION_FILE=") + quoted_session + " " +
+  std::string cmd = std::string("HOME=") + quoted_home + " " +
+      "LALUNE_APP_DIR=" + quoted_app_dir + " " +
+      "TOTS_WB_CHAT_SESSION_FILE=" + quoted_session + " " +
       "'" + mgr + "'"
       " >'" + manager_log_path() + "' 2>&1 &"
       " echo $! >'" + manager_pid_path() + "'";

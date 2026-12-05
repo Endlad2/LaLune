@@ -63,7 +63,14 @@ async fn main() -> Result<()> {
 
     let app = api::router(state.clone());
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], 1062));
+    // 1062 is the fixed UI port; the override exists so a test instance can run
+    // next to a manager that is already listening there.
+    let port = std::env::var("LALUNE_API_PORT")
+        .ok()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .unwrap_or(1062);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = TcpListener::bind(addr).await?;
     log::info!("API listening on http://{}", addr);
     log::info!("Try: curl http://127.0.0.1:1062/debug/config");
