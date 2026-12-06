@@ -163,6 +163,37 @@ func parseRedirect(rawURL string) redirectResult {
 	return redirectResult{kind: redirectNone}
 }
 
+// chromiumArgs returns the command line Chromium is launched with.
+//
+// ⚠️ GPU compositing is turned off deliberately. On Linux (Mint, XFCE, older
+// Intel/AMD drivers, VMs and anything running through XWayland) the headed
+// browser is composited on the GPU and the window paints GARBAGE: the user sees
+// fragments of the desktop behind it instead of the VK page — the login window
+// looks broken even though the page itself loaded fine. Software compositing
+// costs nothing here: one static OAuth form needs no GPU at all, and it is what
+// makes the window show actual content everywhere.
+//
+// The window is also sized: the default 800x600 opens the OAuth form with the
+// submit button below the fold, which reads as "the window is empty".
+func chromiumArgs(headless bool) []string {
+	// Обычные переключатели, а не --disable-features: этот флаг уже передаёт
+	// сам Playwright со своим списком, и второй экземпляр молча перебил бы
+	// его целиком.
+	args := []string{
+		"--disable-blink-features=AutomationControlled",
+		"--disable-gpu",
+		"--disable-gpu-compositing",
+		"--disable-accelerated-2d-canvas",
+	}
+	if !headless {
+		args = append(args,
+			"--window-size=1180,860",
+			"--window-position=80,60",
+		)
+	}
+	return args
+}
+
 // fetchToken opens a persistent Chromium profile, walks the VK OAuth flow and
 // returns a real access token. A silent_token response triggers one extra pass
 // through vk.com, after which VK usually offers "Continue as <name>" and hands
@@ -185,7 +216,7 @@ func fetchToken(
 	context, err := pw.Chromium.LaunchPersistentContext(userDataDir,
 		playwright.BrowserTypeLaunchPersistentContextOptions{
 			Headless:   playwright.Bool(headless),
-			Args:       []string{"--disable-blink-features=AutomationControlled"},
+			Args:       chromiumArgs(headless),
 			Locale:     playwright.String("ru-RU"),
 			TimezoneId: playwright.String("Europe/Moscow"),
 		})
