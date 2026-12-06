@@ -568,6 +568,21 @@ impl CoreProcess {
         let mut cmd = Command::new(user.as_ref().map_or_else(|| core_path.to_path_buf(), |user| user.executable()));
         #[cfg(not(target_os = "linux"))]
         let mut cmd = Command::new(core_path);
+        // Ядро MRTT создаёт unix-сокет, через который принимает дескриптор
+        // TUN. Каталог под него принадлежит root, а ядро работает под своим
+        // UID: без передачи каталога bind падает с permission denied и ядро
+        // бесконечно повторяет попытку. Отдаём каталог до запуска.
+        #[cfg(target_os = "linux")]
+        if let Some(user) = &user {
+            if let Some(index) = args.iter().position(|arg| arg == "-tun-fd-sock") {
+                if let Some(parent) = args
+                    .get(index + 1)
+                    .and_then(|path| std::path::Path::new(path).parent())
+                {
+                    user.hand_over_dir(parent)?;
+                }
+            }
+        }
         #[cfg(target_os = "linux")]
         if let Some(user) = &user { user.configure(&mut cmd, args)?; } else { cmd.args(args); }
         #[cfg(not(target_os = "linux"))]
@@ -773,8 +788,13 @@ pub fn build_args(
 }
 
 /// Путь к unix-сокету, через который ядро MRTT получает дескриптор TUN.
-pub fn mrtt_tun_socket(app_dir: &std::path::Path) -> String {
-    crate::protocol::mrtt_tun_socket(app_dir)
+pub fn mrtt_tun_socket() -> std::path::PathBuf {
+    crate::protocol::mrtt_tun_socket()
+}
+
+/// Каталог этого сокета: его LaLune создаёт под root и передаёт ядру.
+pub fn mrtt_tun_socket_dir() -> std::path::PathBuf {
+    crate::protocol::mrtt_tun_socket_dir()
 }
 
 #[cfg(all(test, target_os = "windows"))]

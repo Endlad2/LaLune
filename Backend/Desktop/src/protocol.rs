@@ -367,13 +367,23 @@ fn mdtt_binary_path(app_dir: &std::path::Path) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
+/// Каталог, в котором ядро MRTT создаёт свой unix-сокет.
+///
+/// ⚠️ Не в каталоге данных LaLune. Ядро на Linux работает под отдельным UID
+/// (`CoreUser`), а домашний каталог пользователя — `drwxr-x---`, поэтому
+/// `bind` в `~/.la-lune` возвращает `permission denied`, и ядро бесконечно
+/// повторяет попытку, так и не получив TUN. Здесь каталог создаёт LaLune под
+/// root и передаёт его ядру (см. CoreProcess::spawn), так что писать в него
+/// может только ядро: сокет не виден и не доступен остальным пользователям.
+pub fn mrtt_tun_socket_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("lalune-mrtt-tun")
+}
+
 /// Путь к unix-сокету, через который ядро MRTT получает дескриптор TUN.
 ///
-/// Сокет создаёт само ядро (`recvTunFD`), LaLune к нему подключается. Путь
-/// лежит в каталоге данных: он должен быть доступен ядру, которое может
-/// работать под отдельным UID, и не должен переживать перезагрузку.
-pub fn mrtt_tun_socket(app_dir: &std::path::Path) -> String {
-    app_dir.join("mrtt-tun.sock").to_string_lossy().into_owned()
+/// Сокет создаёт само ядро (`recvTunFD`), LaLune к нему подключается.
+pub fn mrtt_tun_socket() -> std::path::PathBuf {
+    mrtt_tun_socket_dir().join("tun.sock")
 }
 
 /// Аргументы ядра MRTT.
@@ -451,7 +461,7 @@ fn build_mrtt_args(
     #[cfg(target_os = "linux")]
     {
         args.push("-tun-fd-sock".into());
-        args.push(mrtt_tun_socket(app_dir));
+        args.push(mrtt_tun_socket().to_string_lossy().into_owned());
     }
     if settings.mrtt_notls {
         args.push("-notls".into());
@@ -1176,7 +1186,10 @@ mod mrtt_tests {
         #[cfg(target_os = "linux")]
         {
             assert_eq!(value("-mode"), "rawtun");
-            assert_eq!(value("-tun-fd-sock"), mrtt_tun_socket(&root));
+            assert_eq!(
+                value("-tun-fd-sock"),
+                mrtt_tun_socket().to_string_lossy().into_owned()
+            );
         }
         #[cfg(not(target_os = "linux"))]
         {

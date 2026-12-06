@@ -134,6 +134,22 @@ impl CoreUser {
         self.directory.join("work")
     }
 
+    /// Передаёт каталог ядру: только после этого ядро может создать в нём
+    /// unix-сокет для приёма TUN.
+    ///
+    /// Каталог создаёт LaLune под root, а ядро работает под своим UID. Без
+    /// этого перехода `bind` в каталоге возвращает `permission denied`, и ядро
+    /// бесконечно повторяет попытку, так и не получив TUN, — ровно то, что
+    /// видно в логе как `recvTunFD попытка #87 неудачна`.
+    pub fn hand_over_dir(&self, dir: &Path) -> Result<()> {
+        if !dir.is_dir() {
+            return Ok(());
+        }
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        std::os::unix::fs::chown(dir, Some(self.uid), Some(self.uid))?;
+        Ok(())
+    }
+
     pub fn stage_wb_session(&self, source: &Path) -> Result<PathBuf> {
         const MAX_SESSION_SIZE: u64 = 32 * 1024;
         let file = OpenOptions::new()

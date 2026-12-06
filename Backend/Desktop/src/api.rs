@@ -1075,8 +1075,18 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // молча не получает TUN. Убираем до запуска, а не после.
     #[cfg(target_os = "linux")]
     if kind == ProtocolKind::Mrtt {
-        let socket = std::path::PathBuf::from(core_manager::mrtt_tun_socket(&state.app_dir));
-        let _ = std::fs::remove_file(&socket);
+        // Каталог сокета живёт вне домашнего каталога: ядро работает под
+        // отдельным UID и в ~/.la-lune получает permission denied.
+        let dir = core_manager::mrtt_tun_socket_dir();
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            state.log(format!("[VPN] cannot create MRTT socket dir: {error}"));
+        }
+        let _ = std::fs::set_permissions(
+            &dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        );
+        // Сокет от прошлой сессии не даст ядру сделать bind.
+        let _ = std::fs::remove_file(core_manager::mrtt_tun_socket());
     }
 
     let wb_session = if settings.tots_wb_chat_enabled && tots_config.as_ref()
@@ -1434,9 +1444,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                                 ip.clone(),
                                 dns.clone(),
                                 mtu,
-                                std::path::PathBuf::from(core_manager::mrtt_tun_socket(
-                                    &state2.app_dir,
-                                )),
+                                core_manager::mrtt_tun_socket(),
                                 state2.events.clone(),
                             )
                         }
