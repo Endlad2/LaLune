@@ -267,6 +267,12 @@ func fetchToken(
 			Args:       chromiumArgs(headless),
 			Locale:     playwright.String("ru-RU"),
 			TimezoneId: playwright.String("Europe/Moscow"),
+			// Без этого Playwright навязывает окну viewport 1280x720, и на
+			// экране 1920x1080 окно выходит 1288x851 — выше, чем монитор.
+			// Нижняя часть формы ВК (кнопка «Продолжить») уезжает за край, и
+			// войти невозможно. NoViewport отдаёт размер окна оконному
+			// менеджеру, то есть делает его таким, каким его видит система.
+			NoViewport: playwright.Bool(true),
 		})
 	if err != nil {
 		return "", fmt.Errorf("запуск Chromium с профилем %s: %w", userDataDir, err)

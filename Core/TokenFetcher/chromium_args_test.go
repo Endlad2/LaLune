@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -51,5 +52,20 @@ func TestChromiumArgsDoNotOverridePlaywrightFeatureList(t *testing.T) {
 		if strings.HasPrefix(arg, "--disable-features") {
 			t.Fatalf("argument %q would clobber Playwright's feature list", arg)
 		}
+	}
+}
+
+// Playwright defaults a headed context to a 1280x720 viewport, which on a
+// 1920x1080 screen produces a window taller than the monitor (851 > 720 usable
+// rows): the "Продолжить" button ends up off-screen and login is impossible.
+// NoViewport hands sizing back to the window manager.
+func TestPersistentContextDoesNotForceAViewport(t *testing.T) {
+	source, err := os.ReadFile("fetcher.go")
+	if err != nil {
+		t.Fatalf("cannot read fetcher.go: %v", err)
+	}
+	if !strings.Contains(string(source), "NoViewport:") {
+		t.Fatal("the persistent context sets no NoViewport: Playwright will force a " +
+			"1280x720 viewport and the login form will not fit on the screen")
 	}
 }
