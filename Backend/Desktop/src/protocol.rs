@@ -4,7 +4,7 @@
 // Device ID передаётся только ядру CSQTT 2.1.9.
 
 use anyhow::{anyhow, Result};
-use base64::{engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD}, Engine as _};
+use base64::{engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD}, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -36,6 +36,14 @@ impl ProtocolKind {
             "MRTT" | "MRTT (TURN VK/MAX)" => Some(Self::Mrtt),
             _ => None,
         }
+    }
+
+    /// Умеет ли ядро этого протокола брать авторизацию ВК через stdin.
+    ///
+    /// Только CSQTT и CSQTTR: остальные ядра авторизуются иначе — ToTS и WDTToR
+    /// получают хеши звонков от LaLune, MRTT работает через TURN VK/MAX.
+    pub fn supports_auto_vk(self) -> bool {
+        matches!(self, Self::Csqtt | Self::Csqttr)
     }
 
     pub fn id(&self) -> &'static str {
@@ -905,13 +913,6 @@ fn build_csqtt_args(
         args.push(hashes);
     }
 
-    if is_auto_vk {
-        if let Some(token) = read_vk_token_for_core() {
-            args.push("--token".into());
-            args.push(token);
-        }
-    }
-
     if config.protocol.trim().eq_ignore_ascii_case("CSQTT 2.1.9")
         && !settings.device_id.trim().is_empty()
     {
@@ -930,16 +931,80 @@ fn build_csqtt_args(
     if settings.allow_hash_redistribution {
         args.push("--allow-hash-redistribution".into());
     }
-    if settings.validate_vk_hashes {
+    // В режиме «Авто ВК» хешей на входе нет — ядро получает их само, поэтому
+    // просить проверку нечего: с этим флагом ядро ждало бы валидации пустого
+    // списка и не поднимало звонки.
+    if settings.validate_vk_hashes && !is_auto_vk {
         args.push("--validate-vk-hashes".into());
     }
 
     args
 }
 
-fn read_vk_token_for_core() -> Option<String> {
-    let dir = crate::state::app_dir().ok()?;
-    crate::vk::read_token(&dir)
+/// Кадр авторизации ВК для ядра: одна JSON-запись в base64 на stdin.
+///
+/// Токен уходит именно так, а не аргументом командной строки: аргументы видны
+/// в `ps` любому пользователю системы, а stdin принадлежит только процессу.
+/// Ядро читает одну строку при старте и дальше получает хеши само, поэтому в
+/// режиме «Авто ВК» LaLune не передаёт `--vk` вовсе.
+pub fn vk_account_bootstrap(token: &str) -> Result<String> {
+    let payload = STANDARD.encode(serde_json::to_vec(&serde_json::json!({ "token": token }))?);
+    // Ядро отбрасывает слишком длинные кадры; проверяем здесь, чтобы ошибка
+    // была понятной, а не «ядро не авторизовалось».
+    if payload.len() > 32 * 1024 {
+        return Err(anyhow!("Данные авторизации ВК слишком велики"));
+    }
+    Ok(format!("VK_JS_BOOTSTRAP:{payload}\n"))
+}
+
+#[cfg(test)]
+mod auto_vk_tests {
+    use super::*;
+
+    #[test]
+    fn auto_vk_uses_the_stdin_bootstrap_instead_of_arguments() {
+        let settings = Settings {
+            auth_mode: "autoVk".into(),
+            validate_vk_hashes: true,
+            ..Settings::default()
+        };
+        for name in ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR"] {
+            let config = ConfigItem { protocol: name.into(), ..ConfigItem::default() };
+            assert!(ProtocolKind::from_id(name).unwrap().supports_auto_vk());
+            let args = build_args(&config, &settings, CORE_LISTEN_PORT).unwrap();
+            // Ядро должно само получать хеши через JS-авторизацию.
+            assert!(args
+                .windows(2)
+                .any(|pair| pair[0] == "--vk-auth-mode" && pair[1] == "auto_js"));
+            // И не должно получать ни хешей, ни токена: токен идёт по stdin.
+            assert!(!args.iter().any(|arg| matches!(
+                arg.as_str(),
+                "--vk" | "--token" | "--validate-vk-hashes"
+            )));
+        }
+    }
+
+    #[test]
+    fn the_bootstrap_carries_the_token_as_one_json_record() {
+        let frame = vk_account_bootstrap("fixture-token").unwrap();
+        assert!(frame.starts_with("VK_JS_BOOTSTRAP:"));
+        assert!(frame.ends_with('\n'));
+        let data = frame
+            .strip_prefix("VK_JS_BOOTSTRAP:")
+            .unwrap()
+            .strip_suffix('\n')
+            .unwrap();
+        let decoded: Value = serde_json::from_slice(&STANDARD.decode(data).unwrap()).unwrap();
+        assert_eq!(decoded, serde_json::json!({ "token": "fixture-token" }));
+    }
+
+    #[test]
+    fn only_the_csqtt_cores_take_the_vk_bootstrap() {
+        // У остальных ядер другая авторизация: подсовывать им кадр ВК нельзя.
+        assert!(!ProtocolKind::Tots.supports_auto_vk());
+        assert!(!ProtocolKind::Wdtt.supports_auto_vk());
+        assert!(!ProtocolKind::Mrtt.supports_auto_vk());
+    }
 }
 
 pub fn link_placeholder(kind: ProtocolKind) -> &'static str {

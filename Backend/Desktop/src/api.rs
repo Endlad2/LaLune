@@ -923,6 +923,22 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     }
 
     let mut settings = state.settings.read().clone();
+
+    // «Авто ВК»: ядро само получает хеши звонков через JS-авторизацию, но
+    // токен ему нужно передать. Идёт он по stdin, а не аргументом: аргументы
+    // процесса видны в `ps` любому пользователю системы, stdin — только ему.
+    let vk_bootstrap = if kind.supports_auto_vk() && settings.auth_mode == "autoVk" {
+        let Some(token) = crate::vk::read_token(&state.app_dir) else {
+            return err(400, "Авторизуйтесь в ВК перед подключением");
+        };
+        match protocol::vk_account_bootstrap(&token) {
+            Ok(data) => Some(data),
+            Err(error) => return err(400, error.to_string()),
+        }
+    } else {
+        None
+    };
+
     let mut auto_api_call_ids: Vec<String> = Vec::new();
 
     if matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr)
@@ -1170,7 +1186,15 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             }
         }
     }
-    let core = match CoreProcess::spawn(
+    // Кадр авторизации ВК уходит по stdin, поэтому ему нужен канал.
+    // Для ToTS stdin занят дескриптором TUN, но ToTS не поддерживает «Авто ВК»,
+    // так что эти два случая не пересекаются.
+    let stdin = if vk_bootstrap.is_some() {
+        std::process::Stdio::piped()
+    } else {
+        stdin
+    };
+    let mut core = match CoreProcess::spawn(
         &core_path,
         &args,
         &state.logs_path,
@@ -1189,6 +1213,33 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             return err(500, format!("spawn failed: {}", e));
         }
     };
+    // Передаём кадр сразу после старта: ядро читает ровно одну строку.
+    // Если запись не удалась, ядро останется без авторизации и молча не
+    // получит хеши — лучше сказать это прямо и остановить запуск.
+    if let Some(data) = vk_bootstrap {
+        let written = match core.child.stdin.as_mut() {
+            Some(input) => matches!(
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    use tokio::io::AsyncWriteExt as _;
+                    input.write_all(data.as_bytes()).await?;
+                    input.flush().await
+                })
+                .await,
+                Ok(Ok(()))
+            ),
+            None => false,
+        };
+        if !written {
+            let _ = core.kill().await;
+            let ids = std::mem::take(&mut auto_api_call_ids);
+            stop_vk_calls(&state, ids).await;
+            return err(
+                500,
+                format!("Не удалось передать авторизацию ВК ядру {}", kind.id()),
+            );
+        }
+        state.log("[VK] авторизация передана ядру через stdin");
+    }
     #[cfg(target_os = "linux")]
     state.vpn.core_uid.store(core.user.as_ref().map_or(0, |user| user.uid), std::sync::atomic::Ordering::Release);
     state.vpn.core_pid.store(core.child.id().unwrap_or(0), std::sync::atomic::Ordering::Release);

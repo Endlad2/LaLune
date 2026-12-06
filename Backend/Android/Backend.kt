@@ -2020,12 +2020,28 @@ class Backend(private val context: Context) {
             )
         }
 
+        // «Авто ВК»: токен уходит ядру по stdin, а не аргументом — аргументы
+        // процесса видны в /proc любому, stdin принадлежит только ядру.
+        // Действует на все CSQTT-ядра: раньше авто-режим жил лишь внутри
+        // ветки CSQTTR, и на CSQTT/2.1.9/2.5.1 кнопка «Авто ВК» не работала.
+        val autoVkToken = if (
+            listOf(PROTO_CSQTT, PROTO_CSQTT_219, PROTO_CSQTT_251, CoreManager.PROTO_CSQTTR)
+                .any { protocol.equals(it, ignoreCase = true) } &&
+            settings.optString("authMode", "manual").equals("autoVk", ignoreCase = true)
+        ) {
+            readVkToken()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return 400 to jsonErr("Авторизуйтесь в ВК перед подключением")
+        } else {
+            null
+        }
+
         val started = cm.startCore(
             protocol = protocol,
             peer = peer,
             password = password,
             hashes = finalHashes,
             mrttBinding = mrttBinding,
+            vkBootstrapToken = autoVkToken,
             onLog = { line -> addCoreLog(line) }
         )
         if (!started) return 500 to jsonErr("$protocol core start failed")
