@@ -1038,6 +1038,63 @@ fn start_tun_macos(
 // ============================================================
 
 /// MRTT в packet-режиме сообщает выданные сервером параметры TUN:
+/// Насколько MRTT раздувает каждый пакет: RTP-заголовок (до 24), AEAD-тег
+/// (16) и padding — до 80 байт, плюс 28 байт IPv4/UDP.
+///
+/// Ядро считает этот запас неявно: оно берёт из TUN пакет размером с MTU
+/// туннеля и отправляет его как одну UDP-датаграмму. Если суммарный размер
+/// больше MTU физического канала, ядро отбивает запись с EMSGSIZE
+/// («write: message too long»), и uplink встаёт целиком: соединение
+/// установлено, воркеры «готовы», а интернета нет. Ровно это видно в логе,
+/// когда из TUN прочитан пакет 1278 байт и следующей строкой идёт отказ.
+pub const MRTT_WIRE_OVERHEAD: u16 = 108;
+
+/// MTU, при котором пакет MRTT гарантированно влезает в физический канал.
+///
+/// Сервер отдаёт 1300 (rawMTU в server/core.go) — это нормально для канала
+/// 1500, но мобильная точка доступа, PPPoE и часть провайдеров дают меньше,
+/// и тогда 1300+108 не проходит. Спрашиваем MTU интерфейса, по которому идёт
+/// физический default, и урезаем запрошенный MTU до его запаса. Никогда не
+/// повышаем: сервер знает лучше, сколько он готов принять.
+#[cfg(target_os = "linux")]
+pub fn mrtt_safe_mtu(requested: u16) -> u16 {
+    match physical_interface_mtu() {
+        Some(physical) => clamp_mtu_for_wire(requested, physical),
+        None => requested,
+    }
+}
+
+/// Арифметика клампа отдельно от чтения интерфейса — чтобы её можно было
+/// проверить тестом без реальной сети.
+pub fn clamp_mtu_for_wire(requested: u16, physical: u16) -> u16 {
+    // Меньше 576+108 не бывает живого канала; такое значение означает, что
+    // MTU прочитан не оттуда — не гадаем и оставляем как просил сервер.
+    if physical <= MRTT_WIRE_OVERHEAD + 576 {
+        return requested;
+    }
+    requested.min(physical - MRTT_WIRE_OVERHEAD)
+}
+
+#[cfg(target_os = "linux")]
+fn physical_interface_mtu() -> Option<u16> {
+    let output = std::process::Command::new("ip")
+        .args(["-4", "route", "show", "default"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let dev = text
+        .lines()
+        .find_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.first().copied() != Some("default") {
+                return None;
+            }
+            fields.windows(2).find(|w| w[0] == "dev").map(|w| w[1])
+        })?;
+    let mtu = std::fs::read_to_string(format!("/sys/class/net/{dev}/mtu")).ok()?;
+    mtu.trim().parse::<u16>().ok()
+}
+
 /// IPv4-адреса TURN-серверов, названные строкой лога ядра.
 ///
 /// Ядро печатает их перед подключением:
@@ -1048,18 +1105,40 @@ fn start_tun_macos(
 /// иначе UDP до TURN уходил бы в собственный туннель — петля, при которой
 /// соединение устанавливается, а страницы не грузятся.
 pub fn parse_turn_hosts(line: &str) -> Vec<String> {
-    let Some(start) = line.find("TURN: [") else {
+    // Ядро называет адреса в трёх видах, и все три — адреса, к которым оно
+    // реально шлёт UDP:
+    //   `[ГРУППА #1] Креды OK, TURN: [155.212.193.12:19302 155.212.207.29:19302]`
+    //   `[СЕССИЯ #1] TURN UDP (155.212.199.136:19302)`
+    //   `[СЕССИЯ #1] Relay: 155.212.199.136:63443`
+    // Relay нужен наравне с сервером: в WRAP-режиме данные идут именно на
+    // relay-адрес, а он не совпадает с адресом TURN-сервера.
+    if !line.contains("TURN") && !line.contains("Relay") {
         return Vec::new();
-    };
-    let rest = &line[start + "TURN: [".len()..];
-    let Some(end) = rest.find(']') else {
-        return Vec::new();
-    };
+    }
     let mut hosts = Vec::new();
-    for entry in rest[..end].split_whitespace() {
-        let host = entry.rsplit_once(':').map(|(h, _)| h).unwrap_or(entry);
-        let host = host.trim_matches(|c| c == '[' || c == ']');
-        if host.parse::<std::net::Ipv4Addr>().is_ok() && !hosts.iter().any(|h| h == host) {
+    let bytes: Vec<char> = line.chars().collect();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_digit() {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len()
+            && (bytes[index].is_ascii_digit() || bytes[index] == '.' || bytes[index] == ':')
+        {
+            index += 1;
+        }
+        let token: String = bytes[start..index].iter().collect();
+        // Берём только «IPv4:порт»; голый IP без порта здесь не встречается, а
+        // случайное число из текста портом не примем.
+        let Some((host, port)) = token.rsplit_once(':') else {
+            continue;
+        };
+        if port.parse::<u16>().is_err() || host.parse::<std::net::Ipv4Addr>().is_err() {
+            continue;
+        }
+        if !hosts.iter().any(|known| known == host) {
             hosts.push(host.to_string());
         }
     }
@@ -1471,6 +1550,28 @@ mod mrtt_log_tests {
     use super::*;
 
     #[test]
+    fn clamps_the_mtu_so_a_wrapped_packet_fits_the_link() {
+        // Канал 1500 — серверные 1300 проходят как есть, ничего не режем.
+        assert_eq!(clamp_mtu_for_wire(1300, 1500), 1300);
+        // Мобильная точка доступа на 1400: 1300+108 = 1408 не влезает,
+        // отдаём 1292, и пакет ровно укладывается.
+        assert_eq!(clamp_mtu_for_wire(1300, 1400), 1292);
+        // PPPoE 1492 — запас есть, не трогаем.
+        assert_eq!(clamp_mtu_for_wire(1300, 1492), 1300);
+        // Канал 1280: остаётся 1172, иначе ядро отбивало бы запись.
+        assert_eq!(clamp_mtu_for_wire(1300, 1280), 1172);
+        // Невменяемый MTU — не гадаем, доверяем серверу.
+        assert_eq!(clamp_mtu_for_wire(1300, 100), 1300);
+    }
+
+    #[test]
+    fn never_raises_the_mtu_the_server_asked_for() {
+        // Широкий канал не повод поднимать MTU выше серверного: сервер
+        // собирает пакеты по своему rawMTU.
+        assert_eq!(clamp_mtu_for_wire(1280, 9000), 1280);
+    }
+
+    #[test]
     fn reads_the_turn_hosts_the_core_names() {
         // Ровно та строка, которую печатает ядро MRTT перед подключением.
         let line = "2026/12/05 22:18:26.179105 [ГРУППА #1] Креды OK, TURN: [155.212.193.12:19302 155.212.207.29:19302], 9 воркеров";
@@ -1478,6 +1579,32 @@ mod mrtt_log_tests {
             parse_turn_hosts(line),
             vec!["155.212.193.12".to_string(), "155.212.207.29".to_string()]
         );
+    }
+
+    #[test]
+    fn reads_the_session_and_relay_addresses_too() {
+        // Данные идут на relay, а он не совпадает с адресом TURN-сервера —
+        // если не исключить и его, поток уходит в собственный туннель.
+        assert_eq!(
+            parse_turn_hosts("[СЕССИЯ #1] TURN UDP (155.212.199.136:19302)"),
+            vec!["155.212.199.136".to_string()]
+        );
+        assert_eq!(
+            parse_turn_hosts("[СЕССИЯ #1] Relay: 155.212.199.136:63443"),
+            vec!["155.212.199.136".to_string()]
+        );
+        // Строка сессии и строка relay одного адреса не дают дубликата.
+        assert_eq!(
+            parse_turn_hosts("[СЕССИЯ #2] Relay: 155.212.205.5:44269"),
+            vec!["155.212.205.5".to_string()]
+        );
+    }
+
+    #[test]
+    fn never_takes_a_bare_number_or_a_hostname() {
+        // «Активных: 9» в строке со словом TURN не должно стать адресом.
+        assert!(parse_turn_hosts("[TURN] Активных: 9").is_empty());
+        assert!(parse_turn_hosts("[TURN] пир 13.143.161.84 без порта").is_empty());
     }
 
     #[test]

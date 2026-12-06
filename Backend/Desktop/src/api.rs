@@ -1341,7 +1341,23 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                 let dns = tun_dns
                     .clone()
                     .unwrap_or_else(|| vpn::DEFAULT_DNS.to_string());
-                let mtu = tun_mtu.unwrap_or(vpn::TUN_MTU);
+                let mut mtu = tun_mtu.unwrap_or(vpn::TUN_MTU);
+                if kind_for_watchdog == ProtocolKind::Mrtt {
+                    // Ядро заворачивает каждый пакет в RTP+AEAD (до 80 байт) и
+                    // шлёт одной UDP-датаграммой; если это больше MTU канала,
+                    // ядро отбивает запись с EMSGSIZE и uplink встаёт целиком.
+                    #[cfg(target_os = "linux")]
+                    {
+                        let safe = vpn::mrtt_safe_mtu(mtu);
+                        if safe != mtu {
+                            state2.log(format!(
+                                "[VPN] MRTT: MTU {} -> {} (physical link overhead)",
+                                mtu, safe
+                            ));
+                        }
+                        mtu = safe;
+                    }
+                }
 
                 state2.log(format!(
                     "[VPN] TUN params: ip={} dns={} mtu={} (proto={})",

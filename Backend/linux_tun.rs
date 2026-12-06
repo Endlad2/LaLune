@@ -86,7 +86,14 @@ impl Routes {
         if !bypass.is_empty() {
             let (gateway, dev) = physical_default_route()?;
             for prefix in bypass {
-                let mut args = vec!["-4".to_string(), "route".to_string(), "add".to_string(), prefix.clone()];
+                // ⚠️ replace, не add. Маршрут, оставшийся от прошлой сессии
+                // (упавшее ядро, закрытое окно), делает `add` фатальным для
+                // этой строки — «RTNETLINK answers: File exists» — и адрес
+                // остаётся внутри туннеля. А это не косметика: пакет ядра к
+                // TURN тогда уходит в TUN с MTU 1300, и всё, что больше
+                // ~1272 байт, отбивается «message too long» — соединение
+                // устанавливается, интернета нет.
+                let mut args = vec!["-4".to_string(), "route".to_string(), "replace".to_string(), prefix.clone()];
                 if let Some(gateway) = &gateway {
                     args.extend(["via".to_string(), gateway.clone()]);
                 }
@@ -101,27 +108,34 @@ impl Routes {
         }
 
         if uid != 0 {
+            // Остатки прошлой сессии — не повод отказывать в подключении.
+            // Упавшее ядро, закрытое окно или снятый процесс оставляют и
+            // правила, и таблицу; раньше это был bail!, то есть туннель не
+            // поднимался вовсе, пока оператор не почистит вручную. Убираем
+            // свои же следы и идём дальше — чужие правила при этом не трогаем,
+            // отбор строго по нашим приоритетам и нашей таблице.
             let rules = ip(&strings(&["-N", "-4", "rule", "show"]))?;
             for line in rules.lines() {
                 let priority = line
                     .split(':')
                     .next()
                     .and_then(|s| s.trim().parse::<u32>().ok());
-                if priority.is_some_and(|p| PRIORITIES.contains(&p))
-                    || line.contains(&format!("lookup {TABLE}"))
-                {
-                    bail!("Таблица или приоритеты маршрутизации LaLune уже заняты");
+                let ours = priority.is_some_and(|p| PRIORITIES.contains(&p))
+                    || line.contains(&format!("lookup {TABLE}"));
+                if !ours {
+                    continue;
+                }
+                let Some(priority) = priority else { continue };
+                if let Err(error) = ip(&strings(&[
+                    "-4", "rule", "del", "priority", &priority.to_string(),
+                ])) {
+                    routes.events.emit(Event::log(format!(
+                        "Не удалось снять прежнее правило {priority}: {error}"
+                    )));
                 }
             }
-            let all = ip(&strings(&["-N", "-4", "route", "show", "table", "all"]))?;
-            if all.lines().any(|line| {
-                line.split_whitespace()
-                    .collect::<Vec<_>>()
-                    .windows(2)
-                    .any(|w| w == ["table", TABLE])
-            }) {
-                bail!("Таблица маршрутизации {TABLE} уже занята");
-            }
+            // Таблицу чистим целиком: в ней живёт только наш default.
+            let _ = ip(&strings(&["-4", "route", "flush", "table", TABLE]));
             routes.add(strings(&[
                 "-4", "route", "add", "default", "dev", name, "table", TABLE,
             ]))?;
@@ -169,6 +183,32 @@ impl Routes {
                 "-4", "route", "replace", "default", "dev", name, "metric", "5",
             ]))?;
         }
+        // Проверка, а не надежда. Маршрут мог не встать (чужое правило, гонка
+        // с NetworkManager), и тогда пакет ядра к TURN уходит в собственный
+        // туннель — туннель «подключён», а интернета нет. Молчаливая потеря
+        // здесь стоила нескольких часов поисков, поэтому спрашиваем у ядра
+        // напрямую и говорим громко, если ответ не тот.
+        for prefix in bypass {
+            let address = prefix.split('/').next().unwrap_or(prefix);
+            let mut query = vec!["-4".to_string(), "route".to_string(), "get".to_string(), address.to_string()];
+            if uid != 0 {
+                query.push("uid".to_string());
+                query.push(uid.to_string());
+            }
+            match ip(&query) {
+                Ok(route) => {
+                    if route.contains(&format!("dev {name}")) {
+                        routes.events.emit(Event::error(format!(
+                            "{address} ядра всё ещё уходит в туннель {name} — соединение с TURN замкнётся на себя"
+                        )));
+                    }
+                }
+                Err(error) => routes.events.emit(Event::error(format!(
+                    "Не удалось проверить маршрут до {address}: {error}"
+                ))),
+            }
+        }
+
         let path = PathBuf::from("/etc/resolv.conf");
         let previous = fs::read(&path).context("Чтение исходного resolv.conf")?;
         // Запись через существующий путь сохраняет симлинк resolv.conf.
