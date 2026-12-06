@@ -825,10 +825,29 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     } else {
         false
     };
-    // MRTT обновляется из собственных релизов: ревизия пишется в LATEST.MRTT.
+    // MRTT обновляется из собственных релизов: ревизия (commit sha) пишется в
+    // LATEST.MRTT. ⚠️ Сравнивать нужно с УДАЛЁННЫМ маркером, а не с пустотой:
+    // проверка «локальный файл пуст» выполнялась один раз за установку, и
+    // после первого скачивания клиент больше никогда не обновлялся — ни один
+    // выпущенный фикс до пользователя не доходил. Сетевой отказ здесь не
+    // повод отказывать в подключении: тогда остаётся то, что уже скачано.
     let needs_mrtt_update = if kind == ProtocolKind::Mrtt {
-        let local = tokio::fs::read_to_string(state.app_dir.join("LATEST.MRTT")).await.unwrap_or_default();
-        local.trim().is_empty()
+        let local = tokio::fs::read_to_string(state.app_dir.join("LATEST.MRTT"))
+            .await
+            .unwrap_or_default();
+        let local = local.trim();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .ok();
+        let remote = match client {
+            Some(client) => core_manager::fetch_latest_mrtt(&client, &state.events).await,
+            None => None,
+        };
+        match remote.map(|value| value.trim().to_string()) {
+            Some(remote) if !remote.is_empty() => local != remote,
+            _ => local.is_empty(),
+        }
     } else {
         false
     };
