@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -83,6 +84,47 @@ func noGraphicalSession() bool {
 		return false
 	}
 	return displayEnv() == ""
+}
+
+// describeSession reports the facts that decide whether a browser window can
+// appear at all: which user this process runs as, which display it was told to
+// use, and whether the X cookie is actually readable.
+//
+// This is deliberately verbose. "The window did not appear" has several very
+// different causes — no DISPLAY, a DISPLAY that points at another user's
+// session, an unreadable ~/.Xauthority, a different uid than the session owner
+// — and every one of them looks identical from the outside. Printing them turns
+// a guess into a fact in the log.
+func describeSession() string {
+	parts := []string{
+		fmt.Sprintf("uid=%d gid=%d", os.Getuid(), os.Getgid()),
+	}
+	if display := os.Getenv("DISPLAY"); display != "" {
+		parts = append(parts, "DISPLAY="+display)
+	} else {
+		parts = append(parts, "DISPLAY=(не задан)")
+	}
+	if wayland := os.Getenv("WAYLAND_DISPLAY"); wayland != "" {
+		parts = append(parts, "WAYLAND_DISPLAY="+wayland)
+	}
+	if authority := os.Getenv("XAUTHORITY"); authority != "" {
+		parts = append(parts, "XAUTHORITY="+authority+authorityState(authority))
+	} else {
+		parts = append(parts, "XAUTHORITY=(не задан)")
+	}
+	return strings.Join(parts, " ")
+}
+
+// authorityState tells whether the X cookie file can be opened, because a
+// DISPLAY that resolves but a cookie that cannot be read produces a browser
+// that starts and never shows a window.
+func authorityState(path string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return "(недоступен)"
+	}
+	_ = file.Close()
+	return "(читается)"
 }
 
 // displayEnv returns the display variables that are set, for the message.

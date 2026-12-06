@@ -86,6 +86,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitChromiumMissing
 	}
 
+	// Факты о сессии — до запуска браузера: по ним видно, может ли окно
+	// вообще появиться на экране.
+	logf("[LaLune] Сессия: %s", describeSession())
 	progress.report(10, stageChecking, "Проверяю браузер…")
 	pw, err := ensureChromium(logf, stdout, progress)
 	if err != nil {

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -179,19 +181,60 @@ func chromiumArgs(headless bool) []string {
 	// Обычные переключатели, а не --disable-features: этот флаг уже передаёт
 	// сам Playwright со своим списком, и второй экземпляр молча перебил бы
 	// его целиком.
+	// Список намеренно короткий. Более широкая связка (ещё и
+	// --disable-gpu-compositing с --disable-accelerated-2d-canvas) давала
+	// ровно обратный эффект: Chromium запускался, страница грузилась, а окно
+	// на экране не появлялось вовсе. Хватает одного --disable-gpu: он
+	// переводит отрисовку на софтверную и заодно убирает артефакты.
 	args := []string{
 		"--disable-blink-features=AutomationControlled",
 		"--disable-gpu",
-		"--disable-gpu-compositing",
-		"--disable-accelerated-2d-canvas",
 	}
 	if !headless {
-		args = append(args,
-			"--window-size=1180,860",
-			"--window-position=80,60",
-		)
+		// Размер задаём, но позицию — нет: на нескольких мониторах и при
+		// масштабировании фиксированная позиция легко уводит окно за пределы
+		// видимой области, и это выглядит как «окно не открылось».
+		args = append(args, "--window-size=1180,860")
 	}
 	return args
+}
+
+// windowGeometry describes where the browser window actually is.
+//
+// Read through the page itself, so it reflects the real window manager state:
+// screenX/screenY locate it, outerWidth/outerHeight size it, and
+// visibilityState says whether the window is minimized or on another desktop.
+func windowGeometry(page playwright.Page) string {
+	value, err := page.Evaluate(`() => {
+		return [
+			'pos=' + window.screenX + ',' + window.screenY,
+			'size=' + window.outerWidth + 'x' + window.outerHeight,
+			'screen=' + window.screen.width + 'x' + window.screen.height,
+			'visible=' + document.visibilityState,
+		].join(' ');
+	}`, nil)
+	if err != nil {
+		return "не удалось прочитать (окно может быть не создано)"
+	}
+	return fmt.Sprint(value)
+}
+
+// clearStaleProfileLocks deletes the singleton files a killed Chromium leaves
+// in its profile directory.
+//
+// Chromium refuses to start a second instance on a profile that still looks
+// locked and silently hands the launch to the old one instead. When that old
+// instance is gone, the launch appears to succeed — a browser process runs, the
+// page loads — but no window ever appears. Only the lock files are removed;
+// cookies and the session stay, which is the whole point of the profile.
+func clearStaleProfileLocks(userDataDir string, logf func(format string, args ...any)) {
+	names := []string{"SingletonLock", "SingletonSocket", "SingletonCookie"}
+	for _, name := range names {
+		path := filepath.Join(userDataDir, name)
+		if err := os.Remove(path); err == nil {
+			logf("[LaLune] Убрал устаревшую блокировку профиля: %s", name)
+		}
+	}
 }
 
 // fetchToken opens a persistent Chromium profile, walks the VK OAuth flow and
@@ -209,6 +252,11 @@ func fetchToken(
 	if err := ensureDir(userDataDir); err != nil {
 		return "", err
 	}
+	// Профиль, брошенный прошлым запуском, оставляет SingletonLock и живой
+	// процесс. Playwright тогда не открывает новое окно, а подключается к
+	// старому — которое давно закрыто или свёрнуто. Снаружи это выглядит как
+	// «браузер запустился, а окна нет». Убираем блокировки до старта.
+	clearStaleProfileLocks(userDataDir, logf)
 	logf("[LaLune] Профиль Chromium: %s", userDataDir)
 
 	// Persistent context: cookies and localStorage are stored in userDataDir,
@@ -237,6 +285,22 @@ func fetchToken(
 		if err != nil {
 			return "", fmt.Errorf("создание вкладки Chromium: %w", err)
 		}
+	}
+
+	// Поднимаем окно на передний план. Без этого Chromium может открыть его
+	// под другими окнами или на другом рабочем столе, и пользователь видит
+	// ровно то же «ничего не произошло», что и до всех исправлений.
+	if !headless {
+		if bringErr := page.BringToFront(); bringErr != nil {
+			logf("[LaLune] Предупреждение: не удалось вывести окно на передний план: %v", bringErr)
+		}
+		if url := page.URL(); url != "" {
+			logf("[LaLune] Окно открыто: %s", url)
+		}
+		// Геометрия окна в логе: по ней видно, ушло ли окно за край экрана
+		// или осталось свёрнутым. Без этого «окна нет» снова пришлось бы
+		// угадывать.
+		logf("[LaLune] Окно: %s", windowGeometry(page))
 	}
 
 	// Окно уже на экране: с этого момента ждём действий пользователя, и

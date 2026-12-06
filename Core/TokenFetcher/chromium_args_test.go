@@ -12,13 +12,15 @@ func TestChromiumArgsDisableGpuCompositing(t *testing.T) {
 	args := chromiumArgs(false)
 	joined := " " + strings.Join(args, " ") + " "
 
-	for _, want := range []string{
-		" --disable-gpu ",
-		" --disable-gpu-compositing ",
-		" --disable-accelerated-2d-canvas ",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("missing %q in %v", strings.TrimSpace(want), args)
+	if !strings.Contains(joined, " --disable-gpu ") {
+		t.Fatalf("--disable-gpu missing: the window paints desktop fragments: %v", args)
+	}
+
+	// Более широкий набор флагов ломал показ окна целиком: проверяем, что
+	// список не разросся обратно.
+	for _, unwanted := range []string{"--disable-gpu-compositing", "--disable-accelerated-2d-canvas"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("%s broke window display before; keep the list minimal: %v", unwanted, args)
 		}
 	}
 }
@@ -28,6 +30,11 @@ func TestChromiumArgsSizeOnlyTheHeadedWindow(t *testing.T) {
 	if !strings.Contains(headed, "--window-size=") {
 		t.Fatal("headed window has no explicit size: the OAuth form opens with " +
 			"the submit button below the fold")
+	}
+	// Позицию не задаём: на нескольких мониторах фиксированная позиция
+	// уводит окно за край экрана, и это выглядит как «окно не открылось».
+	if strings.Contains(headed, "--window-position") {
+		t.Fatalf("fixed window position can place the window off-screen: %v", headed)
 	}
 
 	// Headless has no window, and passing a size there is noise.
