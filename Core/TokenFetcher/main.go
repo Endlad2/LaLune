@@ -34,6 +34,7 @@ type options struct {
 	tokenPath    string
 	userDataDir  string
 	browsersPath string
+	driverPath   string
 	timeout      time.Duration
 	headless     bool
 }
@@ -70,6 +71,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(stdout, format+"\n", args...)
 	}
+	// Драйвер ищется по этому пути вместо кэша домашнего каталога: иначе
+	// node, распакованный root'ом, оказывается неисполняемым для пользователя
+	// («fork/exec .../node: permission denied»).
+	if err := os.Setenv("PLAYWRIGHT_DRIVER_PATH", opts.driverPath); err != nil {
+		fmt.Fprintf(stderr, "[LaLune] Не удалось задать PLAYWRIGHT_DRIVER_PATH: %v\n", err)
+		return exitError
+	}
+	logf("[LaLune] Драйвер Playwright: %s", opts.driverPath)
 	logf("[LaLune] Браузеры Playwright: %s", opts.browsersPath)
 
 	// Строки LALUNE_PROGRESS читает приложение, чтобы сразу показать окно с
@@ -148,6 +157,7 @@ func parseFlags(args []string, out io.Writer, env pathEnv) (options, error) {
 	fs.StringVar(&opts.tokenPath, "token-path", "", "куда записать token.json")
 	fs.StringVar(&opts.userDataDir, "user-data-dir", "", "каталог профиля Chromium")
 	fs.StringVar(&opts.browsersPath, "browsers-path", "", "каталог для браузеров Playwright")
+	fs.StringVar(&opts.driverPath, "driver-path", "", "каталог драйвера Playwright")
 	fs.DurationVar(&opts.timeout, "timeout", defaultTimeout, "общий таймаут ожидания токена")
 	fs.BoolVar(&opts.headless, "headless", false, "запускать Chromium без окна")
 
@@ -186,10 +196,18 @@ func resolvePaths(opts *options, env pathEnv) error {
 		}
 		opts.browsersPath = resolved
 	}
+	if opts.driverPath == "" {
+		resolved, err := env.defaultDriverPath()
+		if err != nil {
+			return err
+		}
+		opts.driverPath = resolved
+	}
 
 	opts.tokenPath = filepath.Clean(opts.tokenPath)
 	opts.userDataDir = filepath.Clean(opts.userDataDir)
 	opts.browsersPath = filepath.Clean(opts.browsersPath)
+	opts.driverPath = filepath.Clean(opts.driverPath)
 	return nil
 }
 

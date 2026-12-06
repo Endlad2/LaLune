@@ -20,6 +20,7 @@ const (
 	fetcherDirName  = "vk-token-fetcher"
 	userDataDirName = "userdata"
 	browsersDirName = "browsers"
+	driverDirName   = "driver"
 )
 
 // pathEnv carries the OS-specific values that path resolution depends on.
@@ -98,6 +99,27 @@ func (env pathEnv) defaultBrowsersPath() (string, error) {
 		return "", err
 	}
 	return joinFor(env.GOOS, dir, fetcherDirName, browsersDirName), nil
+}
+
+// defaultDriverPath returns <appDir>/vk-token-fetcher/driver.
+//
+// ⚠️ The Playwright driver must NOT live in the user's cache directory.
+// playwright-go defaults it to os.UserCacheDir()/ms-playwright-go/<version>,
+// which resolves through $HOME (or $XDG_CACHE_HOME). When the launcher ran
+// elevated, root created that driver, and after the fetcher was moved to the
+// desktop user the cached `node` was no longer executable by it:
+//
+//	fork/exec /home/<user>/cache/ms-playwright-go/1.64.1/node: permission denied
+//
+// Keeping the driver next to the application, in a directory whose ownership
+// LaLune controls, removes both the permission problem and the dependency on
+// which user happened to run first.
+func (env pathEnv) defaultDriverPath() (string, error) {
+	dir, err := env.appDir()
+	if err != nil {
+		return "", err
+	}
+	return joinFor(env.GOOS, dir, fetcherDirName, driverDirName), nil
 }
 
 // ensureDir creates dir (and its parents) if needed.

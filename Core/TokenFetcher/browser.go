@@ -51,7 +51,9 @@ func chromiumExecutablePath(pw *playwright.Playwright) (executablePath string) {
 // PLAYWRIGHT_BROWSERS_PATH must already be set by the caller, because the
 // driver reads it when it downloads browsers.
 func ensureChromium(logf func(format string, args ...any), out io.Writer, progress *reporter) (*playwright.Playwright, error) {
-	pw, err := playwright.Run()
+	pw, err := playwright.Run(&playwright.RunOptions{
+		DriverDirectory: os.Getenv("PLAYWRIGHT_DRIVER_PATH"),
+	})
 	if err != nil {
 		// A fresh machine has no driver bundle: Run fails until Install has
 		// downloaded both the driver and the browser.
@@ -59,7 +61,9 @@ func ensureChromium(logf func(format string, args ...any), out io.Writer, progre
 		if installErr := installChromium(logf, out, progress); installErr != nil {
 			return nil, fmt.Errorf("установка Playwright (драйвер и Chromium): %w", installErr)
 		}
-		pw, err = playwright.Run()
+		pw, err = playwright.Run(&playwright.RunOptions{
+			DriverDirectory: os.Getenv("PLAYWRIGHT_DRIVER_PATH"),
+		})
 		if err != nil {
 			return nil, fmt.Errorf("запуск Playwright после установки: %w", err)
 		}
@@ -97,10 +101,14 @@ func installChromium(logf func(format string, args ...any), out io.Writer, progr
 	// шкалу, но не сообщает её программно. Важно другое — приложение сразу
 	// говорит пользователю, что идёт скачивание, а не молчит минутами.
 	progress.report(20, stageDownloading, "Скачиваю браузер (~120 МиБ), это займёт несколько минут…")
+	// DriverDirectory обязателен: без него Install распакует драйвер в кэш
+	// домашнего каталога, а Run будет искать его по PLAYWRIGHT_DRIVER_PATH —
+	// и вход упадёт с «driver not installed» сразу после успешной установки.
 	err := playwright.Install(&playwright.RunOptions{
-		Browsers: chromiumInstallBrowsers,
-		Stdout:   out,
-		Stderr:   out,
+		DriverDirectory: os.Getenv("PLAYWRIGHT_DRIVER_PATH"),
+		Browsers:        chromiumInstallBrowsers,
+		Stdout:          out,
+		Stderr:          out,
 	})
 	if err != nil {
 		return fmt.Errorf("playwright install chromium: %w", err)
