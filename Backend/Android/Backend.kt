@@ -56,6 +56,18 @@ class Backend(private val context: Context) {
         const val HOST = "127.0.0.1"
         const val VERSION = "1.0.1"
 
+        /**
+         * Куда пишут те, кто не является бэкендом, но обязан быть виден в
+         * «Логах» — скрытый WebView MAX (MaxTurnBridge). Без этого отказ моста
+         * оставался только в logcat, а пользователь видел единственную строку
+         * «max-turn.json ещё не создан» без причины.
+         */
+        private var logSink: ((String) -> Unit)? = null
+
+        fun note(line: String) {
+            logSink?.invoke(line)
+        }
+
         /** Single source of truth for the loopback API port of a package. */
         fun portFor(packageName: String): Int = when {
             packageName.endsWith(".codextest") -> TEST_PORT
@@ -190,6 +202,9 @@ class Backend(private val context: Context) {
         startLuaRuntime()
 
         CsqttLink.ensureAvailable(context)
+
+        // Мост MAX пишет в общий лог приложения (см. companion.note).
+        logSink = { line -> addLog(line) }
 
         startHttpServer()
         addLog("[BACKEND] LaLune Android backend started on http://$HOST:$apiPort")
@@ -943,6 +958,8 @@ class Backend(private val context: Context) {
 
     private fun addLog(raw: String) {
         val line = LogRedactor.redact(raw)
+        // Строки моста MAX приходят сюда же, чтобы «Логи» показывали одну
+        // последовательность: что просили у MAX и на каком шаге отказало.
         Log.d(TAG, line)
         logs.add(line)
         if (logs.size > 2000) logs.removeAt(0)
@@ -1927,11 +1944,13 @@ class Backend(private val context: Context) {
                 addLog("[VPN] MRTT: серверная привязка TURN подготовлена")
             } else if (settings.optBoolean("mrttMaxEnabled", false)) {
                 // TURN для личного MAX пишет скрытый WebView (startMaxTurn из
-                // Dart). Файл может появиться позже: ядро повторяет bootstrap.
+                // Dart). Файла на старте обычно ещё нет: скрытый WebView только
+                // открывает страницу MAX, и ядро ждёт его до 90 секунд
+                // (awaitInjectedCreds в клиенте), а не падает сразу.
                 val maxTurn = File(appDir, "max-turn.json")
                 addLog(
                     if (maxTurn.isFile) "[VPN] MRTT: личный MAX, max-turn.json на месте"
-                    else "[VPN] MRTT: личный MAX, max-turn.json ещё не создан — ядро повторит bootstrap"
+                    else "[VPN] MRTT: личный MAX, ждём max-turn.json от WebView (до 90 с)"
                 )
             }
         }

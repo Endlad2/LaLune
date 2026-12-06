@@ -46,6 +46,21 @@ class MaxTurnBridge(private val context: Context) {
     private var running = false
     private var groupId: String? = null
     private var startedAt = 0L
+    /** Последняя причина, о которой уже сказали в лог: не повторяем каждые 2 с. */
+    private var lastReason: String? = null
+
+    /** Пишет и в logcat, и в «Логи» приложения — иначе отказ моста не виден. */
+    private fun note(message: String) {
+        Log.i(TAG, message)
+        Backend.note("[MAX] $message")
+    }
+
+    /** Говорит причину один раз, пока она не сменится. */
+    private fun noteOnce(reason: String, message: String) {
+        if (lastReason == reason) return
+        lastReason = reason
+        note(message)
+    }
 
     private val outputFile: File
         get() = File(context.filesDir, "la-lune/max-turn.json")
@@ -66,7 +81,7 @@ class MaxTurnBridge(private val context: Context) {
     fun start(host: ViewGroup) {
         val group = boundGroup()
         if (group == null) {
-            Log.i(TAG, "MAX is not bound; the tunnel will run without MAX TURN")
+            noteOnce("unbound", "MAX не привязан: max-binding.json без группы — туннель пойдёт без TURN MAX")
             return
         }
         stop()
@@ -106,6 +121,8 @@ class MaxTurnBridge(private val context: Context) {
         }
         webView = browser
         host.addView(browser)
+        lastReason = null
+        note("открываю страницу MAX для группы $group")
         browser.loadUrl("https://web.max.ru/$group")
         handler.postDelayed(::poll, POLL_MS)
     }
@@ -133,10 +150,16 @@ class MaxTurnBridge(private val context: Context) {
         connection.setRequestProperty("Accept", "text/html")
         val html = connection.inputStream.bufferedReader().use { it.readText() }
         val shim = context.assets.open("max_shim.js").bufferedReader().use { it.readText() }
-        val injected = html.replaceFirst(
-            "<head>",
-            "<head><script>$shim</script>",
-        )
+        // ⚠️ Шим обязан стоять РАНЬШЕ бандла MAX: он подменяет WebSocket, и
+        // если приложение успеет сохранить ссылку на родной конструктор,
+        // window.__totsMax.ready() останется false навсегда. Вставка по
+        // литералу "<head>" молча не срабатывала на любой странице, где тег
+        // записан иначе ("<head lang=...>", "<head >", "<HEAD>") — мост при
+        // этом «работал», файла не было, и в логе не оставалось ни строчки.
+        val injected = injectIntoHead(html, shim)
+        if (injected == null) {
+            noteOnce("no-head", "в HTML MAX не нашлось места для шима — TURN получить нельзя")
+        }
         connection.disconnect()
         WebResourceResponse(
             "text/html",
@@ -144,42 +167,94 @@ class MaxTurnBridge(private val context: Context) {
             200,
             "OK",
             mapOf("Cache-Control" to "no-store"),
-            ByteArrayInputStream(injected.toByteArray()),
+            ByteArrayInputStream((injected ?: html).toByteArray()),
         )
     } catch (error: Exception) {
-        Log.w(TAG, "cannot inject the MAX bridge: ${error.message}")
+        noteOnce("fetch:${error.javaClass.simpleName}", "не удалось прочитать страницу MAX: ${error.message}")
         null
+    }
+
+    /**
+     * Вставляет шим в <head>, как бы тег ни был записан. Возвращает null,
+     * если места не нашлось: тогда страница отдаётся как есть, а причина
+     * уходит в лог — молчаливый отказ здесь стоил дороже всего.
+     */
+    private fun injectIntoHead(html: String, shim: String): String? {
+        val script = "<script>$shim</script>"
+        val head = Regex("<head(\\s[^>]*)?>", RegexOption.IGNORE_CASE).find(html)
+        if (head != null) {
+            return html.substring(0, head.range.last + 1) + script +
+                html.substring(head.range.last + 1)
+        }
+        // Документ без <head> — не повод сдаться: браузер сам создаст head,
+        // если скрипт стоит в начале документа.
+        if (html.contains("<html", ignoreCase = true)) {
+            return Regex("<html(\\s[^>]*)?>", RegexOption.IGNORE_CASE).find(html)?.let { tag ->
+                html.substring(0, tag.range.last + 1) + script +
+                    html.substring(tag.range.last + 1)
+            }
+        }
+        return null
     }
 
     private fun poll() {
         if (!running) return
         if (System.currentTimeMillis() - startedAt > TIMEOUT_MS) {
-            Log.w(TAG, "MAX TURN was not refreshed in time; keeping the previous assignment")
+            noteOnce("timeout", "MAX не отдал TURN за 5 минут — остаётся прошлое назначение")
             return
         }
         val browser = webView ?: return
-        browser.evaluateJavascript("location.href") { url ->
-            if (!running) return@evaluateJavascript
+        // Метки явные: три вложенных evaluateJavascript с одинаковым именем
+        // дают неоднозначный return@evaluateJavascript, и компилятор ругается
+        // на «more than one label with such a name».
+        browser.evaluateJavascript("location.href") href@{ url ->
+            if (!running) return@href
             val current = url?.trim('"')?.trimEnd('/').orEmpty()
             if (!current.startsWith(GROUP_URL)) {
+                // Самый частый случай: MAX увёл на вход или на другой экран.
+                // Без этой строки пользователь видел только «файл не создан».
+                noteOnce(
+                    "url:$current",
+                    "страница MAX не на группе ($current) — вероятно, нужен повторный вход в MAX",
+                )
                 handler.postDelayed(::poll, POLL_MS)
-                return@evaluateJavascript
+                return@href
             }
-            browser.evaluateJavascript("!!(window.__totsMax && window.__totsMax.ready())") { ready ->
-                if (!running) return@evaluateJavascript
-                if (ready?.trim('"') != "true") {
-                    handler.postDelayed(::poll, POLL_MS)
-                    return@evaluateJavascript
-                }
-                browser.evaluateJavascript(turnScript(current.removePrefix(GROUP_URL))) { raw ->
-                    if (!running) return@evaluateJavascript
-                    val value = unquote(raw)
-                    if (writeAssignment(value, current)) {
-                        Log.i(TAG, "MAX TURN refreshed")
-                    } else {
-                        handler.postDelayed(::poll, POLL_MS)
-                    }
-                }
+            awaitShim(browser, current)
+        }
+    }
+
+    /** Ждёт, пока шим выполнится и сокет MAX откроется, затем забирает TURN. */
+    private fun awaitShim(browser: WebView, pageUrl: String) {
+        // Один вызов спрашивает оба факта: шим вообще есть и сокет открыт.
+        browser.evaluateJavascript(
+            "JSON.stringify({shim: !!window.__totsMax, ready: !!(window.__totsMax && window.__totsMax.ready())})",
+        ) state@{ raw ->
+            if (!running) return@state
+            val facts = unquote(raw).orEmpty()
+            if (!facts.contains("\"shim\":true")) {
+                noteOnce("no-shim", "шим не выполнился на странице MAX — TURN получить нельзя")
+                handler.postDelayed(::poll, POLL_MS)
+                return@state
+            }
+            if (!facts.contains("\"ready\":true")) {
+                noteOnce("socket", "шим на месте, сокет MAX ещё не открыт — жду")
+                handler.postDelayed(::poll, POLL_MS)
+                return@state
+            }
+            takeTurn(browser, pageUrl)
+        }
+    }
+
+    /** Просит у страницы TURN и сохраняет его для ядра. */
+    private fun takeTurn(browser: WebView, pageUrl: String) {
+        browser.evaluateJavascript(turnScript(pageUrl.removePrefix(GROUP_URL))) value@{ raw ->
+            if (!running) return@value
+            if (writeAssignment(unquote(raw), pageUrl)) {
+                lastReason = null
+                note("TURN MAX получен и записан в max-turn.json")
+            } else {
+                handler.postDelayed(::poll, POLL_MS)
             }
         }
     }
