@@ -112,6 +112,16 @@ func describeSession() string {
 	} else {
 		parts = append(parts, "XAUTHORITY=(не задан)")
 	}
+	if runtime := os.Getenv("XDG_RUNTIME_DIR"); runtime != "" {
+		parts = append(parts, "XDG_RUNTIME_DIR="+runtime)
+	} else {
+		parts = append(parts, "XDG_RUNTIME_DIR=(не задан)")
+	}
+	if bus := os.Getenv("DBUS_SESSION_BUS_ADDRESS"); bus != "" {
+		parts = append(parts, "DBUS=(задан)")
+	} else {
+		parts = append(parts, "DBUS=(не задан)")
+	}
 	return strings.Join(parts, " ")
 }
 

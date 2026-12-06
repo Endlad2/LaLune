@@ -262,7 +262,16 @@ fn graphical_session_env() -> Vec<(&'static str, String)> {
     let Some(uid) = crate::state::session_user_uid() else {
         return Vec::new();
     };
-    const WANTED: [&str; 4] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"];
+    // DBUS_SESSION_BUS_ADDRESS тоже нужен: без него Chromium не может
+    // достучаться до шины сессии и часть подсистем инициализируется в
+    // урезанном режиме.
+    const WANTED: [&str; 5] = [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ];
     let mut found: Vec<(&'static str, String)> = Vec::new();
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return found;
@@ -305,6 +314,124 @@ fn graphical_session_env() -> Vec<(&'static str, String)> {
     Vec::new()
 }
 
+/// Runs the fetcher as the desktop user instead of root.
+///
+/// ⚠️ This is not tidiness — it is the difference between a login window and no
+/// window at all. The backend is elevated (pkexec/sudo), so the fetcher and the
+/// Chromium it starts inherit root. Chromium then creates its window inside the
+/// user's X session as a foreign uid: `xwininfo` reports `IsViewable`, the
+/// window is in `wmctrl -l`, and the screen still shows the desktop behind it,
+/// because the window is never painted. Running as the session user makes the
+/// window render normally.
+///
+/// Also rewrites HOME/USER/LOGNAME: Chromium resolves its profile and its
+/// per-user cache from them, and as root they would point at /root.
+#[cfg(target_os = "linux")]
+fn run_as_session_user(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    // UID пользователя сессии. PKEXEC_UID/SUDO_UID есть не всегда: если
+    // backend подняли иначе (systemd, ручной запуск от root), их не будет, и
+    // без запасного варианта фетчер снова остался бы root'ом с невидимым
+    // окном. Владелец каталога данных — всегда тот, кто пользуется LaLune.
+    let Some(uid) = crate::state::session_user_uid().or_else(|| {
+        let app_dir = crate::state::app_dir().ok()?;
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(&app_dir).ok()?;
+        (metadata.uid() != 0).then_some(metadata.uid())
+    }) else {
+        return;
+    };
+    let Some(home) = crate::state::session_user_home().or_else(|| {
+        let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+        passwd.lines().find_map(|line| {
+            let mut fields = line.split(':');
+            let _name = fields.next()?;
+            let _password = fields.next()?;
+            let id = fields.next()?.parse::<u32>().ok()?;
+            let _gid = fields.next()?;
+            let home = fields.next()?;
+            (id == uid).then(|| std::path::PathBuf::from(home))
+        })
+    }) else {
+        return;
+    };
+    let user = std::fs::read_to_string("/etc/passwd")
+        .ok()
+        .and_then(|passwd| {
+            passwd
+                .lines()
+                .find(|line| line.split(':').nth(2).and_then(|v| v.parse::<u32>().ok()) == Some(uid))
+                .and_then(|line| line.split(':').next().map(str::to_string))
+        })
+        .unwrap_or_else(|| uid.to_string());
+
+    command
+        .env("HOME", &home)
+        .env("USER", &user)
+        .env("LOGNAME", &user);
+    unsafe {
+        command.as_std_mut().pre_exec(move || {
+            if libc::setgroups(0, std::ptr::null()) != 0
+                || libc::setgid(uid) != 0
+                || libc::setuid(uid) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Gives the desktop user ownership of the files the fetcher writes.
+///
+/// The browser profile and the downloaded browsers live under the app
+/// directory, which the elevated backend may have created as root. Once the
+/// fetcher runs as the user, root-owned paths are unwritable and Playwright
+/// would try to download 120 MiB again on every login.
+#[cfg(target_os = "linux")]
+fn hand_to_session_user(path: &Path) {
+    use std::os::unix::fs::MetadataExt;
+
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let Some(uid) = crate::state::session_user_uid().or_else(|| {
+        let app_dir = crate::state::app_dir().ok()?;
+        let metadata = std::fs::metadata(&app_dir).ok()?;
+        (metadata.uid() != 0).then_some(metadata.uid())
+    }) else {
+        return;
+    };
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    // Only touch what root left behind; a directory already owned by the user
+    // is left alone, so this stays a no-op on a normal install.
+    if metadata.uid() == uid {
+        return;
+    }
+    if std::os::unix::fs::chown(path, Some(uid), Some(uid)).is_err() {
+        return;
+    }
+    if metadata.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                hand_to_session_user(&entry.path());
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_as_session_user(_command: &mut Command) {}
+
+#[cfg(not(target_os = "linux"))]
+fn hand_to_session_user(_path: &Path) {}
+
 /// Launches the token fetcher in a detached process.
 ///
 /// The fetcher opens a browser window and may take minutes, so this returns as
@@ -340,6 +467,13 @@ pub async fn launch_token_fetcher(app_dir: &PathBuf, events: EventBus) -> Result
         for (key, value) in graphical_session_env() {
             command.env(key, value);
         }
+        // Chromium под root создаёт окно, которое X считает видимым, а на
+        // экране его нет: композитор сессии пользователя его не отрисовывает.
+        // Отдаём процесс пользователю сессии, а вместе с ним и каталоги,
+        // которые root успел создать: профиль браузера и скачанные браузеры.
+        hand_to_session_user(&app_dir.join(FETCHER_DIR));
+        hand_to_session_user(&app_dir.join("vk-token-fetcher"));
+        run_as_session_user(&mut command);
 
         #[cfg(target_os = "windows")]
         {
