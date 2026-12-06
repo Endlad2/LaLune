@@ -33,6 +33,7 @@ import '../widgets/input_row.dart';
 import '../widgets/openwrt_install_modal.dart';
 import '../widgets/router_modal.dart';
 import '../widgets/toast.dart';
+import '../widgets/vk_login_dialog.dart';
 import '../widgets/wb_chat_session_actions.dart';
 import '../widgets/max_binding_actions.dart';
 
@@ -388,8 +389,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       Toast.show(context, 'Токен ВК уже активен');
       return;
     }
-    Toast.show(context, 'Открываю авторизацию ВК...');
-    await ref.read(vkProvider.notifier).login();
+    // Окно открывается сразу и само запускает вход. На новой машине вход
+    // начинается со скачивания браузера (~120 МиБ), поэтому молчаливое
+    // ожидание выглядело как «нажал — ничего не произошло».
+    final ok = await showVkLoginDialog(context);
+    if (!mounted) return;
+    if (ok) Toast.show(context, 'Вход в ВК выполнен');
   }
 
   Future<void> _onOpenWrtTap() async {

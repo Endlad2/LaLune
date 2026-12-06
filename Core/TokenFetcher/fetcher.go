@@ -173,6 +173,7 @@ func fetchToken(
 	userDataDir string,
 	headless bool,
 	logf func(format string, args ...any),
+	progress *reporter,
 ) (string, error) {
 	if err := ensureDir(userDataDir); err != nil {
 		return "", err
@@ -206,6 +207,10 @@ func fetchToken(
 			return "", fmt.Errorf("создание вкладки Chromium: %w", err)
 		}
 	}
+
+	// Окно уже на экране: с этого момента ждём действий пользователя, и
+	// приложение должно сказать об этом, а не показывать «открываю…».
+	progress.report(85, stageWaiting, "Жду входа в ВК в открытом окне…")
 
 	silentRestarts := 0
 	for {

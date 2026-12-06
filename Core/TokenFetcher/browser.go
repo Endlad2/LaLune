@@ -50,13 +50,13 @@ func chromiumExecutablePath(pw *playwright.Playwright) (executablePath string) {
 //
 // PLAYWRIGHT_BROWSERS_PATH must already be set by the caller, because the
 // driver reads it when it downloads browsers.
-func ensureChromium(logf func(format string, args ...any), out io.Writer) (*playwright.Playwright, error) {
+func ensureChromium(logf func(format string, args ...any), out io.Writer, progress *reporter) (*playwright.Playwright, error) {
 	pw, err := playwright.Run()
 	if err != nil {
 		// A fresh machine has no driver bundle: Run fails until Install has
 		// downloaded both the driver and the browser.
 		logf("[LaLune] Драйвер Playwright не установлен: %v", err)
-		if installErr := installChromium(logf, out); installErr != nil {
+		if installErr := installChromium(logf, out, progress); installErr != nil {
 			return nil, fmt.Errorf("установка Playwright (драйвер и Chromium): %w", installErr)
 		}
 		pw, err = playwright.Run()
@@ -76,7 +76,7 @@ func ensureChromium(logf func(format string, args ...any), out io.Writer) (*play
 		return pw, nil
 	}
 
-	if err := installChromium(logf, out); err != nil {
+	if err := installChromium(logf, out, progress); err != nil {
 		_ = pw.Stop()
 		return nil, fmt.Errorf("установка Chromium: %w", err)
 	}
@@ -91,8 +91,12 @@ func ensureChromium(logf func(format string, args ...any), out io.Writer) (*play
 
 // installChromium downloads the driver and the Chromium build through the
 // playwright-go installer.
-func installChromium(logf func(format string, args ...any), out io.Writer) error {
+func installChromium(logf func(format string, args ...any), out io.Writer, progress *reporter) error {
 	logf("[LaLune] Playwright Chromium не найден. Устанавливаю автоматически...")
+	// Процент здесь приблизительный: установщик Playwright печатает свою
+	// шкалу, но не сообщает её программно. Важно другое — приложение сразу
+	// говорит пользователю, что идёт скачивание, а не молчит минутами.
+	progress.report(20, stageDownloading, "Скачиваю браузер (~120 МиБ), это займёт несколько минут…")
 	err := playwright.Install(&playwright.RunOptions{
 		Browsers: chromiumInstallBrowsers,
 		Stdout:   out,
@@ -101,5 +105,6 @@ func installChromium(logf func(format string, args ...any), out io.Writer) error
 	if err != nil {
 		return fmt.Errorf("playwright install chromium: %w", err)
 	}
+	progress.report(60, stageDownloading, "Браузер скачан")
 	return nil
 }

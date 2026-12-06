@@ -72,8 +72,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	logf("[LaLune] Браузеры Playwright: %s", opts.browsersPath)
 
-	pw, err := ensureChromium(logf, stdout)
+	// Строки LALUNE_PROGRESS читает приложение, чтобы сразу показать окно с
+	// ходом входа. Без них на новой машине несколько минут не происходит
+	// ничего видимого: идёт молчаливое скачивание браузера.
+	progress := newReporter(stdout)
+	progress.report(5, stageStarting, "Готовлю вход в ВК…")
+
+	if !opts.headless && noGraphicalSession() {
+		message := "Нет графической сессии: не задан DISPLAY. " +
+			"Окно входа открыть некуда — запустите LaLune из сеанса рабочего стола."
+		logf("[LaLune] %s", message)
+		progress.fail(message)
+		return exitChromiumMissing
+	}
+
+	progress.report(10, stageChecking, "Проверяю браузер…")
+	pw, err := ensureChromium(logf, stdout, progress)
 	if err != nil {
+		progress.fail(fmt.Sprintf("Не удалось подготовить браузер: %v", err))
 		fmt.Fprintf(stderr, "[LaLune] %s: %v\n", chromiumMissingMarker, err)
 		return exitChromiumMissing
 	}
@@ -88,12 +104,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
-	token, err := fetchToken(ctx, pw, opts.userDataDir, opts.headless, logf)
+	progress.report(70, stageOpening, "Открываю окно входа в ВК…")
+	token, err := fetchToken(ctx, pw, opts.userDataDir, opts.headless, logf, progress)
 	if err != nil {
 		if errors.Is(err, errTokenNotReceived) {
+			progress.fail("Токен не получен: вход не завершён или истекло время ожидания.")
 			fmt.Fprintln(stderr, "[LaLune] Токен не получен (тайм-аут, отмена, ошибка VK или silent_token без access_token).")
 			return exitTokenNotReceived
 		}
+		progress.fail(fmt.Sprintf("Ошибка получения токена: %v", err))
 		fmt.Fprintf(stderr, "[LaLune] Ошибка получения токена: %v\n", err)
 		return exitError
 	}
@@ -104,10 +123,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	savedPath, err := saveToken(opts.tokenPath, token, time.Now())
 	if err != nil {
+		progress.fail(fmt.Sprintf("Не удалось сохранить token.json: %v", err))
 		fmt.Fprintf(stderr, "[LaLune] Не удалось сохранить token.json: %v\n", err)
 		return exitError
 	}
 	logf("[LaLune] Токен сохранён: %s", savedPath)
+	progress.report(100, stageDone, "Вход выполнен, токен получен")
 	return exitOK
 }
 

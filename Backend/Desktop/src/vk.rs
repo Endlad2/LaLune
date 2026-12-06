@@ -27,6 +27,58 @@ pub const TOKEN_PS1_URL: &str =
 pub const TOKEN_SH_URL: &str =
     "https://raw.githubusercontent.com/Endlad2/LaLune/refs/heads/main/Token.sh";
 
+/// Ход входа в ВК: что именно сейчас происходит.
+///
+/// Пользователь нажимает «Войти» и должен сразу увидеть окно с объяснением.
+/// Раньше между нажатием и появлением браузера не было ничего: на новой машине
+/// фетчер молча скачивал ~120 МиБ, а при ошибке (например, нет DISPLAY под
+/// pkexec) не оставалось вообще никакого следа, кроме файла лога.
+#[derive(Debug, Clone, Default)]
+pub struct LoginProgress {
+    pub running: bool,
+    /// starting | checking | downloading | opening | waiting | done | error
+    pub stage: String,
+    pub percent: i32,
+    pub message: String,
+}
+
+static LOGIN: std::sync::OnceLock<std::sync::Mutex<LoginProgress>> = std::sync::OnceLock::new();
+
+fn login_state() -> &'static std::sync::Mutex<LoginProgress> {
+    LOGIN.get_or_init(|| std::sync::Mutex::new(LoginProgress::default()))
+}
+
+fn set_login_progress(percent: i32, stage: &str, message: &str) {
+    if let Ok(mut state) = login_state().lock() {
+        state.running = !matches!(stage, "done" | "error");
+        state.percent = percent.clamp(0, 100);
+        state.stage = stage.to_string();
+        state.message = message.to_string();
+    }
+}
+
+/// Разбирает строку прогресса фетчера: `LALUNE_PROGRESS <процент> <этап> <текст>`.
+///
+/// Формат — единственный контракт между двумя программами, у которых нет
+/// общего кода, поэтому он разбирается отдельной функцией и покрыт тестами.
+/// Текст может содержать пробелы: он берётся как остаток строки.
+pub fn parse_progress_line(line: &str) -> Option<(i32, String, String)> {
+    let rest = line.trim().strip_prefix("LALUNE_PROGRESS ")?;
+    let mut parts = rest.splitn(3, ' ');
+    let percent = parts.next()?.parse::<i32>().ok()?;
+    let stage = parts.next()?.trim();
+    let message = parts.next().unwrap_or("").trim();
+    if stage.is_empty() {
+        return None;
+    }
+    Some((percent, stage.to_string(), message.to_string()))
+}
+
+/// Снимок хода входа для HTTP-ответа.
+pub fn login_snapshot() -> LoginProgress {
+    login_state().lock().map(|state| state.clone()).unwrap_or_default()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VkTokenState {
@@ -112,15 +164,26 @@ pub fn delete_token(app_dir: &PathBuf) -> Result<()> {
 
 pub fn token_state(app_dir: &PathBuf) -> VkTokenState {
     let has = read_token(app_dir).is_some();
+    let login = login_snapshot();
+    // Токен мог появиться, пока окно ещё открыто: тогда вход завершён,
+    // независимо от того, что успел сообщить фетчер.
+    if has {
+        return VkTokenState {
+            has_token: true,
+            fetching: false,
+            progress: 100,
+            message: if login.stage == "done" && !login.message.is_empty() {
+                login.message.clone()
+            } else {
+                "VK token active".into()
+            },
+        };
+    }
     VkTokenState {
-        has_token: has,
-        fetching: false,
-        progress: if has { 100 } else { 0 },
-        message: if has {
-            "VK token active".into()
-        } else {
-            String::new()
-        },
+        has_token: false,
+        fetching: login.running,
+        progress: login.percent,
+        message: login.message.clone(),
     }
 }
 
@@ -182,28 +245,101 @@ fn extract_embedded_fetcher(app_dir: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Переменные графической сессии пользователя, если backend запущен через
+/// pkexec/sudo.
+///
+/// Под pkexec окружение урезано, и `DISPLAY`/`WAYLAND_DISPLAY` до потомков не
+/// доходят. Chromium в этом случае падает с «Missing X server or $DISPLAY», а
+/// пользователь видит только «нажал — ничего не произошло». Забираем значения
+/// из окружения процессов того же пользователя: у любого живого процесса его
+/// графической сессии они есть.
+#[cfg(target_os = "linux")]
+fn graphical_session_env() -> Vec<(&'static str, String)> {
+    // Если переменные уже есть, ничего не выдумываем.
+    if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return Vec::new();
+    }
+    let Some(uid) = crate::state::session_user_uid() else {
+        return Vec::new();
+    };
+    const WANTED: [&str; 4] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"];
+    let mut found: Vec<(&'static str, String)> = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|value| value.parse::<u32>().ok()) else {
+            continue;
+        };
+        // Только процессы этого же пользователя: чужие переменные — не наши.
+        let Ok(metadata) = std::fs::metadata(entry.path()) else { continue };
+        use std::os::unix::fs::MetadataExt;
+        if metadata.uid() != uid {
+            continue;
+        }
+        let Ok(raw) = std::fs::read(entry.path().join("environ")) else { continue };
+        for pair in raw.split(|byte| *byte == 0) {
+            let Ok(text) = std::str::from_utf8(pair) else { continue };
+            let Some((key, value)) = text.split_once('=') else { continue };
+            let Some(wanted) = WANTED.iter().find(|name| **name == key) else {
+                continue;
+            };
+            if value.is_empty() || found.iter().any(|(known, _)| known == wanted) {
+                continue;
+            }
+            found.push((wanted, value.to_string()));
+        }
+        // DISPLAY и WAYLAND_DISPLAY вместе встречаются у одной сессии, но
+        // XAUTHORITY может лежать в другом процессе — дочитываем до конца.
+        if found.len() == WANTED.len() {
+            break;
+        }
+        let _ = pid;
+    }
+    found
+}
+
+#[cfg(not(target_os = "linux"))]
+fn graphical_session_env() -> Vec<(&'static str, String)> {
+    Vec::new()
+}
+
 /// Launches the token fetcher in a detached process.
 ///
 /// The fetcher opens a browser window and may take minutes, so this returns as
-/// soon as the process is spawned; the UI polls `/vk/token/state`.
+/// soon as the process is spawned; the UI polls `/vk/token/state` and shows the
+/// progress the fetcher reports on its stdout.
 pub async fn launch_token_fetcher(app_dir: &PathBuf, events: EventBus) -> Result<()> {
     let token_path = app_dir.join("token.json");
+
+    // Второй вход при уже открытом окне только наплодил бы браузеров.
+    if login_snapshot().running {
+        return Err(anyhow!("Вход в ВК уже открыт — завершите его в окне браузера"));
+    }
+    // Окно входа должно ожить сразу, даже если дальше всё пойдёт не по
+    // встроенному пути (legacy Token.sh/Token.ps1).
+    set_login_progress(3, "starting", "Запускаю подготовку входа в ВК…");
 
     #[cfg(all(has_embedded_token_fetcher, any(target_os = "windows", target_os = "linux")))]
     {
         let binary = extract_embedded_fetcher(app_dir)?;
         let log_path = app_dir.join("token-fetcher.log");
-        let stdout = std::fs::File::create(&log_path)
+        let log_file = std::fs::File::create(&log_path)
             .with_context(|| format!("cannot create {}", log_path.display()))?;
-        let stderr = stdout.try_clone()?;
 
+        // stdout читаем сами: строки прогресса рисуют окно входа, остальное
+        // дублируем в файл лога, чтобы разбор после сбоя оставался возможным.
         let mut command = Command::new(&binary);
         command
             .arg("--token-path")
             .arg(&token_path)
             .stdin(Stdio::null())
-            .stdout(Stdio::from(stdout))
-            .stderr(Stdio::from(stderr));
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (key, value) in graphical_session_env() {
+            command.env(key, value);
+        }
 
         #[cfg(target_os = "windows")]
         {
@@ -214,14 +350,76 @@ pub async fn launch_token_fetcher(app_dir: &PathBuf, events: EventBus) -> Result
             command.creation_flags(DETACHED_PROCESS);
         }
 
-        let child = command
+        let mut child = command
             .spawn()
             .with_context(|| format!("cannot start {}", binary.display()))?;
+        let pid = child.id().unwrap_or(0);
+        set_login_progress(5, "starting", "Запускаю подготовку входа в ВК…");
         events.emit(Event::log(format!(
-            "[VK] token fetcher started (pid {}), log: {}",
-            child.id().unwrap_or(0),
+            "[VK] token fetcher started (pid {pid}), log: {}",
             log_path.display()
         )));
+
+        // Поток-читатель: пока фетчер жив, приложение видит его состояние.
+        let app_dir = app_dir.clone();
+        let reader_events = events.clone();
+        if let Some(stdout) = child.stdout.take() {
+            let stderr = child.stderr.take();
+            tokio::spawn(async move {
+                use std::io::Write;
+                use tokio::io::{AsyncBufReadExt, BufReader};
+                let mut log = log_file;
+                let mut lines = BufReader::new(stdout).lines();
+                let mut tail: Vec<String> = Vec::new();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let _ = writeln!(log, "{line}");
+                    if let Some((percent, stage, message)) = parse_progress_line(&line) {
+                        set_login_progress(percent, &stage, &message);
+                        continue;
+                    }
+                    if !line.trim().is_empty() {
+                        reader_events.emit(Event::log(format!("[VK] {line}")));
+                        tail.push(line);
+                        if tail.len() > 20 {
+                            tail.remove(0);
+                        }
+                    }
+                }
+                // stderr фетчера содержит причину отказа (нет DISPLAY, ошибка
+                // загрузки). Без него окно показало бы только «не вышло».
+                if let Some(stderr) = stderr {
+                    let mut errors = BufReader::new(stderr).lines();
+                    while let Ok(Some(line)) = errors.next_line().await {
+                        let _ = writeln!(log, "{line}");
+                        if !line.trim().is_empty() {
+                            reader_events.emit(Event::log(format!("[VK] {line}")));
+                            tail.push(line);
+                            if tail.len() > 20 {
+                                tail.remove(0);
+                            }
+                        }
+                    }
+                }
+                let status = child.wait().await;
+                let has_token = read_token(&app_dir).is_some();
+                if has_token {
+                    set_login_progress(100, "done", "Вход выполнен, токен получен");
+                } else if login_snapshot().stage == "error" {
+                    // Фетчер уже назвал причину — её и оставляем.
+                } else {
+                    let reason = tail
+                        .iter()
+                        .rev()
+                        .find(|line| line.to_lowercase().contains("ошибка") || line.contains("не "))
+                        .cloned()
+                        .unwrap_or_else(|| match status {
+                            Ok(code) => format!("вход не завершён (код {code})"),
+                            Err(error) => format!("процесс входа завершился: {error}"),
+                        });
+                    set_login_progress(100, "error", &reason);
+                }
+            });
+        }
         return Ok(());
     }
 
@@ -258,6 +456,13 @@ pub async fn launch_token_fetcher(app_dir: &PathBuf, events: EventBus) -> Result
         events.emit(Event::log(
             "[VK] token fetcher is not embedded; launched the legacy Token.ps1",
         ));
+        // Встроенного фетчера нет: прогресса не будет, но окно должно
+        // объяснить, что происходит, а не молчать.
+        set_login_progress(
+            40,
+            "waiting",
+            "Открыл окно авторизации (встроенный фетчер недоступен)…",
+        );
         Ok(())
     }
 
@@ -271,6 +476,11 @@ pub async fn launch_token_fetcher(app_dir: &PathBuf, events: EventBus) -> Result
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
+        set_login_progress(
+            40,
+            "waiting",
+            "Открыл окно авторизации (встроенный фетчер недоступен)…",
+        );
         events.emit(Event::log(format!(
             "[VK] token fetcher is not embedded; launched the legacy Token.sh (pid {})",
             child.id().unwrap_or(0)
@@ -455,6 +665,65 @@ pub async fn validate_token(token: &str) -> Result<bool> {
     let client = VkApiClient::new(token.to_string());
     let j = client.call("users.get", &[]).await?;
     Ok(j.get("error").is_none())
+}
+
+#[cfg(test)]
+mod login_progress_tests {
+    use super::*;
+
+    /// Формат строки — контракт с Go-фетчером, у которого нет общего с нами
+    /// кода. Если он поедет, окно входа замрёт на «Запускаю…» без ошибки.
+    #[test]
+    fn parses_the_line_the_fetcher_writes() {
+        let (percent, stage, message) =
+            parse_progress_line("LALUNE_PROGRESS 20 downloading Скачиваю браузер (~120 МиБ), это займёт несколько минут…")
+                .expect("строка прогресса должна разбираться");
+        assert_eq!(percent, 20);
+        assert_eq!(stage, "downloading");
+        // Текст содержит пробелы и запятые — он берётся целиком.
+        assert_eq!(message, "Скачиваю браузер (~120 МиБ), это займёт несколько минут…");
+    }
+
+    #[test]
+    fn ignores_everything_that_is_not_progress() {
+        // Обычные строки лога фетчера не должны приниматься за прогресс.
+        assert!(parse_progress_line("[LaLune] Профиль Chromium: /tmp/x").is_none());
+        assert!(parse_progress_line("").is_none());
+        assert!(parse_progress_line("LALUNE_PROGRESS").is_none());
+        assert!(parse_progress_line("LALUNE_PROGRESS abc waiting").is_none());
+        assert!(parse_progress_line("LALUNE_PROGRESS 10").is_none());
+    }
+
+    #[test]
+    fn accepts_a_stage_without_a_message() {
+        let (percent, stage, message) =
+            parse_progress_line("LALUNE_PROGRESS 60 done").expect("этап без текста допустим");
+        assert_eq!(percent, 60);
+        assert_eq!(stage, "done");
+        assert_eq!(message, "");
+    }
+
+    #[test]
+    fn a_finished_login_stops_reporting_progress() {
+        set_login_progress(20, "downloading", "Скачиваю браузер");
+        let snapshot = login_snapshot();
+        assert!(snapshot.running);
+        assert_eq!(snapshot.percent, 20);
+
+        set_login_progress(100, "done", "Вход выполнен");
+        let snapshot = login_snapshot();
+        // Завершённый вход не должен держать окно открытым.
+        assert!(!snapshot.running);
+        assert_eq!(snapshot.percent, 100);
+    }
+
+    #[test]
+    fn clamps_percent_into_the_progress_bar_range() {
+        set_login_progress(-40, "starting", "начало");
+        assert_eq!(login_snapshot().percent, 0);
+        set_login_progress(400, "error", "сбой");
+        assert_eq!(login_snapshot().percent, 100);
+    }
 }
 
 #[cfg(all(test, has_embedded_token_fetcher, any(target_os = "windows", target_os = "linux")))]
