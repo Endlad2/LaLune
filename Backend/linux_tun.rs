@@ -341,7 +341,10 @@ fn send_fd_to_core(socket_path: &std::path::Path, fd: i32) -> Result<()> {
     message.msg_iov = iov.as_ptr() as *mut libc::iovec;
     message.msg_iovlen = 1;
     message.msg_control = control.as_mut_ptr() as *mut libc::c_void;
-    message.msg_controllen = space;
+    // `as _` — не лень: в libc это size_t, то есть usize на 64-битных целях и
+    // u32 на 32-битных (mips/armv5/i386 у OpenWRT). Явный `as usize` собирался
+    // только на 64-битных.
+    message.msg_controllen = space as _;
 
     let sent = unsafe {
         let header = libc::CMSG_FIRSTHDR(&message);
@@ -350,7 +353,7 @@ fn send_fd_to_core(socket_path: &std::path::Path, fd: i32) -> Result<()> {
         }
         (*header).cmsg_level = libc::SOL_SOCKET;
         (*header).cmsg_type = libc::SCM_RIGHTS;
-        (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as usize;
+        (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as _;
         std::ptr::copy_nonoverlapping(
             &fd as *const libc::c_int,
             libc::CMSG_DATA(header) as *mut libc::c_int,
@@ -615,10 +618,10 @@ mod tests {
         message.msg_iov = &mut iov;
         message.msg_iovlen = 1;
         message.msg_control = control.as_mut_ptr() as *mut libc::c_void;
-        message.msg_controllen = control.len();
+        message.msg_controllen = control.len() as _;
         let read = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut message, 0) };
         assert!(read >= 0, "recvmsg: {}", std::io::Error::last_os_error());
-        let control_len = message.msg_controllen;
+        let control_len = message.msg_controllen as usize;
         let header = unsafe { libc::CMSG_FIRSTHDR(&message) };
         assert!(!header.is_null(), "нет контрольного сообщения");
         unsafe {
