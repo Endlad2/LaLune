@@ -772,6 +772,11 @@ pub fn build_args(
     crate::protocol::build_args(config, settings, listen_port)
 }
 
+/// Путь к unix-сокету, через который ядро MRTT получает дескриптор TUN.
+pub fn mrtt_tun_socket(app_dir: &std::path::Path) -> String {
+    crate::protocol::mrtt_tun_socket(app_dir)
+}
+
 #[cfg(all(test, target_os = "windows"))]
 mod windows_lifecycle_tests {
     use super::*;

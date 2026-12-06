@@ -367,11 +367,26 @@ fn mdtt_binary_path(app_dir: &std::path::Path) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
+/// Путь к unix-сокету, через который ядро MRTT получает дескриптор TUN.
+///
+/// Сокет создаёт само ядро (`recvTunFD`), LaLune к нему подключается. Путь
+/// лежит в каталоге данных: он должен быть доступен ядру, которое может
+/// работать под отдельным UID, и не должен переживать перезагрузку.
+pub fn mrtt_tun_socket(app_dir: &std::path::Path) -> String {
+    app_dir.join("mrtt-tun.sock").to_string_lossy().into_owned()
+}
+
 /// Аргументы ядра MRTT.
 ///
-/// Ядро запускается в packet-режиме: LaLune сама создаёт TUN и обменивается с
-/// ядром сырыми IP-пакетами по UDP на `127.0.0.1:{listen_port}` — одинаково на
-/// Windows, Linux и macOS.
+/// На Linux ядро подключает НАСТОЯЩИЙ TUN само (`-mode rawtun`): LaLune создаёт
+/// интерфейс и отдаёт его дескриптор по unix-сокету, ядро делает
+/// `disp.AttachTUN(fd)`, и пакеты идут прямо в диспетчер. UDP-моста нет вообще:
+/// ни копирования через loopback, ни лишней пары сокетов, ни потолка MTU на
+/// мосту. Так же устроен MRTT в Rawline.
+///
+/// На Windows и macOS rawtun недоступен (`rawTunInProcess() == false`), поэтому
+/// там остаётся packet-режим: LaLune создаёт TUN сама и обменивается с ядром
+/// сырыми IP-пакетами по UDP на `127.0.0.1:{listen_port}`.
 fn build_mrtt_args(
     config: &ConfigItem,
     settings: &Settings,
@@ -412,12 +427,19 @@ fn build_mrtt_args(
         }
     };
 
+    // Режим зависит от платформы: на Linux ядро забирает настоящий TUN через
+    // unix-сокет, на остальных — packet по UDP (см. комментарий к функции).
+    #[cfg(target_os = "linux")]
+    let mode = "rawtun";
+    #[cfg(not(target_os = "linux"))]
+    let mode = "packet";
+
     let mut args: Vec<String> = vec![
         "-peer".into(), link.peer.clone(),
         "-password".into(), link.password.clone(),
         "-n".into(), workers.to_string(),
         "-listen".into(), format!("127.0.0.1:{listen_port}"),
-        "-mode".into(), "packet".into(),
+        "-mode".into(), mode.into(),
         "-device-id".into(), device.to_string(),
         "-obfs".into(), obfs.into(),
         "-turn-transport".into(), transport.into(),
@@ -426,6 +448,11 @@ fn build_mrtt_args(
         "-vk-auth".into(), "account".into(),
         "-native-srtp".into(), srtp.into(),
     ];
+    #[cfg(target_os = "linux")]
+    {
+        args.push("-tun-fd-sock".into());
+        args.push(mrtt_tun_socket(app_dir));
+    }
     if settings.mrtt_notls {
         args.push("-notls".into());
     }
@@ -1137,7 +1164,6 @@ mod mrtt_tests {
         };
         assert_eq!(value("-peer"), "203.0.113.7:56001");
         assert_eq!(value("-password"), "fixture-password");
-        assert_eq!(value("-mode"), "packet");
         assert_eq!(value("-listen"), format!("127.0.0.1:{CORE_LISTEN_PORT}"));
         assert_eq!(value("-n"), "18");
         assert_eq!(value("-obfs"), "video");
@@ -1145,8 +1171,18 @@ mod mrtt_tests {
         assert_eq!(value("-captcha-mode"), "wv");
         assert_eq!(value("-vk"), "hashone,hashtwo");
         assert!(args.iter().any(|arg| arg == "-notls"));
-        // Packet mode never asks for a TUN fd.
-        assert!(!args.iter().any(|arg| arg == "-tun-fd-sock"));
+        // На Linux ядро забирает настоящий TUN по дескриптору (rawtun); на
+        // остальных платформах rawtun недоступен и остаётся packet по UDP.
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(value("-mode"), "rawtun");
+            assert_eq!(value("-tun-fd-sock"), mrtt_tun_socket(&root));
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            assert_eq!(value("-mode"), "packet");
+            assert!(!args.iter().any(|arg| arg == "-tun-fd-sock"));
+        }
         std::fs::remove_dir_all(&root).ok();
     }
 

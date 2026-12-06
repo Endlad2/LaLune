@@ -1070,6 +1070,15 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // Arguments may contain passwords, VK hashes, tokens and profile URLs.
     state.log(format!("[VPN] core starting ({} arguments)", args.len()));
 
+    // MRTT в rawtun слушает unix-сокет по этому пути. Файл, оставшийся от
+    // прошлой сессии, валит ListenUnix с "address already in use", и ядро
+    // молча не получает TUN. Убираем до запуска, а не после.
+    #[cfg(target_os = "linux")]
+    if kind == ProtocolKind::Mrtt {
+        let socket = std::path::PathBuf::from(core_manager::mrtt_tun_socket(&state.app_dir));
+        let _ = std::fs::remove_file(&socket);
+    }
+
     let wb_session = if settings.tots_wb_chat_enabled && tots_config.as_ref()
         .is_some_and(|parsed| parsed.provider_data.get("wb-chat").is_some())
     {
@@ -1410,7 +1419,32 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                     let _operation = state2.vpn.operation.lock().await;
                     if core_stopped(&state2) { break; }
 
-                    let tunnel_result = if desktop_socks5_mode {
+                    // MRTT на Linux работает в rawtun: TUN принадлежит ядру,
+                    // LaLune только создаёт интерфейс и отдаёт дескриптор.
+                    #[cfg(target_os = "linux")]
+                    let mrtt_raw = kind_for_watchdog == ProtocolKind::Mrtt && !desktop_socks5_mode;
+                    #[cfg(not(target_os = "linux"))]
+                    let mrtt_raw = false;
+
+                    let tunnel_result = if mrtt_raw {
+                        #[cfg(target_os = "linux")]
+                        {
+                            vpn::start_mrtt_tun(
+                                state2.vpn.clone(),
+                                ip.clone(),
+                                dns.clone(),
+                                mtu,
+                                std::path::PathBuf::from(core_manager::mrtt_tun_socket(
+                                    &state2.app_dir,
+                                )),
+                                state2.events.clone(),
+                            )
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        {
+                            unreachable!()
+                        }
+                    } else if desktop_socks5_mode {
                         vpn::start_proxy_tun(
                             state2.vpn.clone(),
                             ip.clone(),
@@ -1466,6 +1500,27 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                     "[VPN] connected"
                 });
                 tun_started = true;
+
+                // Проверяем не флаг «подключено», а саму сеть: поднятый TUN с
+                // растущими счётчиками и без интернета — это ровно та ошибка,
+                // которую иначе ищут часами. Печатаем один раз, в отдельном
+                // потоке, чтобы не задерживать цикл наблюдения.
+                let events_selftest = state2.events.clone();
+                let logs_path = state2.logs_path.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let result = vpn::self_test_tunnel();
+                    let line = format!("[VPN] self-test: {result}");
+                    events_selftest.emit(Event::log(line.clone()));
+                    use std::io::Write;
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&logs_path)
+                    {
+                        let _ = writeln!(file, "{line}");
+                    }
+                });
             }
 
             if !tun_started {

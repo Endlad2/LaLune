@@ -934,6 +934,43 @@ pub fn start_proxy_tun(
     start_tun_linux(runtime, tun_ip, tun_dns, mtu, events, false)
 }
 
+/// Поднимает MRTT на Linux в режиме rawtun: TUN принадлежит ядру MRTT.
+///
+/// Ядро получает дескриптор по unix-сокету и работает с интерфейсом напрямую,
+/// поэтому здесь нет ни UDP-моста, ни его сокетов, ни потолка MTU: пакеты из
+/// TUN идут в диспетчер воркеров без промежуточного копирования через loopback.
+#[cfg(target_os = "linux")]
+pub fn start_mrtt_tun(
+    runtime: Arc<VpnRuntime>,
+    tun_ip: String,
+    tun_dns: String,
+    mtu: u16,
+    socket_path: std::path::PathBuf,
+    events: EventBus,
+) -> Result<()> {
+    let bypass = runtime.bypass_routes.lock().clone();
+    let session = crate::linux_tun::Session::start_mrtt(
+        CSQTT_TUN_NAME,
+        &tun_ip,
+        &tun_dns,
+        mtu,
+        &socket_path,
+        runtime.core_uid.load(Ordering::Acquire),
+        runtime.running.clone(),
+        events.clone(),
+        true,
+        bypass,
+    )?;
+    *runtime.handle.lock() = Some(session);
+    *runtime.started_at.lock() = Some(Instant::now());
+    *runtime.session_id.lock() = uuid::Uuid::new_v4().to_string();
+    *runtime.tun_conf.lock() = Some(TunConf { ip: tun_ip, dns: tun_dns, mtu });
+    events.emit(Event::log(
+        "[TUN] MRTT owns the Linux TUN (rawtun, no UDP bridge)",
+    ));
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn start_tun_linux(
     runtime: Arc<VpnRuntime>,
@@ -1038,6 +1075,42 @@ fn start_tun_macos(
 // ============================================================
 
 /// MRTT в packet-режиме сообщает выданные сервером параметры TUN:
+/// Проверяет, что через поднятый туннель действительно ходит интернет.
+///
+/// Возвращает то, что стоит показать в логе: куда ядро отправляет обычный
+/// адрес, и открывается ли настоящее TCP-соединение. Туннель, который «поднят»
+/// и считает пакеты, но не пускает трафик, — самый дорогой класс ошибок в
+/// этом проекте: со стороны всё зелёное, а страницы не грузятся. Поэтому после
+/// старта TUN спрашиваем у сети напрямую, а не верим флагам.
+#[cfg(target_os = "linux")]
+pub fn self_test_tunnel() -> String {
+    let route = std::process::Command::new("ip")
+        .args(["-4", "route", "get", "1.1.1.1"])
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_else(|| "ip route get недоступен".to_string());
+
+    let started = std::time::Instant::now();
+    match std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([1, 1, 1, 1], 443)),
+        std::time::Duration::from_secs(4),
+    ) {
+        Ok(_) => format!(
+            "TCP 1.1.1.1:443 открылся за {} мс; маршрут: {route}",
+            started.elapsed().as_millis()
+        ),
+        Err(error) => format!(
+            "TCP 1.1.1.1:443 НЕ открылся ({error}); маршрут: {route}"
+        ),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn self_test_tunnel() -> String {
+    "самопроверка маршрута поддерживается только на Linux".to_string()
+}
+
 /// Насколько MRTT раздувает каждый пакет: RTP-заголовок (до 24), AEAD-тег
 /// (16) и padding — до 80 байт, плюс 28 байт IPv4/UDP.
 ///
