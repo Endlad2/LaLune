@@ -255,8 +255,15 @@ fn extract_embedded_fetcher(app_dir: &Path) -> Result<PathBuf> {
 /// графической сессии они есть.
 #[cfg(target_os = "linux")]
 fn graphical_session_env() -> Vec<(&'static str, String)> {
-    // Если переменные уже есть, ничего не выдумываем.
-    if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    // Если рабочий дисплей уже в окружении, ничего не выдумываем. Проверяем
+    // именно работоспособность: DISPLAY может быть задан, но указывать на
+    // сессию, которой уже нет (backend пережил перезапуск графики), и тогда
+    // браузер запустится и сразу закроется — «playwright: target closed».
+    let current = std::env::var("DISPLAY").ok();
+    if current.as_deref().is_some_and(display_socket_exists) {
+        return Vec::new();
+    }
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         return Vec::new();
     }
     let Some(uid) = crate::state::session_user_uid() else {
@@ -295,6 +302,11 @@ fn graphical_session_env() -> Vec<(&'static str, String)> {
                 continue;
             };
             if value.is_empty() || found.iter().any(|(known, _)| known == wanted) {
+                continue;
+            }
+            // Мёртвый DISPLAY хуже отсутствующего: с ним браузер стартует и
+            // молча падает. Берём только тот, чей сокет существует.
+            if *wanted == "DISPLAY" && !display_socket_exists(value) {
                 continue;
             }
             found.push((wanted, value.to_string()));
@@ -409,12 +421,14 @@ fn hand_to_session_user(path: &Path) {
     let Ok(metadata) = std::fs::metadata(path) else {
         return;
     };
-    // Only touch what root left behind; a directory already owned by the user
-    // is left alone, so this stays a no-op on a normal install.
-    if metadata.uid() == uid {
-        return;
-    }
-    if std::os::unix::fs::chown(path, Some(uid), Some(uid)).is_err() {
+    // ⚠️ Рекурсия выполняется ВСЕГДА, даже если сам каталог уже принадлежит
+    // пользователю. Раньше здесь был ранний выход по владельцу верхнего
+    // каталога, и root-овые подкаталоги внутри оставались нетронутыми:
+    // `vk-token-fetcher` принадлежал пользователю, а `userdata` внутри — root,
+    // Chromium не мог писать в профиль и падал сразу после запуска. Снаружи
+    // это выглядело как «playwright: target closed».
+    let owned_by_user = metadata.uid() == uid;
+    if !owned_by_user && std::os::unix::fs::chown(path, Some(uid), Some(uid)).is_err() {
         return;
     }
     if metadata.is_dir() {
@@ -424,6 +438,31 @@ fn hand_to_session_user(path: &Path) {
             }
         }
     }
+}
+
+/// Проверяет, что для `DISPLAY` существует локальный X-сокет.
+///
+/// `DISPLAY` вида `:0` или `host:0.0`; сокет есть только у локального
+/// дисплея — `/tmp/.X11-unix/X0`. Удалённый дисплей пропускаем: проверить его
+/// отсюда нельзя, а мешать не за что.
+#[cfg(target_os = "linux")]
+fn display_socket_exists(display: &str) -> bool {
+    let Some((host, rest)) = display.split_once(':') else {
+        return false;
+    };
+    if !host.is_empty() && host != "unix" {
+        return true;
+    }
+    let number = rest.split('.').next().unwrap_or("");
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    std::path::Path::new(&format!("/tmp/.X11-unix/X{number}")).exists()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn display_socket_exists(_display: &str) -> bool {
+    true
 }
 
 #[cfg(not(target_os = "linux"))]

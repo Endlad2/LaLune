@@ -259,6 +259,17 @@ func fetchToken(
 	clearStaleProfileLocks(userDataDir, logf)
 	logf("[LaLune] Профиль Chromium: %s", userDataDir)
 
+	// Причины, которые Playwright всё равно свёл бы к одному и тому же
+	// «target closed», проверяем заранее и называем прямо.
+	if !headless {
+		if problem := displayProblem(); problem != "" {
+			return "", fmt.Errorf("%s", problem)
+		}
+	}
+	if problem := profileProblem(userDataDir); problem != "" {
+		return "", fmt.Errorf("%s", problem)
+	}
+
 	// Persistent context: cookies and localStorage are stored in userDataDir,
 	// so the second run usually returns a token without a password prompt.
 	context, err := pw.Chromium.LaunchPersistentContext(userDataDir,
@@ -275,7 +286,12 @@ func fetchToken(
 			NoViewport: playwright.Bool(true),
 		})
 	if err != nil {
-		return "", fmt.Errorf("запуск Chromium с профилем %s: %w", userDataDir, err)
+		// Полный дамп Playwright в окно не влезает, а причина всегда внутри
+		// него — оставляем строки, которые её называют.
+		return "", fmt.Errorf(
+			"запуск Chromium с профилем %s: %s",
+			userDataDir, condenseLaunchError(err),
+		)
 	}
 	defer func() {
 		if closeErr := context.Close(); closeErr != nil {
