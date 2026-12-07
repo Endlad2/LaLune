@@ -186,7 +186,7 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
             "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
             "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
             "totsMaxPercent",
-            "totsVkAuthMode", "totsVkCallLinks",
+            "totsVkAuthMode", "totsVkCallLinks", "totsVkWorkspaceCallLink",
             "totsJazzRoomName", "totsJazzRandomName",
             "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
             "showCoreLogs", "ipRoutingMode", "ipRoutingIps",
@@ -592,6 +592,12 @@ pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
         return Err(anyhow!("incomplete ToTS config"));
     }
     if !(576..=1400).contains(&cfg.mtu) { return Err(anyhow!("invalid ToTS MTU")); }
+    if matches!(cfg.provider.as_str(), "vk-workspace" | "workspace" | "vk-teams" | "myteam") {
+        cfg.provider = "vk-workspace".into();
+        if ["call_links", "links", "join_link", "call_link", "url"].iter().any(|&key| cfg.provider_data.get(key).is_some()) {
+        cfg.provider_data = serde_json::json!({"vk-workspace": cfg.provider_data});
+        }
+    }
     if cfg.provider == "telemost" && cfg.provider_data.get("join_link").is_some() {
         cfg.provider_data = serde_json::json!({"telemost": cfg.provider_data});
     }
@@ -760,6 +766,15 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         if !is_enabled { provider_data.remove(name); }
     }
 
+    let workspace_link = settings.tots_vk_workspace_call_link.trim();
+    if !workspace_link.is_empty() {
+        let data = provider_data.entry("vk-workspace".to_owned())
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(data) = data.as_object_mut() {
+            data.insert("call_links".into(), serde_json::json!([workspace_link]));
+        }
+    }
+
     if settings.tots_vk_enabled && !settings.tots_vk_call_links.trim().is_empty() {
         let links = tots_vk_call_links(&settings.tots_vk_call_links);
         if !links.is_empty() {
@@ -805,24 +820,31 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     }
 
     if provider_data.is_empty() { return Err(anyhow!("ToTS provider_data is empty after applying enabled providers")); }
-    let provider = if provider_data.contains_key(&parsed.provider) {
+    let provider = if !workspace_link.is_empty() && provider_data.contains_key("vk-workspace") {
+        "vk-workspace".to_string()
+    } else if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat", "max"].into_iter()
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat", "max", "vk-workspace"].into_iter()
             .find(|name| provider_data.contains_key(*name)).unwrap_or("vk").to_string()
     };
 
     let has = |name: &str| provider_data.contains_key(name);
-    let percentages = normalize_worker_percentages(&[
-        ("telemost", true, if provider == "telemost" { 100 } else { 0 }, has("telemost")),
-        ("vk", settings.tots_vk_enabled, settings.tots_vk_percent, has("vk")),
-        ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, has("jazz")),
-        ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, has("ya-docs")),
-        ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, has("mail-docs")),
-        ("wb-chat", settings.tots_wb_chat_enabled, settings.tots_wb_chat_percent, provider_data.contains_key("wb-chat")),
-        ("max", settings.tots_max_enabled, settings.tots_max_percent, provider_data.contains_key("max")),
-        ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, has("cups")),
-    ]);
+    let percentages = if provider == "vk-workspace" {
+        Some(serde_json::json!({"vk-workspace": 100}))
+    } else {
+        normalize_worker_percentages(&[
+            ("telemost", true, if provider == "telemost" { 100 } else { 0 }, has("telemost")),
+            ("vk", settings.tots_vk_enabled, settings.tots_vk_percent, has("vk")),
+            ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, has("jazz")),
+            ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, has("ya-docs")),
+            ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, has("mail-docs")),
+            ("wb-chat", settings.tots_wb_chat_enabled, settings.tots_wb_chat_percent, provider_data.contains_key("wb-chat")),
+            ("max", settings.tots_max_enabled, settings.tots_max_percent, provider_data.contains_key("max")),
+            ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, has("cups")),
+            ("vk-workspace", true, 0, has("vk-workspace")),
+        ])
+    };
 
     let mut args = vec![
         "--peer".into(), parsed.peer,
@@ -1023,6 +1045,42 @@ pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
 mod tots_tests {
     use super::*;
     use base64::Engine as _;
+
+    #[test]
+    fn imports_workspace_and_overrides_only_the_invitation() {
+        let data = serde_json::json!({
+            "version": 1,
+            "peer": "203.0.113.1",
+            "webrtc_port": 7800,
+            "turn_port": 7801,
+            "password": "fixture-password",
+            "device_id": "00000000-0000-4000-8000-000000000001",
+            "provider": "vk-workspace",
+            "provider_data": {
+                "vk-workspace": {"call_links": ["https://calls.myteam.mail.ru/join/original"], "workers_per_credential": 10},
+                "vk": {"vk_call_links": ["https://vk.ru/call/join/fallback"]}
+            },
+            "mtu": 1200
+        });
+        let link = format!("tots://{}", URL_SAFE_NO_PAD.encode(data.to_string()));
+        let config = crate::config::parse_link(&link).unwrap();
+        let mut settings = Settings::default();
+        for code in ["original", "replacement"] {
+            if code == "replacement" {
+                settings.tots_vk_workspace_call_link =
+                    "https://calls.myteam.mail.ru/join/replacement".to_owned();
+            }
+            let args = build_tots_args(&config, &settings).unwrap();
+            assert!(args.windows(2).any(|p| p == ["--provider", "vk-workspace"]));
+            assert!(args.windows(2).any(|p| p == ["--workers_percent", r#"{"vk-workspace":100}"#]));
+            let providers: Value = serde_json::from_str(
+                &args.windows(2).find(|p| p[0] == "--provider-data").unwrap()[1],
+            ).unwrap();
+            assert_eq!(providers["vk-workspace"]["call_links"][0], format!("https://calls.myteam.mail.ru/join/{code}"));
+            assert_eq!(providers["vk-workspace"]["workers_per_credential"], 10);
+            assert_eq!(providers["vk"], data["provider_data"]["vk"]);
+        }
+    }
 
     #[test]
     fn imports_escaped_telemost_profile_and_passes_provider_to_core() {

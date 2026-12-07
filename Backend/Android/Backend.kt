@@ -873,7 +873,7 @@ class Backend(private val context: Context) {
                     "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
                     "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
                     "totsMaxPercent",
-                    "totsVkAuthMode", "totsVkCallLinks",
+                    "totsVkAuthMode", "totsVkCallLinks", "totsVkWorkspaceCallLink",
                     "totsJazzRoomName", "totsJazzRandomName",
                     "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
                     "shareVpn", "showCoreLogs"
@@ -1101,6 +1101,7 @@ class Backend(private val context: Context) {
         put("totsMaxPercent", 100)
         put("totsVkAuthMode", "manual")
         put("totsVkCallLinks", "")
+        put("totsVkWorkspaceCallLink", "")
         put("totsJazzRoomName", "")
         put("totsJazzRandomName", true)
         put("totsJazzData", "")
@@ -2138,7 +2139,11 @@ class Backend(private val context: Context) {
         // expanding the URI into a long set of legacy CLI flags ourselves.
         val parsed = parseTots(rawLink)
         val cfg = JSONObject(parsed.getJSONObject("totsConfig").toString())
-        val primaryFromConfig = cfg.optString("provider", "vk").trim().ifEmpty { "vk" }
+        val rawPrimary = cfg.optString("provider", "vk").trim().ifEmpty { "vk" }
+        val primaryFromConfig = when (rawPrimary) {
+            "workspace", "vk-teams", "myteam" -> "vk-workspace"
+            else -> rawPrimary
+        }
         data class ProviderSetting(
             val name: String,
             val enabledKey: String?,
@@ -2146,6 +2151,7 @@ class Backend(private val context: Context) {
             val defaultPercent: Int,
         )
         val providers = listOf(
+            ProviderSetting("vk-workspace", null, null, 0),
             ProviderSetting("telemost", null, null, if (primaryFromConfig == "telemost") 100 else 0),
             ProviderSetting("vk", "totsVkEnabled", "totsVkPercent", 100),
             ProviderSetting("jazz", "totsJazzEnabled", "totsJazzPercent", 0),
@@ -2163,6 +2169,13 @@ class Backend(private val context: Context) {
             // ToTS still accepts old single-provider configs. Normalize them to
             // the new keyed provider_data shape before applying LaLune overrides.
             JSONObject().apply { put(primaryFromConfig, rawProviderData) }
+        }
+
+        val workspaceLink = settings.optString("totsVkWorkspaceCallLink", "").trim()
+        if (workspaceLink.isNotEmpty()) {
+            val workspace = providerData.optJSONObject("vk-workspace") ?: JSONObject()
+            workspace.put("call_links", JSONArray(listOf(workspaceLink)))
+            providerData.put("vk-workspace", workspace)
         }
 
         fun overrideProvider(name: String, key: String) {
@@ -2205,7 +2218,7 @@ class Backend(private val context: Context) {
                     if (value.startsWith("https://") || value.startsWith("http://")) value
                     else "https://vk.ru/call/join/$value"
                 }
-            if ((primaryFromConfig !in listOf("telemost", "wb-chat") || providerData.has("vk")) &&
+            if ((primaryFromConfig !in listOf("telemost", "wb-chat", "vk-workspace") || providerData.has("vk")) &&
                 settings.optString("totsVkAuthMode", "manual") == "autoApi") {
                 val token = readVkToken() ?: throw IllegalArgumentException("Auto API requires VK token")
                 val workers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
@@ -2255,13 +2268,16 @@ class Backend(private val context: Context) {
         if (providerData.has("wb-chat")) {
             require(File(appDir, "session.wb-session").isFile) { "Войдите в ВБ Чат или импортируйте сессию в настройках ToTS" }
         }
-        var primary = primaryFromConfig
+        var primary = if (workspaceLink.isNotEmpty()) "vk-workspace" else primaryFromConfig
         if (available.none { it.name == primary }) primary = available.first().name
 
         val rawWeights = available.associate {
             val percent = it.percentKey?.let { key -> settings.optInt(key, it.defaultPercent) }
                 ?: it.defaultPercent
-            it.name to percent.coerceIn(0, 100)
+            val weight = if (primary == "vk-workspace") {
+                if (it.name == primary) 100 else 0
+            } else percent.coerceIn(0, 100)
+            it.name to weight
         }
         val positiveSum = rawWeights.values.sum()
         val weights = linkedMapOf<String, Int>()

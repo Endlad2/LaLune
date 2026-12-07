@@ -963,7 +963,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     }
 
     let tots_auto_api = tots_config.as_ref().is_some_and(|parsed| {
-        !matches!(parsed.provider.as_str(), "telemost" | "wb-chat") || parsed.provider_data.get("vk").is_some()
+        !matches!(parsed.provider.as_str(), "telemost" | "wb-chat" | "vk-workspace") || parsed.provider_data.get("vk").is_some()
     }) && settings.tots_vk_enabled
         && settings.tots_vk_auth_mode == "autoApi";
     // WDTToR: режим «АвтоAPI» создаёт звонки так же, как CSQTT, и подставляет

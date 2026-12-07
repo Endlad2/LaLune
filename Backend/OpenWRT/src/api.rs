@@ -580,7 +580,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     let wants_auto_api = match kind {
         Core::Tots => settings.tots_vk_enabled && settings.tots_vk_auth_mode == "autoApi"
             && tots_config.as_ref().is_some_and(|parsed| {
-                !matches!(parsed.provider.as_str(), "telemost" | "wb-chat") || parsed.provider_data.contains_key("vk")
+                !matches!(parsed.provider.as_str(), "telemost" | "wb-chat" | "vk-workspace") || parsed.provider_data.contains_key("vk")
             }),
         Core::Wdtt => settings.wdtt_vk_auth_mode == "autoApi",
         _ => settings.auth_mode == "autoApi",

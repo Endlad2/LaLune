@@ -64,6 +64,7 @@ pub struct Settings {
     /// Откуда брать VK-звонки: manual (из конфига) или autoApi.
     pub tots_vk_auth_mode: String,
     pub tots_vk_call_links: String,
+    pub tots_vk_workspace_call_link: String,
     pub tots_jazz_room_name: String,
     pub tots_jazz_random_name: bool,
     /// provider_data провайдеров, введённые вручную.
@@ -116,6 +117,7 @@ impl Default for Settings {
             tots_max_percent: 100,
             tots_vk_auth_mode: "manual".into(),
             tots_vk_call_links: String::new(),
+            tots_vk_workspace_call_link: String::new(),
             tots_jazz_room_name: String::new(),
             tots_jazz_random_name: true,
             tots_jazz_data: String::new(),

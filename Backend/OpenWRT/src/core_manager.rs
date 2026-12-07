@@ -635,6 +635,15 @@ fn build_tots_args(
         }
     }
 
+    let workspace_link = settings.tots_vk_workspace_call_link.trim();
+    if !workspace_link.is_empty() {
+        let data = provider_data.entry("vk-workspace".to_owned())
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(data) = data.as_object_mut() {
+            data.insert("call_links".into(), serde_json::json!([workspace_link]));
+        }
+    }
+
     if settings.tots_vk_enabled && !settings.tots_vk_call_links.trim().is_empty() {
         let links = crate::tots::vk_call_links(&settings.tots_vk_call_links);
         if !links.is_empty() {
@@ -699,26 +708,33 @@ fn build_tots_args(
     }
 
     let workers = settings.tots_workers.clamp(1, 256) as usize;
-    let provider = if provider_data.contains_key(&parsed.provider) {
+    let provider = if !workspace_link.is_empty() && provider_data.contains_key("vk-workspace") {
+        "vk-workspace".to_string()
+    } else if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat", "max"]
+        ["vk", "jazz", "ya-docs", "mail-docs", "cups", "telemost", "wb-chat", "max", "vk-workspace"]
             .into_iter()
             .find(|name| provider_data.contains_key(*name))
             .unwrap_or("vk")
             .to_string()
     };
 
-    let percentages = crate::tots::normalize_percentages(&[
-        ("telemost", true, if provider == "telemost" { 100 } else { 0 }, provider_data.contains_key("telemost")),
-        ("vk", settings.tots_vk_enabled, settings.tots_vk_percent, provider_data.contains_key("vk")),
-        ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, provider_data.contains_key("jazz")),
-        ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, provider_data.contains_key("ya-docs")),
-        ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, provider_data.contains_key("mail-docs")),
-        ("wb-chat", settings.tots_wb_chat_enabled, settings.tots_wb_chat_percent, provider_data.contains_key("wb-chat")),
-        ("max", settings.tots_max_enabled, settings.tots_max_percent, provider_data.contains_key("max")),
-        ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, provider_data.contains_key("cups")),
-    ]);
+    let percentages = if provider == "vk-workspace" {
+        Some(serde_json::json!({"vk-workspace": 100}))
+    } else {
+        crate::tots::normalize_percentages(&[
+            ("telemost", true, if provider == "telemost" { 100 } else { 0 }, provider_data.contains_key("telemost")),
+            ("vk", settings.tots_vk_enabled, settings.tots_vk_percent, provider_data.contains_key("vk")),
+            ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, provider_data.contains_key("jazz")),
+            ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, provider_data.contains_key("ya-docs")),
+            ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, provider_data.contains_key("mail-docs")),
+            ("wb-chat", settings.tots_wb_chat_enabled, settings.tots_wb_chat_percent, provider_data.contains_key("wb-chat")),
+            ("max", settings.tots_max_enabled, settings.tots_max_percent, provider_data.contains_key("max")),
+            ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, provider_data.contains_key("cups")),
+            ("vk-workspace", true, 0, provider_data.contains_key("vk-workspace")),
+        ])
+    };
 
     let mut args: Vec<String> = vec![
         "--peer".into(), parsed.peer,

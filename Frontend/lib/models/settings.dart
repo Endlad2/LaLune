@@ -51,6 +51,7 @@ class Settings {
   final int totsMaxPercent;
   final String totsVkAuthMode;
   final String totsVkCallLinks;
+  final String totsVkWorkspaceCallLink;
   final String totsJazzRoomName;
   final bool totsJazzRandomName;
   final String totsJazzData;
@@ -132,6 +133,7 @@ class Settings {
     this.totsMaxPercent = 100,
     this.totsVkAuthMode = 'manual',
     this.totsVkCallLinks = '',
+    this.totsVkWorkspaceCallLink = '',
     this.totsJazzRoomName = '',
     this.totsJazzRandomName = true,
     this.totsJazzData = '',
@@ -214,6 +216,7 @@ class Settings {
       totsMaxPercent: ((j['totsMaxPercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
       totsVkAuthMode: (j['totsVkAuthMode'] ?? 'manual') as String,
       totsVkCallLinks: (j['totsVkCallLinks'] ?? '') as String,
+      totsVkWorkspaceCallLink: (j['totsVkWorkspaceCallLink'] ?? '') as String,
       totsJazzRoomName: (j['totsJazzRoomName'] ?? '') as String,
       totsJazzRandomName: (j['totsJazzRandomName'] ?? true) as bool,
       totsJazzData: (j['totsJazzData'] ?? '') as String,
@@ -289,6 +292,7 @@ class Settings {
         'totsMaxPercent': totsMaxPercent,
         'totsVkAuthMode': totsVkAuthMode,
         'totsVkCallLinks': totsVkCallLinks,
+        'totsVkWorkspaceCallLink': totsVkWorkspaceCallLink,
         'totsJazzRoomName': totsJazzRoomName,
         'totsJazzRandomName': totsJazzRandomName,
         'totsJazzData': totsJazzData,
@@ -362,6 +366,7 @@ class Settings {
     int? totsMaxPercent,
     String? totsVkAuthMode,
     String? totsVkCallLinks,
+    String? totsVkWorkspaceCallLink,
     String? totsJazzRoomName,
     bool? totsJazzRandomName,
     String? totsJazzData,
@@ -435,6 +440,7 @@ class Settings {
         totsMaxPercent: totsMaxPercent ?? this.totsMaxPercent,
         totsVkAuthMode: totsVkAuthMode ?? this.totsVkAuthMode,
         totsVkCallLinks: totsVkCallLinks ?? this.totsVkCallLinks,
+        totsVkWorkspaceCallLink: totsVkWorkspaceCallLink ?? this.totsVkWorkspaceCallLink,
         totsJazzRoomName: totsJazzRoomName ?? this.totsJazzRoomName,
         totsJazzRandomName: totsJazzRandomName ?? this.totsJazzRandomName,
         totsJazzData: totsJazzData ?? this.totsJazzData,

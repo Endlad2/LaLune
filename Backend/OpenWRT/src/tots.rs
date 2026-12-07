@@ -57,6 +57,13 @@ pub fn parse_uri(link: &str) -> Result<TotsUri> {
     if !(576..=1400).contains(&uri.mtu) {
         return Err(anyhow!("invalid ToTS MTU"));
     }
+    if matches!(uri.provider.as_str(), "vk-workspace" | "workspace" | "vk-teams" | "myteam") {
+        uri.provider = "vk-workspace".into();
+        if ["call_links", "links", "join_link", "call_link", "url"].iter().any(|&key| uri.provider_data.contains_key(key)) {
+        let data = Value::Object(std::mem::take(&mut uri.provider_data));
+        uri.provider_data.insert("vk-workspace".into(), data);
+        }
+    }
     if uri.provider == "telemost" && uri.provider_data.contains_key("join_link") {
         let data = Value::Object(std::mem::take(&mut uri.provider_data));
         uri.provider_data.insert("telemost".into(), data);

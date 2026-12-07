@@ -71,6 +71,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _totsWbChatPercentCtl = TextEditingController();
   final _totsMaxPercentCtl = TextEditingController();
   final _totsVkLinksCtl = TextEditingController();
+  final _totsVkWorkspaceLinkCtl = TextEditingController();
   final _totsJazzRoomCtl = TextEditingController();
   final _totsJazzDataCtl = TextEditingController();
   final _totsYaDocsDataCtl = TextEditingController();
@@ -143,6 +144,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsMaxPercentCtl.dispose();
     maxBinding.removeListener(_onMaxBindingChanged);
     _totsVkLinksCtl.dispose();
+    _totsVkWorkspaceLinkCtl.dispose();
     _totsJazzRoomCtl.dispose();
     _totsJazzDataCtl.dispose();
     _totsYaDocsDataCtl.dispose();
@@ -212,6 +214,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsWbChatPercentCtl.text = s.totsWbChatPercent.toString();
     _totsMaxPercentCtl.text = s.totsMaxPercent.toString();
     _totsVkLinksCtl.text = s.totsVkCallLinks;
+    _totsVkWorkspaceLinkCtl.text = s.totsVkWorkspaceCallLink;
     _totsJazzRoomCtl.text = s.totsJazzRoomName;
     _totsJazzDataCtl.text = s.totsJazzData;
     _totsYaDocsDataCtl.text = s.totsYaDocsData;
@@ -287,6 +290,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || _loading || api.baseUrl != baseUrl) return;
 
+    final workspaceLink = _totsVkWorkspaceLinkCtl.text.trim();
+    if (workspaceLink.isNotEmpty &&
+        !RegExp(r'^https://calls\.myteam\.mail\.ru/join/[a-zA-Z0-9_-]{1,128}/*$')
+            .hasMatch(workspaceLink)) {
+      Toast.show(context, 'Укажите гостевую ссылку на звонок VK Workspace', isError: true);
+      return;
+    }
+
     final workersText = _workersCtl.text.trim();
     final autoApiWorkersText = _autoApiWorkersCtl.text.trim();
 
@@ -328,6 +339,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       totsWorkers: (int.tryParse(_totsWorkersCtl.text.trim()) ?? 1).clamp(1, 256).toInt(),
       totsMtu: (int.tryParse(_totsMtuCtl.text.trim()) ?? 1200).clamp(576, 1400).toInt(),
       totsVkCallLinks: _totsVkLinksCtl.text.trim(),
+      totsVkWorkspaceCallLink: workspaceLink,
       totsJazzRoomName: _totsJazzRoomCtl.text.trim(),
       totsJazzData: _totsJazzDataCtl.text.trim(),
       totsYaDocsData: _totsYaDocsDataCtl.text.trim(),
@@ -795,7 +807,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (decoded is Map && decoded['provider_data'] is Map) {
         final data = Map<String, dynamic>.from(decoded['provider_data'] as Map);
         const providerKeys = {
-          'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost', 'wb-chat', 'max',
+          'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost', 'wb-chat', 'max', 'vk-workspace', 'mine-turns',
         };
         if (data.keys.any(providerKeys.contains)) return data;
         final primary = (decoded['provider'] ?? 'vk').toString();
@@ -1030,6 +1042,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
             ],
           ],
+        ),
+        const SizedBox(height: 12),
+        InputRow(
+          label: 'VK Workspace · ссылка на звонок',
+          controller: _totsVkWorkspaceLinkCtl,
+          onChanged: (_) => _markDirty(),
         ),
         _totsProviderFrame(
           provider: 'jazz', title: 'Jazz', info: jazzInfo, enabled: _s.totsJazzEnabled,
