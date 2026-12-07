@@ -264,7 +264,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
     if (detected == null) {
       Toast.show(
         context,
-        'QR не похож на CSQTT, CSQTTR, ToTS, WDTToR, MRTT или ссылку подписки',
+        'В QR-коде нет поддерживаемой ссылки на профиль или подписку',
         isError: true,
         duration: const Duration(seconds: 5),
       );
@@ -291,7 +291,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
         .add(detected.payload, detected.protocol);
     if (!mounted) return;
     if (ok) {
-      Toast.show(context, 'Профиль ${detected.protocol} добавлен из QR');
+      Toast.show(context, 'Профиль добавлен из QR');
       widget.onReload?.call();
     } else {
       final error = ref.read(configsProvider).error;

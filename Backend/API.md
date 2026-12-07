@@ -16,7 +16,7 @@
 
 Для CSQTT поддерживаются идентификаторы `CSQTT`, `CSQTT 2.1.9`,
 `CSQTT 2.5.1`; для CSQTTR — `CSQTTR`; для ToTS — `ToTS`;
-для WDTToR — `WDTToR` (в UI подписан как «WDTToR (WDTT)»); для MRTT — `MRTT`.
+для WDTToR — `WDTToR`; для MRTT — `MRTT`.
 
 ## MRTT
 

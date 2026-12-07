@@ -15,6 +15,7 @@ const logOutput = byId("log-output");
 const logSource = byId("log-source");
 
 let protocols = [];
+let selectableProtocols = [];
 let profiles = [];
 let selectedId = null;
 let editedId = null;
@@ -30,10 +31,12 @@ const currentProfile = () => profiles.find((profile) => profile.id === selectedI
 const protocolAliases = { "CSQTT 2.5.1": "CSQTT", "CSQTTR 2.5.2": "CSQTTR" };
 const usesToken = (mode) => mode === "autoApi" || mode === "autoVk";
 
+const isHiddenProtocol = (protocol) => /^(wdtto|wdtt|wdttor(?: \(wdtt\))?)$/i.test(protocol.trim());
+
 function supportedId(protocol) {
   const normalized = protocol.trim().toUpperCase();
-  const id = protocolAliases[normalized] ?? normalized;
-  return protocols.find((candidate) => candidate.id === id)?.id;
+  const id = isHiddenProtocol(protocol) ? "WDTTOR" : (protocolAliases[normalized] ?? normalized);
+  return protocols.find((candidate) => candidate.id.toUpperCase() === id)?.id;
 }
 
 async function request(path, method = "GET", payload) {
@@ -91,7 +94,7 @@ function refreshControls() {
   byId("connect").disabled = !editable || vpnState !== "disconnected"
     || !profile || !supportedId(profile.protocol) || !canUseAuth;
   byId("disconnect").disabled = !idle || !active;
-  byId("add-profile").disabled = !editable || protocols.length === 0;
+  byId("add-profile").disabled = !editable || selectableProtocols.length === 0;
   byId("edit-profile").disabled = !editable || !profile;
   byId("profile-fields").disabled = busy;
   byId("settings-fields").disabled = !idle;
@@ -137,7 +140,8 @@ function showProfiles() {
   for (const profile of profiles) {
     const name = profile.name || profile.peer;
     const note = supportedId(profile.protocol) ? "" : " · недоступен";
-    profileSelect.add(new Option(`${name} · ${profile.protocol}${note}`, profile.id));
+    const label = isHiddenProtocol(profile.protocol) ? name : `${name} · ${profile.protocol}`;
+    profileSelect.add(new Option(`${label}${note}`, profile.id));
   }
   profileSelect.value = currentProfile() ? String(selectedId) : "";
   refreshControls();
@@ -239,10 +243,13 @@ async function selectProfile(id) {
 function openProfile(profile) {
   editedId = profile?.id ?? null;
   profileForm.reset();
-  profileFields.protocol.replaceChildren(...protocols.map(({ id, displayName }) => new Option(displayName || id, id)));
+  const hidden = profile != null && isHiddenProtocol(profile.protocol);
+  profileFields.protocol.disabled = hidden;
+  byId("profile-protocol-label").hidden = hidden;
+  profileFields.protocol.replaceChildren(...selectableProtocols.map(({ id, displayName }) => new Option(displayName || id, id)));
   if (profile) {
     const protocol = supportedId(profile.protocol);
-    if (!protocol) {
+    if (!hidden && !protocol) {
       profileFields.protocol.prepend(new Option("Выберите поддерживаемый протокол", ""));
     }
     profileFields.protocol.value = protocol ?? "";
@@ -270,17 +277,22 @@ profileDialog.addEventListener("close", () => profileForm.reset());
 
 profileForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const protocol = profileFields.protocol.value;
   const name = profileFields.name.value.trim();
   const link = profileFields.link.value.trim();
   const peer = profileFields.peer.value.trim();
   const password = profileFields.password.value;
   const hashes = profileFields.hashes.value.trim();
-  if (!link && (!peer || !password)) {
+  const original = profiles.find((profile) => profile.id === editedId);
+  const hidden = original != null && isHiddenProtocol(original.protocol);
+  const protocol = hidden || /^wdtt:\/\//i.test(link) ? "WDTToR" : profileFields.protocol.value;
+  // Preserve the original link (including its transport ports) on name-only edits.
+  const savedLink = link || (hidden && peer === original.peer && password === original.password
+    && hashes === (original.hashes ?? "") ? original.rawLink : "");
+  if (!savedLink && (!peer || !password)) {
     message("profile-message", "Введите ссылку либо адрес сервера и пароль.", true);
     return;
   }
-  const payload = link ? { protocol, name, link } : { protocol, name, peer, password, hashes };
+  const payload = savedLink ? { protocol, name, link: savedLink } : { protocol, name, peer, password, hashes };
   run("profile-message", "Не удалось сохранить профиль. Проверьте введённые данные.", async () => {
     const editing = editedId !== null;
     const result = await request(editing ? `/configs/${editedId}` : "/configs", editing ? "PUT" : "POST", payload);
@@ -399,6 +411,7 @@ async function start() {
       refreshStatus(),
     ]);
     protocols = available;
+    selectableProtocols = protocols.filter(({ id }) => !isHiddenProtocol(id));
     profiles = saved;
     selectedId = selected.id ?? null;
     showSettings(values);
