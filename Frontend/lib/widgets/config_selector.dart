@@ -458,7 +458,9 @@ class _SubConfigRow extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 _ProtocolPingColumn(
-                  protocol: config.protocol,
+                  protocol: normalizeSubProtocol(config.protocol) == 'WDTToR'
+                      ? null
+                      : config.protocol,
                   ping: ping,
                   measured: pingMeasured,
                 ),
@@ -579,7 +581,7 @@ class _ConfigRowState extends State<_ConfigRow> {
                   ),
                 ),
               _ProtocolPingColumn(
-                protocol: widget.config.protocol,
+                protocol: widget.config.protocolLabel,
                 ping: widget.ping,
                 measured: widget.pingMeasured,
               ),
@@ -598,7 +600,7 @@ class _ConfigRowState extends State<_ConfigRow> {
 }
 
 class _ProtocolPingColumn extends StatelessWidget {
-  final String protocol;
+  final String? protocol;
   final int? ping;
   final bool measured;
 
@@ -616,17 +618,19 @@ class _ProtocolPingColumn extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            protocol,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              color: kAccentGreen,
+          if (protocol case final label?) ...[
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: kAccentGreen,
+              ),
             ),
-          ),
-          const SizedBox(height: 3),
+            const SizedBox(height: 3),
+          ],
           _PingIndicator(ping: ping, measured: measured),
         ],
       ),

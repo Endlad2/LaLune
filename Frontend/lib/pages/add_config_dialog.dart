@@ -4,10 +4,9 @@
 // поэтому живёт столько же, сколько TextField, и корректно освобождается
 // при закрытии через кнопку, системный Back или нажатие вне модалки.
 
-import 'dart:io' show Platform;
-
 import 'package:flutter/material.dart';
 
+import '../utils/config_input.dart';
 import '../widgets/glass_dialog.dart';
 import '../widgets/glass_select.dart';
 import '../widgets/toast.dart';
@@ -23,16 +22,11 @@ const _protocols = <String>[
   'CSQTT 2.5.1',
   'CSQTTR',
   'ToTS',
-  'WDTToR',
   'MRTT',
   'LaLuneSUB',
 ];
 
-/// На iOS WDTToR недоступен: клиент там работает без NetworkExtension
-/// (трафик идёт в incy через SOCKS5), а WireGuard-туннелю нужен именно
-/// системный VPN-провайдер.
-List<String> protocolsForCurrentPlatform() =>
-    Platform.isIOS ? _protocols.where((p) => p != 'WDTToR').toList() : _protocols;
+List<String> protocolsForCurrentPlatform() => _protocols;
 
 String _placeholderFor(String protocol) {
   switch (protocol) {
@@ -40,8 +34,6 @@ String _placeholderFor(String protocol) {
       return 'http(s)://… или data:application/json;base64,…';
     case 'ToTS':
       return 'tots://eyJ2ZXJzaW9uIjoxLC4uLn0';
-    case 'WDTToR':
-      return 'wdtt://host:56000:56001:9000:пароль:хеш1,хеш2';
     case 'MRTT':
       return 'mrtt://<base64url>';
     default:
@@ -110,9 +102,11 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
       );
       return;
     }
-    Navigator.of(context, rootNavigator: true).pop(
-      AddConfigResult(_protocol, link),
-    );
+    final detected = detectConfigInput(link);
+    final result = detected != null && detected.protocol == 'WDTToR'
+        ? AddConfigResult(detected.protocol, detected.payload)
+        : AddConfigResult(_protocol, link);
+    Navigator.of(context, rootNavigator: true).pop(result);
   }
 
   /// Ссылка `mrtt://` однозначно определяет протокол: выбираем MRTT сразу при

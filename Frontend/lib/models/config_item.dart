@@ -27,8 +27,8 @@ class ConfigItem {
       protocol.toLowerCase() == 'wdtt' ||
       protocol.toLowerCase().startsWith('wdttor');
 
-  /// Подпись протокола для UI: у WDTToR она отличается от id.
-  String get protocolLabel => isWdtt ? 'WDTToR (WDTT)' : protocol;
+  /// Подпись протокола для списка профилей.
+  String? get protocolLabel => isWdtt ? null : protocol;
 
   /// MRTT — туннель через TURN-серверы звонков VK и MAX (mrtt://, mrttsub://).
   bool get isMrtt => protocol.toUpperCase() == 'MRTT';

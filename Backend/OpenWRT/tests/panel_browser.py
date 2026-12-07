@@ -9,8 +9,14 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 PANEL = Path(__file__).resolve().parents[1] / "src" / "panel"
-PROTOCOLS = ["CSQTT", "CSQTTR", "CSQTT 2.1.9"]
+PROTOCOLS = ["CSQTT", "CSQTTR", "CSQTT 2.1.9", "WDTToR"]
 PROFILE = {"id": 7, "name": "<img src=x>", "peer": "example.test:7000", "protocol": "CSQTTR 2.5.2"}
+
+LEGACY_LINK = "wdtt://example.test:56000:56001:9000:mock-password:mock-hash"
+LEGACY_PROFILE = {
+    "id": 9, "name": "Старый профиль", "peer": "example.test:56000",
+    "protocol": "WDTToR", "rawLink": LEGACY_LINK, "password": "mock-password",
+}
 
 
 class Router(BaseHTTPRequestHandler):
@@ -20,7 +26,7 @@ class Router(BaseHTTPRequestHandler):
     settings = {"authMode": "manual", "externalHashesUrl": "", "workers": 9,
                 "autoWorkers": False, "autoApiWorkers": 9}
     writes = []
-    profiles = [PROFILE]
+    profiles = [LEGACY_PROFILE, PROFILE]
 
     def log_message(self, *_):
         pass
@@ -72,6 +78,8 @@ class Router(BaseHTTPRequestHandler):
             case "/configs":
                 cls.profiles.append({"id": 8, "peer": "example.test:7001", **body})
                 response = {"id": 8}
+            case "/configs/9" if self.command == "PUT":
+                cls.profiles[0] = {**LEGACY_PROFILE, "name": body["name"]}
             case "/configs/8" if self.command == "PUT":
                 cls.profiles[-1] = {"id": 8, **body}
             case "/configs/8" if self.command == "DELETE":
@@ -107,6 +115,24 @@ def smoke_test(url):
         expect(page.locator("#profile-select option").last).to_have_text("<img src=x> · CSQTTR 2.5.2")
         assert page.locator("img").count() == 0
 
+        expect(page.locator('#profile-select option[value="9"]')).to_have_text("Старый профиль")
+        page.locator("#profile-select").select_option("9")
+        page.get_by_role("button", name="Подключить", exact=True).click()
+        expect(page.locator("#vpn-state")).to_have_text("Подключено")
+        assert ("POST", "/vpn/connect", {"configId": 9}) in Router.writes
+        page.get_by_role("button", name="Отключить", exact=True).click()
+        expect(page.locator("#vpn-state")).to_have_text("Отключено")
+
+        page.get_by_role("button", name="Изменить", exact=True).click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.locator('select[name="protocol"]')).to_be_hidden()
+        dialog.get_by_label("Название").fill("Переименованный профиль")
+        dialog.get_by_role("button", name="Сохранить профиль").click()
+        expect(page.locator('#profile-select option[value="9"]')).to_have_text("Переименованный профиль")
+        assert ("PUT", "/configs/9", {
+            "link": LEGACY_LINK, "protocol": "WDTToR", "name": "Переименованный профиль",
+        }) in Router.writes
+
         page.locator("#profile-select").select_option("7")
         page.get_by_role("button", name="Подключить", exact=True).click()
         expect(page.locator("#vpn-state")).to_have_text("Подключено")
@@ -117,6 +143,7 @@ def smoke_test(url):
 
         page.get_by_role("button", name="Добавить профиль").click()
         dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_label("Протокол").locator("option")).to_have_text(PROTOCOLS[:-1])
         dialog.get_by_label("Название").fill("Резерв")
         dialog.get_by_label("Протокол").select_option("CSQTT 2.1.9")
         dialog.get_by_label("Ссылка").fill("csqtt://example.test:7001")

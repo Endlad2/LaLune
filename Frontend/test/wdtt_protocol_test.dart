@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // WDTToR — обратно совместимый с WDTT протокол. Проверяем то, что видит
-// пользователь: распознавание ссылки, подпись «WDTToR (WDTT)» в списке
-// профилей и сериализацию настроек.
+// пользователь: распознавание ссылки и видимость протокола, а также
+// сериализацию настроек.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lalune/models/config_item.dart';
 import 'package:lalune/models/settings.dart';
 import 'package:lalune/models/subscription.dart';
+import 'package:lalune/pages/add_config_dialog.dart';
 import 'package:lalune/utils/config_input.dart';
 
 void main() {
@@ -49,12 +50,19 @@ void main() {
       expect(item('CSQTT 2.5.1').isWdtt, isFalse);
     });
 
-    test('shows the WDTToR (WDTT) label', () {
-      expect(item('WDTToR').protocolLabel, 'WDTToR (WDTT)');
+    test('hides the protocol label without changing the saved protocol', () {
+      expect(item('WDTToR').protocolLabel, isNull);
+      expect(item('WDTT').protocolLabel, isNull);
+      expect(item('WDTToR').toJson()['protocol'], 'WDTToR');
       // Other protocols keep their id as the label.
       expect(item('ToTS').protocolLabel, 'ToTS');
       expect(item('CSQTT 2.5.1').protocolLabel, 'CSQTT 2.5.1');
     });
+  });
+
+  test('omits WDTToR from the protocol picker', () {
+    expect(protocolsForCurrentPlatform(), isNot(contains('WDTToR')));
+    expect(protocolsForCurrentPlatform(), contains('MRTT'));
   });
 
   group('subscriptions', () {
