@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/vk_token_state.dart';
 import '../state/vk_notifier.dart';
 import 'glass_dialog.dart';
+import 'point_dialog.dart';
 
 /// Окно входа в ВК.
 ///
@@ -17,7 +18,7 @@ import 'glass_dialog.dart';
 ///
 /// Возвращает true, если токен получен.
 Future<bool> showVkLoginDialog(BuildContext context) async {
-  final result = await showDialog<bool>(
+  final result = await showPointDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (_) => const _VkLoginDialog(),

@@ -8,9 +8,10 @@ import 'glass_dialog.dart';
 import '../state/openwrt_installer.dart';
 import '../state/router_scanner.dart';
 import '../utils/log_exporter.dart';
+import 'point_dialog.dart';
 
 Future<String?> showOpenWrtActionDialog(BuildContext context) {
-  return showDialog<String>(
+  return showPointDialog<String>(
     context: context,
     barrierColor: Colors.transparent,
     builder: (context) => GlassAlertDialog(
@@ -37,7 +38,7 @@ Future<String?> showOpenWrtActionDialog(BuildContext context) {
 }
 
 Future<void> showOpenWrtInstallFlow(BuildContext context) async {
-  final host = await showDialog<String>(
+  final host = await showPointDialog<String>(
     context: context,
     barrierColor: Colors.transparent,
     builder: (_) => const _SshHostModal(),
@@ -54,7 +55,7 @@ Future<void> showOpenWrtInstallFlow(BuildContext context) async {
   await WidgetsBinding.instance.endOfFrame;
   if (!context.mounted) return;
 
-  await showDialog<void>(
+  await showPointDialog<void>(
     context: context,
     barrierDismissible: false,
     barrierColor: Colors.transparent,
@@ -79,7 +80,7 @@ Future<_SshCredentials?> _showCredentialsDialog(
   BuildContext context,
   String host,
 ) {
-  return showDialog<_SshCredentials>(
+  return showPointDialog<_SshCredentials>(
     context: context,
     barrierColor: Colors.transparent,
     builder: (_) => _SshCredentialsDialog(host: host),

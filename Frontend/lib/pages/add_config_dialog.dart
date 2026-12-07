@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../widgets/glass_dialog.dart';
 import '../widgets/glass_select.dart';
 import '../widgets/toast.dart';
+import '../widgets/point_dialog.dart';
 
 class AddConfigResult {
   final String protocol;
@@ -50,7 +51,7 @@ String _placeholderFor(String protocol) {
 }
 
 Future<AddConfigResult?> showAddConfigDialog(BuildContext context) {
-  return showDialog<AddConfigResult>(
+  return showPointDialog<AddConfigResult>(
     context: context,
     barrierDismissible: true,
     barrierColor: Colors.transparent,

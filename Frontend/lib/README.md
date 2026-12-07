@@ -14,7 +14,6 @@ lib/
 │   ├── settings.dart
 │   ├── vpn_status.dart
 │   ├── vk_token_state.dart
-│   ├── core_info.dart
 │   ├── update_info.dart
 │   └── log_line.dart
 │
@@ -28,7 +27,6 @@ lib/
 │
 ├── theme/
 │   ├── app_theme.dart        # ThemeData
-│   ├── glass.dart            # BoxDecoration для GlassCard
 │   └── assets.dart           # пути к PNG
 │
 ├── pages/

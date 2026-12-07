@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/config_item.dart';
 import '../theme/app_theme.dart';
 import '../theme/assets.dart';
+import '../theme/seasonal_theme.dart';
 import '../models/subscription.dart';
 import '../utils/profile_ping.dart';
 import 'glass_card.dart';
@@ -531,7 +532,7 @@ class _ConfigRowState extends State<_ConfigRow> {
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(2),
-                  child: Image.asset(
+                  child: ThemedImage(
                     Assets.defaultVpn,
                     fit: BoxFit.contain,
                     cacheWidth: 96,
@@ -744,7 +745,7 @@ class _SubscriptionIcon extends StatelessWidget {
         child: bytes == null
             ? Padding(
                 padding: const EdgeInsets.all(2),
-                child: Image.asset(
+                child: ThemedImage(
                   Assets.defaultVpn,
                   fit: BoxFit.contain,
                   cacheWidth: 128,
@@ -788,7 +789,7 @@ class _TrashButton extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
       icon: Opacity(
         opacity: opacity,
-        child: Image.asset(
+        child: ThemedImage(
           Assets.trash,
           width: 23,
           height: 23,

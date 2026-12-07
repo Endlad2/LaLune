@@ -5,9 +5,10 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../theme/app_theme.dart';
 import 'glass_dialog.dart';
+import 'point_dialog.dart';
 
 Future<String?> showQrScannerDialog(BuildContext context) {
-  return showDialog<String>(
+  return showPointDialog<String>(
     context: context,
     barrierDismissible: true,
     barrierColor: Colors.transparent,

@@ -159,12 +159,6 @@ class RouterNotifier extends StateNotifier<RouterState> {
     );
   }
 
-  void stopScan() {
-    _scanSub?.cancel();
-    _scanSub = null;
-    state = state.copyWith(scanning: false);
-  }
-
   // ============================================================
   //  Добавление/удаление
   // ============================================================
@@ -204,13 +198,6 @@ class RouterNotifier extends StateNotifier<RouterState> {
     );
     await _saveSaved();
     return info;
-  }
-
-  Future<void> addFromScan(RouterInfo r) async {
-    if (state.savedRouters.any((x) => x.ip == r.ip)) return;
-    final updated = [...state.savedRouters, r];
-    state = state.copyWith(savedRouters: updated, clearError: true);
-    await _saveSaved();
   }
 
   Future<void> removeRouter(String ip) async {

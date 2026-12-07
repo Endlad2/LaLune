@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 import 'glass_dialog.dart';
+import 'point_dialog.dart';
 
 typedef GlassSelectTrailingBuilder = Widget? Function(
   BuildContext context,
@@ -31,7 +32,7 @@ class GlassSelectField extends StatelessWidget {
 
   Future<void> _open(BuildContext context) async {
     if (!enabled || items.isEmpty) return;
-    final selected = await showDialog<String>(
+    final selected = await showPointDialog<String>(
       context: context,
       barrierDismissible: true,
       barrierColor: Colors.black.withOpacity(0.42),

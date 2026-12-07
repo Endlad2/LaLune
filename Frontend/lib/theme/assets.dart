@@ -3,13 +3,13 @@
 // Пути к PNG-ассетам. UI ссылается только на эти константы.
 
 class Assets {
-  static const background = 'assets/background.png';
-  static const lune = 'assets/lune.png';
-  static const connect = 'assets/connect.png';
-  static const settings = 'assets/settings.png';
-  static const info = 'assets/info.png';
-  static const logs = 'assets/logs.png';
-  static const maxQr = 'assets/max_qr.jpg';
-  static const defaultVpn = 'assets/icons/default_vpn.png';
-  static const trash = 'assets/icons/trash.png';
+  static const background = 'background.webp';
+  static const lune = 'lune.png';
+  static const connect = 'connect.png';
+  static const settings = 'settings.png';
+  static const info = 'info.png';
+  static const logs = 'logs.png';
+  static const maxQr = 'max_qr.jpg';
+  static const defaultVpn = 'icons/default_vpn.png';
+  static const trash = 'icons/trash.png';
 }

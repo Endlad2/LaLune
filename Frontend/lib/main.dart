@@ -24,6 +24,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api/api_client.dart';
 import 'backend_watchdog.dart';
@@ -34,7 +35,10 @@ import 'pages/logs_page.dart';
 import 'pages/settings_page.dart';
 import 'state/configs_notifier.dart';
 import 'state/vpn_notifier.dart';
+import 'seasonal_effects.dart';
 import 'theme/app_theme.dart';
+import 'theme/assets.dart';
+import 'theme/seasonal_theme.dart';
 import 'widgets/navbar.dart';
 import 'widgets/max_binding_actions.dart';
 import 'widgets/router_banner.dart';
@@ -59,17 +63,95 @@ class _NoStretchScrollBehavior extends MaterialScrollBehavior {
   }
 }
 
-class LaLuneApp extends StatelessWidget {
+class LaLuneApp extends StatefulWidget {
   const LaLuneApp({super.key});
 
   @override
+  State<LaLuneApp> createState() => _LaLuneAppState();
+}
+
+class _LaLuneAppState extends State<LaLuneApp> {
+  static const _preferenceKey = 'lalune.season';
+  LaLuneSeason _season = LaLuneSeason.classic;
+  ThemePack? _pack;
+  bool _changing = true;
+  SharedPreferences? _preferences;
+  final _loaded = <LaLuneSeason, ThemePack>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreTheme();
+  }
+
+  Future<void> _restoreTheme() async {
+    try {
+      _preferences = await SharedPreferences.getInstance();
+    } catch (error) {
+      debugPrint('Theme preference unavailable: $error');
+    }
+    final saved = LaLuneSeason.byArchiveName(
+      _preferences?.getString(_preferenceKey),
+    );
+    try {
+      await _loadTheme(saved);
+    } catch (error) {
+      debugPrint('Could not load ${saved.archiveName} theme: $error');
+      if (saved != LaLuneSeason.classic) {
+        try {
+          await _loadTheme(LaLuneSeason.classic);
+        } catch (error) {
+          debugPrint('Could not load the Default theme: $error');
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
+  }
+
+  Future<void> _loadTheme(LaLuneSeason season) async {
+    final pack = _loaded[season] ??= await ThemePack.load(season);
+    if (!mounted) return;
+    setState(() {
+      _season = season;
+      _pack = pack;
+    });
+  }
+
+  Future<bool> _selectTheme(LaLuneSeason season) async {
+    if (_changing || (season == _season && _pack != null)) return true;
+    setState(() => _changing = true);
+    try {
+      await _loadTheme(season);
+      try {
+        await _preferences?.setString(_preferenceKey, season.archiveName);
+      } catch (error) {
+        debugPrint('Could not save theme preference: $error');
+      }
+      return true;
+    } catch (error) {
+      debugPrint('Could not change the theme: $error');
+      return false;
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'LaLune',
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(),
-      scrollBehavior: const _NoStretchScrollBehavior(),
-      home: const RootShell(),
+    return SeasonalTheme(
+      season: _season,
+      pack: _pack,
+      changing: _changing,
+      onSelect: _selectTheme,
+      child: MaterialApp(
+        title: 'LaLune',
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(season: _season),
+        themeAnimationDuration: Duration.zero,
+        scrollBehavior: const _NoStretchScrollBehavior(),
+        home: const RootShell(),
+      ),
     );
   }
 }
@@ -113,7 +195,11 @@ class _RootShellState extends ConsumerState<RootShell> {
       // Sliding four backdrop-heavy pages at once is noticeably expensive on
       // mobile GPUs. Android gets an immediate tab switch; desktop keeps the
       // animated transition.
-      _pageController.animateToPage(i, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+      _pageController.animateToPage(
+        i,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
     } else {
       _pageController.animateToPage(
         i,
@@ -137,28 +223,49 @@ class _RootShellState extends ConsumerState<RootShell> {
       }
     });
 
+    final seasonal = SeasonalTheme.maybeOf(context);
+    final season = seasonal?.season ?? LaLuneSeason.classic;
+    final palette = SeasonPalette.of(season);
+    final deviceWidth = MediaQuery.sizeOf(context).width;
+    final wallpaper = seasonal?.pack?.artwork(
+      Assets.background,
+      cacheWidth: deviceWidth < 720 ? 960 : 1440,
+    );
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          image: DecorationImage(
-            image: AssetImage('assets/background.png'),
-            fit: BoxFit.cover,
-          ),
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                kAccent.withOpacity(0.18),
-                Colors.transparent,
-                kAccentRed.withOpacity(0.14),
-              ],
-              stops: const [0, 0.52, 1],
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: palette.background,
+                image: wallpaper == null
+                    ? null
+                    : DecorationImage(
+                        image: wallpaper,
+                        fit: BoxFit.cover,
+                        onError: (error, _) =>
+                            debugPrint('Theme background: $error'),
+                      ),
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      palette.accent.withOpacity(0.18),
+                      Colors.transparent,
+                      palette.secondary.withOpacity(0.14),
+                    ],
+                    stops: const [0, 0.52, 1],
+                  ),
+                ),
+              ),
             ),
           ),
-          child: BackdropGroup(
+          SeasonalEffects(season: season.archiveName),
+          BackdropGroup(
             child: SafeArea(
               child: Column(
                 children: [
@@ -199,15 +306,12 @@ class _RootShellState extends ConsumerState<RootShell> {
                       ),
                     ),
                   ),
-                  NavBar(
-                    currentIndex: _currentPage,
-                    onSelect: _onNavSelect,
-                  ),
+                  NavBar(currentIndex: _currentPage, onSelect: _onNavSelect),
                 ],
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

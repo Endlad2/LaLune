@@ -124,28 +124,36 @@ class _WbChatSessionActionsState extends State<WbChatSessionActions> {
             const Text('ID ВБ: нет сессии'),
         ],
       ),
-      OutlinedButton.icon(
-        onPressed: _busy || _account == null
-            ? null
-            : () => _run(
-                exportWbChatSession,
-                success: 'Сессия экспортирована',
-                error: 'Не удалось сохранить файл сессии',
-              ),
-        icon: const Icon(Icons.save_alt),
-        label: const Text('Экспорт сессии'),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _busy || _account == null
+                ? null
+                : () => _run(
+                    exportWbChatSession,
+                    success: 'Сессия экспортирована',
+                    error: 'Не удалось сохранить файл сессии',
+                  ),
+            icon: const Icon(Icons.save_alt),
+            label: const Text('Экспорт сессии'),
+          ),
+          TextButton.icon(
+            onPressed: _busy
+                ? null
+                : () => _run(
+                    importWbChatSession,
+                    success: 'Сессия ВБ Чата импортирована',
+                    error: 'Не удалось импортировать сессию ВБ Чата',
+                  ),
+            icon: const Icon(Icons.file_open_outlined),
+            label: const Text('Импорт сессии'),
+          ),
+        ],
       ),
-      TextButton.icon(
-        onPressed: _busy
-            ? null
-            : () => _run(
-                importWbChatSession,
-                success: 'Сессия ВБ Чата импортирована',
-                error: 'Не удалось импортировать сессию ВБ Чата',
-              ),
-        icon: const Icon(Icons.file_open_outlined),
-        label: const Text('Импорт сессии'),
-      ),
+      const SizedBox(height: 8),
       if (_busy) const LinearProgressIndicator(),
       if (_openingLogin &&
           const {

@@ -5,6 +5,8 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
+
 double _dialogBlurSigma() {
   if (kIsWeb) return 14.0;
   return defaultTargetPlatform == TargetPlatform.android ? 16.0 : 18.0;
@@ -13,13 +15,14 @@ double _dialogBlurSigma() {
 BoxDecoration _dialogGlassDecoration(
   BorderRadius borderRadius,
   Color? requested,
+  SeasonPalette palette,
 ) {
   final baseTop = requested != null
       ? requested.withOpacity(0.54)
-      : const Color(0xFF0B2118).withOpacity(0.56);
+      : palette.surface.withOpacity(0.56);
   final baseBottom = requested != null
       ? requested.withOpacity(0.46)
-      : const Color(0xFF07160F).withOpacity(0.48);
+      : palette.background.withOpacity(0.48);
 
   return BoxDecoration(
     gradient: LinearGradient(
@@ -52,16 +55,17 @@ Widget _glassLayer(
     tileMode: TileMode.clamp,
   );
   final surface = DecoratedBox(
-    decoration: _dialogGlassDecoration(borderRadius, backgroundColor),
+    decoration: _dialogGlassDecoration(
+      borderRadius,
+      backgroundColor,
+      SeasonPalette.fromContext(context),
+    ),
     child: child,
   );
   return RepaintBoundary(
     child: ClipRRect(
       borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: filter,
-        child: surface,
-      ),
+      child: BackdropFilter(filter: filter, child: surface),
     ),
   );
 }
@@ -157,7 +161,8 @@ class GlassAlertDialog extends StatelessWidget {
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       shadowColor: Colors.transparent,
-      insetPadding: insetPadding ??
+      insetPadding:
+          insetPadding ??
           const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 280, maxWidth: 460),
@@ -202,7 +207,8 @@ class GlassDialog extends StatelessWidget {
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       shadowColor: Colors.transparent,
-      insetPadding: insetPadding ??
+      insetPadding:
+          insetPadding ??
           const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       child: _glassLayer(
         context,

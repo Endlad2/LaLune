@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/assets.dart';
+import '../theme/seasonal_theme.dart';
 
 /// Кнопка-луна. Свечение — два статичных слоя (красный и зелёный), которые
 /// плавно переключаются изменением прозрачности. Так дорогой blur тени
@@ -78,7 +79,7 @@ class _MoonButtonState extends State<MoonButton> {
                   ),
                   Padding(
                     padding: const EdgeInsets.all(10),
-                    child: Image.asset(
+                    child: ThemedImage(
                       Assets.lune,
                       width: 130,
                       height: 130,

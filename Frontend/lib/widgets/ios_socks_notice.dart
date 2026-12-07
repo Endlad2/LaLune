@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'glass_dialog.dart';
+import 'point_dialog.dart';
 
 bool get isIosPlatform =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
@@ -84,7 +85,7 @@ class IosSocksNoticeIcon extends StatelessWidget {
 }
 
 Future<void> showIosSocksNotice(BuildContext context) {
-  return showDialog<void>(
+  return showPointDialog<void>(
     context: context,
     barrierColor: Colors.transparent,
     builder: (ctx) => GlassAlertDialog(

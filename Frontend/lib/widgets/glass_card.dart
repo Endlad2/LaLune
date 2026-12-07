@@ -5,6 +5,8 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
+
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -25,6 +27,7 @@ class GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = SeasonPalette.fromContext(context);
     final borderRadius = BorderRadius.circular(radius);
     final topAlpha = (0.38 + opacity * 0.45).clamp(0.0, 0.65);
     final bottomAlpha = (0.28 + opacity * 0.35).clamp(0.0, 0.58);
@@ -34,18 +37,15 @@ class GlassCard extends StatelessWidget {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          const Color(0xFF0B2118).withOpacity(topAlpha),
-          const Color(0xFF07160F).withOpacity(bottomAlpha),
+          palette.surface.withOpacity(topAlpha),
+          palette.background.withOpacity(bottomAlpha),
         ],
       ),
       borderRadius: borderRadius,
       border: Border.all(color: Colors.white.withOpacity(0.15), width: 1),
     );
 
-    Widget content = Padding(
-      padding: padding,
-      child: child,
-    );
+    Widget content = Padding(padding: padding, child: child);
 
     if (onTap != null) {
       content = Material(
@@ -61,15 +61,12 @@ class GlassCard extends StatelessWidget {
       );
     }
 
-    final surface = DecoratedBox(
-      decoration: decoration,
-      child: content,
-    );
+    final surface = DecoratedBox(decoration: decoration, child: content);
 
     final effectiveBlur =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android && blur > 14
-            ? 14.0
-            : blur;
+        ? 14.0
+        : blur;
 
     Widget body;
     if (effectiveBlur <= 0) {
@@ -86,10 +83,7 @@ class GlassCard extends StatelessWidget {
     }
 
     return RepaintBoundary(
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: body,
-      ),
+      child: ClipRRect(borderRadius: borderRadius, child: body),
     );
   }
 }

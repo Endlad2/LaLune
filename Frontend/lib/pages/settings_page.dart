@@ -36,6 +36,7 @@ import '../widgets/toast.dart';
 import '../widgets/vk_login_dialog.dart';
 import '../widgets/wb_chat_session_actions.dart';
 import '../widgets/max_binding_actions.dart';
+import '../widgets/point_dialog.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -706,7 +707,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       await _loadInstalledApps();
       if (_installedApps.isEmpty || !mounted) return;
     }
-    final result = await showDialog<Set<String>>(
+    final result = await showPointDialog<Set<String>>(
       context: context,
       barrierColor: Colors.black.withOpacity(0.45),
       builder: (_) => _AndroidAppsPickerDialog(
@@ -930,30 +931,45 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     Widget? info,
     required List<Widget> children,
   }) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.fromLTRB(12, 9, 12, 12),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withOpacity(0.14)),
+        color: colors.onSurface.withValues(alpha: 0.035),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-              if (info != null) ...[const SizedBox(width: 5), info],
-              const Spacer(),
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+              if (info != null) ...[const SizedBox(width: 4), info],
+              const SizedBox(width: 4),
               Switch(
                 value: enabled,
                 onChanged: (v) => _setTotsProviderEnabled(provider, v),
-                activeColor: const Color(0xFFE5484D),
               ),
             ],
           ),
-          _totsPercentRow(provider, percent, enabled, percentController, onPercent),
-          const SizedBox(height: 6),
+          const _ProtocolSettingsLabel('Доля воркеров'),
+          _totsPercentRow(
+            provider,
+            percent,
+            enabled,
+            percentController,
+            onPercent,
+          ),
+          const SizedBox(height: 8),
           ...children,
         ],
       ),
@@ -990,12 +1006,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        InputRow(label: 'Workers', controller: _totsWorkersCtl, onChanged: (_) => _markDirty()),
-        InputRow(label: 'MTU', controller: _totsMtuCtl, onChanged: (_) => _markDirty()),
+        const _ProtocolSettingsLabel('Подключение'),
+        const SizedBox(height: 8),
+        _fieldRow('Workers', _totsWorkersCtl),
+        _fieldRow('MTU', _totsMtuCtl),
         _toggleRow('Relay only', _s.totsRelayOnly, (v) {
           setState(() => _s = _s.copyWith(totsRelayOnly: v)); _markDirty();
         }),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
+        const _ProtocolSettingsLabel('Провайдеры'),
+        const SizedBox(height: 6),
         Text('Проценты автоматически нормализуются до 100 при запуске. Провайдер без provider data нельзя включить или изменить.',
             style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55))),
         const SizedBox(height: 10),
@@ -1029,10 +1049,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
             ],
             const SizedBox(height: 8),
-            if (!vk.hasToken)
-              _buildLoginButton(vk)
-            else
-              _buildTokenActiveBadge(),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: vk.hasToken ? _buildTokenActiveBadge() : _buildLoginButton(vk),
+            ),
             if (_s.totsVkAuthMode == 'autoApi') ...[
               const SizedBox(height: 8),
               InputRow(
@@ -1233,31 +1253,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 130,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(label,
-                  style: TextStyle(color: Colors.white.withOpacity(0.7))),
-            ),
-          ),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              style: const TextStyle(fontSize: 13.5),
-              decoration: InputDecoration(
-                hintText: hint,
-                helperText: helper,
-                helperMaxLines: 4,
-                helperStyle: const TextStyle(fontSize: 10.5),
-              ),
-              onChanged: (_) => _markDirty(),
-            ),
-          ),
-        ],
+      child: TextField(
+        controller: controller,
+        style: const TextStyle(fontSize: 13.5),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          helperText: helper,
+          helperMaxLines: 4,
+          helperStyle: const TextStyle(fontSize: 11.5),
+        ),
+        onChanged: (_) => _markDirty(),
       ),
     );
   }
@@ -1269,19 +1275,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        InputRow(
-          label: 'Workers',
-          controller: _mrttWorkersCtl,
-          onChanged: (_) => _markDirty(),
+        const _ProtocolSettingsLabel('Подключение'),
+        const SizedBox(height: 8),
+        _fieldRow(
+          'Workers',
+          _mrttWorkersCtl,
+          helper: 'От 1 до 162. MTU назначает сервер — отдельного поля нет.',
         ),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text(
-            'От 1 до 162. MTU назначает сервер — отдельного поля нет.',
-            style: TextStyle(
-                fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
-          ),
-        ),
+        const SizedBox(height: 12),
+        const _ProtocolSettingsLabel('Транспорт и DNS'),
+        const SizedBox(height: 6),
         _rowDropdown('Обфускация', _s.mrttObfs, const ['audio', 'video'], (v) {
           setState(() => _s = _s.copyWith(mrttObfs: v));
           _markDirty();
@@ -1327,9 +1330,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _fieldRow('Свои TURN-адреса', _mrttTurnHostsCtl,
             hint: 'IP или IP:порт через запятую',
             helper: 'Пусто — TURN из VK/MAX.'),
-        const SizedBox(height: 10),
+        const SizedBox(height: 14),
         const Divider(height: 1),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
+        const _ProtocolSettingsLabel('Привязка аккаунта'),
+        const SizedBox(height: 8),
         _rowDropdown('Серверная привязка', bindingProvider,
             const ['Из ссылки', 'VK', 'MAX'], (v) {
           setState(() => _s = _s.copyWith(
@@ -1349,6 +1354,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           setState(() => _s = _s.copyWith(mrttMaxEnabled: v));
           _markDirty();
         }),
+        const SizedBox(height: 6),
         MaxBindingActions(
           onEnabled: (value) {
             setState(() => _s = _s.copyWith(mrttMaxEnabled: value));
@@ -1996,6 +2002,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
     );
   }
+}
+
+class _ProtocolSettingsLabel extends StatelessWidget {
+  const _ProtocolSettingsLabel(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Text(
+        label,
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+      );
 }
 
 class _SubHeader extends StatelessWidget {

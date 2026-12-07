@@ -2,21 +2,17 @@
 
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/assets.dart';
+import '../theme/seasonal_theme.dart';
 
 class NavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onSelect;
 
-  const NavBar({
-    super.key,
-    required this.currentIndex,
-    required this.onSelect,
-  });
+  const NavBar({super.key, required this.currentIndex, required this.onSelect});
 
   static const _items = [
     _NavItem(icon: Assets.connect, label: 'Подключение'),
@@ -27,6 +23,7 @@ class NavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = SeasonPalette.fromContext(context);
     final borderRadius = BorderRadius.circular(20);
     final bar = DecoratedBox(
       decoration: BoxDecoration(
@@ -34,8 +31,8 @@ class NavBar extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            const Color(0xFF0B2118).withOpacity(0.52),
-            const Color(0xFF07160F).withOpacity(0.42),
+            palette.surface.withOpacity(0.52),
+            palette.background.withOpacity(0.42),
           ],
         ),
         borderRadius: borderRadius,
@@ -57,8 +54,7 @@ class NavBar extends StatelessWidget {
       ),
     );
 
-    final sigma =
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android ? 16.0 : 16.0;  
+    const sigma = 16.0;
     final filter = ImageFilter.blur(
       sigmaX: sigma,
       sigmaY: sigma,
@@ -124,7 +120,7 @@ class _NavButtonState extends State<_NavButton> {
   Widget build(BuildContext context) {
     final active = widget.selected;
     final scale = _pressed ? 0.90 : (_hover ? 0.96 : 1.0);
-    const activeColor = kAccentGreen;
+    final activeColor = SeasonPalette.fromContext(context).highlight;
 
     final chipColor = active
         ? activeColor.withOpacity(0.16)
@@ -134,8 +130,9 @@ class _NavButtonState extends State<_NavButton> {
         ? activeColor.withOpacity(0.32)
         : (_hover ? Colors.white.withOpacity(0.20) : Colors.transparent);
 
-    final labelColor =
-        active ? activeColor : Colors.white.withOpacity(_hover ? 0.94 : 0.60);
+    final labelColor = active
+        ? activeColor
+        : Colors.white.withOpacity(_hover ? 0.94 : 0.60);
 
     final iconOpacity = active ? 1.0 : (_hover ? 0.98 : 0.80);
     final iconSize = widget.item.icon == Assets.info ? 28.0 : 25.0;
@@ -169,8 +166,10 @@ class _NavButtonState extends State<_NavButton> {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
                     curve: Curves.easeOut,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: chipColor,
                       borderRadius: BorderRadius.circular(18),
@@ -183,7 +182,7 @@ class _NavButtonState extends State<_NavButton> {
                         child: AnimatedOpacity(
                           opacity: iconOpacity,
                           duration: const Duration(milliseconds: 180),
-                          child: Image.asset(
+                          child: ThemedImage(
                             widget.item.icon,
                             width: iconSize,
                             height: iconSize,

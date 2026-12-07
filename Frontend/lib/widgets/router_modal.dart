@@ -13,9 +13,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/router_info.dart';
 import '../state/router_notifier.dart';
+import 'point_dialog.dart';
 
 Future<RouterInfo?> showRouterModal(BuildContext context) {
-  return showDialog<RouterInfo>(
+  return showPointDialog<RouterInfo>(
     context: context,
     barrierColor: Colors.transparent,
     builder: (_) => const _RouterModal(),

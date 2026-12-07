@@ -68,8 +68,6 @@ class _Rule {
       {this.useCapture = false});
 }
 
-final RegExp _digits = RegExp(r'\d+');
-
 final List<_Rule> _rules = [
   // --- шум ядра: отбрасываем полностью ---
   _Rule(RegExp(r'\[TURN\]'), null, DigestLevel.info, ''),

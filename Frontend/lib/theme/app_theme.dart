@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Новогодняя палитра: хвойный зелёный + снежный белый + красный акцент.
+// Цветовые схемы сезонов; статусные цвета соединения остаются постоянными.
 // Стеклянные поверхности намеренно полупрозрачные: фактический blur
 // выполняется GlassDialog/GlassCard, а Theme не перекрывает его сплошным цветом.
 
 import 'package:flutter/material.dart';
+
+import 'seasonal_theme.dart';
 
 const Color kAccent = Color(0xFF2FBF71);
 const Color kAccentRed = Color(0xFFE5484D);
@@ -19,7 +21,46 @@ const Color kGlassBorder = Color(0x24FFFFFF);
 const Color kTextSecondary = Color(0xB8F7FBF8);
 const Color kTextMuted = Color(0x7AF7FBF8);
 
-ThemeData buildAppTheme() {
+class SeasonPalette {
+  const SeasonPalette(
+    this.accent,
+    this.secondary,
+    this.highlight,
+    this.background,
+    this.surface,
+  );
+  final Color accent, secondary, highlight, background, surface;
+
+  static SeasonPalette of(LaLuneSeason season) => switch (season) {
+    LaLuneSeason.classic => const SeasonPalette(
+      Color(0xFF4A6CF7),
+      Color(0xFF8F80EF),
+      Color(0xFFB4C4FF),
+      Color(0xFF0A0E2A),
+      Color(0xFF0F1540),
+    ),
+    LaLuneSeason.halloween => const SeasonPalette(
+      Color(0xFFFF7518),
+      Color(0xFFB36AE2),
+      Color(0xFFFFB347),
+      Color(0xFF120D1C),
+      Color(0xFF21142B),
+    ),
+    LaLuneSeason.christmas => const SeasonPalette(
+      kAccent,
+      kAccentRed,
+      kAccentGreen,
+      kBackground,
+      kSurface,
+    ),
+  };
+
+  static SeasonPalette fromContext(BuildContext context) =>
+      of(SeasonalTheme.maybeOf(context)?.season ?? LaLuneSeason.classic);
+}
+
+ThemeData buildAppTheme({LaLuneSeason season = LaLuneSeason.classic}) {
+  final palette = SeasonPalette.of(season);
   final base = ThemeData.dark(useMaterial3: true);
   final baseText = base.textTheme.apply(
     fontFamily: 'Nunito',
@@ -31,11 +72,11 @@ ThemeData buildAppTheme() {
     scaffoldBackgroundColor: Colors.transparent,
     splashFactory: InkSparkle.splashFactory,
     colorScheme: base.colorScheme.copyWith(
-      primary: kAccent,
+      primary: palette.accent,
       onPrimary: Colors.white,
-      secondary: kAccentRed,
+      secondary: palette.secondary,
       onSecondary: Colors.white,
-      surface: kSurface.withOpacity(0.36),
+      surface: palette.surface.withOpacity(0.36),
       onSurface: kAccentWhite,
       outline: kGlassBorder,
       error: kAccentRed,
@@ -51,9 +92,7 @@ ThemeData buildAppTheme() {
         letterSpacing: -0.1,
         height: 1.3,
       ),
-      bodyMedium: baseText.bodyMedium?.copyWith(
-        height: 1.4,
-      ),
+      bodyMedium: baseText.bodyMedium?.copyWith(height: 1.4),
       bodySmall: baseText.bodySmall?.copyWith(
         color: kTextSecondary,
         height: 1.35,
@@ -69,8 +108,8 @@ ThemeData buildAppTheme() {
       hoverColor: Colors.white.withOpacity(0.09),
       hintStyle: const TextStyle(color: kTextMuted),
       labelStyle: const TextStyle(color: kTextSecondary),
-      floatingLabelStyle: const TextStyle(
-        color: kAccentGreen,
+      floatingLabelStyle: TextStyle(
+        color: palette.highlight,
         fontWeight: FontWeight.w600,
       ),
       border: OutlineInputBorder(
@@ -83,7 +122,7 @@ ThemeData buildAppTheme() {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: kAccent, width: 1.5),
+        borderSide: BorderSide(color: palette.accent, width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
@@ -96,30 +135,33 @@ ThemeData buildAppTheme() {
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
-      style: ElevatedButton.styleFrom(
-        backgroundColor: kAccent,
-        foregroundColor: Colors.white,
-        disabledBackgroundColor: kAccent.withOpacity(0.32),
-        disabledForegroundColor: Colors.white.withOpacity(0.55),
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        textStyle: const TextStyle(
-          fontFamily: 'Nunito',
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.2,
-        ),
-        elevation: 0,
-      ).copyWith(
-        overlayColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.pressed)) {
-            return Colors.white.withOpacity(0.16);
-          }
-          if (states.contains(WidgetState.hovered)) {
-            return Colors.white.withOpacity(0.10);
-          }
-          return null;
-        }),
-      ),
+      style:
+          ElevatedButton.styleFrom(
+            backgroundColor: palette.accent,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor: palette.accent.withOpacity(0.32),
+            disabledForegroundColor: Colors.white.withOpacity(0.55),
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            textStyle: const TextStyle(
+              fontFamily: 'Nunito',
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.2,
+            ),
+            elevation: 0,
+          ).copyWith(
+            overlayColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.pressed)) {
+                return Colors.white.withOpacity(0.16);
+              }
+              if (states.contains(WidgetState.hovered)) {
+                return Colors.white.withOpacity(0.10);
+              }
+              return null;
+            }),
+          ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
@@ -155,7 +197,7 @@ ThemeData buildAppTheme() {
       ),
       trackColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? kAccent.withOpacity(0.78)
+            ? palette.accent.withOpacity(0.78)
             : Colors.white.withOpacity(0.10),
       ),
       trackOutlineColor: WidgetStateProperty.resolveWith(
@@ -171,7 +213,7 @@ ThemeData buildAppTheme() {
     ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-        color: kSurface.withOpacity(0.94),
+        color: palette.surface.withOpacity(0.94),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: Colors.white.withOpacity(0.14)),
       ),

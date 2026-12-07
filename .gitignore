@@ -89,6 +89,9 @@ Backend/OpenWRT/.cargo/config.toml
 Output/
 dist/
 *.zip
+!Assets/themes/Default.zip
+!Assets/themes/Christmas.zip
+!Assets/themes/Halloween.zip
 
 # ---------- IDE / редакторы ----------
 .vscode/

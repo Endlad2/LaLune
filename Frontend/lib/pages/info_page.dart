@@ -11,9 +11,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/update_info.dart';
 import '../state/providers.dart';
 import '../theme/assets.dart';
+import '../theme/seasonal_theme.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/ios_socks_notice.dart';
 import '../widgets/toast.dart';
+import '../widgets/point_dialog.dart';
 
 class InfoPage extends ConsumerStatefulWidget {
   const InfoPage({super.key});
@@ -104,7 +106,7 @@ class _InfoPageState extends ConsumerState<InfoPage> {
     final screenWidth = MediaQuery.of(context).size.width;
     final qrSize = math.min(screenWidth - 80, 420.0);
 
-    await showDialog<void>(
+    await showPointDialog<void>(
       context: context,
       barrierColor: Colors.transparent,
       builder: (ctx) => GlassDialog(
@@ -136,7 +138,7 @@ class _InfoPageState extends ConsumerState<InfoPage> {
               const SizedBox(height: 8),
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.asset(
+                child: ThemedImage(
                   Assets.maxQr,
                   width: qrSize,
                   height: qrSize,
