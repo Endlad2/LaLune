@@ -3,7 +3,7 @@
 #
 # keenetic.sh — автоматический установщик LaLune для KeeneticOS (Entware/OPKG).
 # Оптимизирован для моделей без USB (KN-3012 Speedster, KN-3110 Air) и с USB (Giga, Titan, Hopper, Viva).
-# Ядра CSQTT, CSQTTR, RoVS и CSQTT 2.1.9 встроены в бинарник.
+# Ядра CSQTT, CSQTTR и CSQTT 2.1.9 встроены в бинарник.
 
 set -e
 

@@ -8,7 +8,7 @@
 #
 # Static musl binaries are cross-compiled with Rust + `zig cc` as the C
 # compiler/linker (one pinned zig works for every target, no per-arch SDK).
-# Builds the pinned cores, embeds them in the backend and smoke-tests
+# Builds the three pinned cores, embeds them in the backend and smoke-tests
 # the result (natively or under qemu-user).
 #
 # Usage: build-multiarch.sh <abi> [cache-dir]
@@ -225,19 +225,16 @@ build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
 build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
     f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
-# ToTS, WDTToR и RoVS собираются из исходников тем же тулчейном (zig + build-std),
+# ToTS и WDTToR собираются из исходников тем же тулчейном (zig + build-std),
 # что и ядра CSQTT.
 source "$backend_dir/build-thirdparty-cores.sh"
 build_tots_core "$work/tots-openwrt"
 build_wdtt_core "$work/wdtt-core"
-build_rovs_core "$work/rovs-client"
-verify_elf "$work/rovs-client"
-check_core_startup "$work/rovs-client" "$qemu" "$qemu_cpu"
 
 (
     cd "$work"
     zip -9 -X openwrt-cores.zip \
-        csqtt-client csqttr-client rovs-client csqtt-219 tots-openwrt wdtt-core
+        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core
     unzip -t openwrt-cores.zip
 )
 export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"
@@ -277,8 +274,8 @@ assert ping.get("ok") and ping.get("platform") == "openwrt", ping
 protocols = json.load(open(home + "/protocols.json"))
 ids = sorted(p["id"] for p in protocols)
 assert all(p.get("bundled") for p in protocols), protocols
-# Все шесть ядер собираются из исходников для каждого ABI.
-expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])
+# Все пять ядер собираются из исходников для каждого ABI.
+expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])
 assert ids == expected, (ids, expected)
 print("smoke OK:", ping.get("arch"), ids)
 PY

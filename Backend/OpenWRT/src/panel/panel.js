@@ -27,12 +27,7 @@ let monitoring = false;
 let readingLogs = false;
 
 const currentProfile = () => profiles.find((profile) => profile.id === selectedId);
-const protocolAliases = {
-  "CSQTT 2.5.1": "CSQTT",
-  "CSQTTR 2.5.2": "CSQTTR",
-  "ROVS": "RoVS",
-  "ROVS 2.5.3": "RoVS",
-};
+const protocolAliases = { "CSQTT 2.5.1": "CSQTT", "CSQTTR 2.5.2": "CSQTTR" };
 const usesToken = (mode) => mode === "autoApi" || mode === "autoVk";
 
 function supportedId(protocol) {

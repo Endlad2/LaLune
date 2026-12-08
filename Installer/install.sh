@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# LaLune installer для Linux (CSQTT + CSQTTR + RoVS + ToTS + MRTT).
+# LaLune installer для Linux (CSQTT + CSQTTR + ToTS + MRTT).
 #
 # Использование:
 #   ./install.sh           — скачивает всё из интернета
@@ -12,13 +12,11 @@ set -euo pipefail
 REPO_LALUNE="Endlad2/LaLune"
 REPO_CSQTT="Endlad2/csqtt-core"
 REPO_CSQTTR="Endlad2/csqttr-core"
-REPO_ROVS="Endlad2/RoVS"
 
 URL_LALUNE_ZIP="https://github.com/${REPO_LALUNE}/releases/latest/download/LaLune-Linux.zip"
 URL_BACKEND_ZIP="https://github.com/${REPO_LALUNE}/releases/latest/download/Backend-Linux.zip"
 URL_LATEST_CSQTT="https://raw.githubusercontent.com/${REPO_CSQTT}/refs/heads/main/LATEST"
 URL_CSQTTR_LATEST="https://raw.githubusercontent.com/${REPO_CSQTTR}/refs/heads/main/LATEST"
-URL_ROVS_LATEST="https://raw.githubusercontent.com/${REPO_ROVS}/refs/heads/main/LATEST"
 URL_ICON="https://raw.githubusercontent.com/${REPO_LALUNE}/refs/heads/main/icon.ico"
 URL_TOTS_LINUX="https://github.com/${REPO_LALUNE}/releases/latest/download/tots-client-x86_64-unknown-linux-gnu.tar.gz"
 REPO_MRTT="Endlad2/MRTT"
@@ -117,7 +115,7 @@ main() {
     echo
     printf "${c_green}========================================${c_reset}\n"
     printf "${c_green}     LaLune Installer (Linux)          ${c_reset}\n"
-    printf "${c_green}     CSQTT + CSQTTR + RoVS + ToTS ${c_reset}\n"
+    printf "${c_green}     CSQTT + CSQTTR + ToTS       ${c_reset}\n"
     printf "${c_green}========================================${c_reset}\n"
     echo
 
@@ -137,10 +135,6 @@ main() {
     local csqttr_asset="${csqtt_asset}"
     local csqttr_exe="${TEMP_DIR}/${csqttr_asset}"
     local latest_csqttr="${TEMP_DIR}/LATEST.CSQTTR"
-    # RoVS публикует те же имена ассетов, что и csqtt-core.
-    local rovs_asset="${csqtt_asset}"
-    local rovs_exe="${TEMP_DIR}/rovs-core"
-    local latest_rovs="${TEMP_DIR}/LATEST.ROVS"
     local latest_csqtt="${TEMP_DIR}/LATEST.Csqtt"
     local icon_file="${TEMP_DIR}/icon.ico"
     local tots_archive="${TEMP_DIR}/tots-client-x86_64-unknown-linux-gnu.tar.gz"
@@ -167,12 +161,6 @@ main() {
             download "$URL_MRTT_LINUX" "$mrtt_exe"
             download "$URL_MDTT_LINUX" "$mdtt_exe"
         fi
-        if [ ! -f "$rovs_exe" ]; then
-            step "RoVS core отсутствует в CI staging — скачиваю latest release"
-            download "https://github.com/${REPO_ROVS}/releases/latest/download/${rovs_asset}" "$rovs_exe" \
-                && download "$URL_ROVS_LATEST" "$latest_rovs" \
-                || warn "RoVS core недоступен; установка продолжится без него"
-        fi
         if [ "${#missing[@]}" -gt 0 ]; then
             fail "Не хватает файлов:"; for m in "${missing[@]}"; do echo "  $m" >&2; done; exit 1
         fi
@@ -182,14 +170,6 @@ main() {
         printf '%s' '2026.09.17.17.36' > "$latest_csqtt219"
         download "https://github.com/${REPO_CSQTTR}/releases/latest/download/${csqttr_asset}" "$csqttr_exe"
         download "$URL_CSQTTR_LATEST" "$latest_csqttr"
-        # RoVS — best-effort: без него остальные протоколы продолжают работать.
-        if download "https://github.com/${REPO_ROVS}/releases/latest/download/${rovs_asset}" "$rovs_exe" \
-            && download "$URL_ROVS_LATEST" "$latest_rovs"; then
-            :
-        else
-            rm -f "$rovs_exe" "$latest_rovs"
-            warn "RoVS core недоступен; установка продолжится без него"
-        fi
         download "$URL_LALUNE_ZIP"  "$lalune_zip"
         download "$URL_BACKEND_ZIP" "$backend_zip"
         download "$URL_LATEST_CSQTT" "$latest_csqtt"
@@ -249,17 +229,6 @@ main() {
     chmod +x "${APPDATA_DIR}/csqttr-core"
     cp -f "$latest_csqttr" "${APPDATA_DIR}/LATEST.CSQTTR"
 
-    if [ -f "$rovs_exe" ]; then
-        step "Кладу RoVS core"
-        cp -f "$rovs_exe" "${APPDATA_DIR}/rovs-core"
-        chmod +x "${APPDATA_DIR}/rovs-core"
-        if [ -f "$latest_rovs" ]; then
-            cp -f "$latest_rovs" "${APPDATA_DIR}/LATEST.ROVS"
-        fi
-    else
-        warn "RoVS core не установлен (нет ассета релиза)"
-    fi
-
 
     if [ "$tots_supported" = "1" ]; then
         step "Кладу ToTS client"
@@ -303,7 +272,6 @@ main() {
     echo
     printf "  Приложение: %s\n" "$launcher"
     printf "  CSQTT:      %s\n" "${APPDATA_DIR}/csqtt-core"
-    [ -f "${APPDATA_DIR}/rovs-core" ] && printf "  RoVS:       %s\n" "${APPDATA_DIR}/rovs-core"
     [ "$tots_supported" = "1" ] && printf "  ToTS:       %s\n" "${APPDATA_DIR}/tots-client"
     [ "$mrtt_supported" = "1" ] && printf "  MRTT:       %s\n" "${APPDATA_DIR}/mrtt-client"
     echo

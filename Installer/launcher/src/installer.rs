@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Логика установки (Windows, CSQTT + CSQTTR + RoVS + ToTS).
+// Логика установки (Windows, CSQTT + CSQTTR + ToTS).
 
 use std::fs;
 use std::io::{Cursor, Write};
@@ -14,9 +14,6 @@ pub static CSQTT_EXE:     &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/clie
 pub static CSQTT_219_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/csqtt-219.exe"));
 pub static CSQTTR_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/csqttr-windows-x86_64.exe"));
 pub static LATEST_CSQTTR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.CSQTTR"));
-// RoVS необязателен: build.rs создаёт пустые файлы, если релиз недоступен.
-pub static ROVS_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rovs-windows-x86_64.exe"));
-pub static LATEST_ROVS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.ROVS"));
 pub static LATEST_CSQTT:  &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.Csqtt"));
 pub static LATEST_CSQTT_219: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.CSQTT-2.1.9"));
 pub static ICON_FILE:     &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon.ico"));
@@ -168,17 +165,6 @@ where F: FnMut(&str),
     log("Кладу CSQTTR core");
     write_file(&appdata.join("csqttr-core.exe"), CSQTTR_EXE)?;
     write_file(&appdata.join("LATEST.CSQTTR"), LATEST_CSQTTR)?;
-
-    // RoVS core (best-effort: пустые вложения означают «нет ассета релиза»).
-    if ROVS_EXE.is_empty() {
-        log("RoVS core недоступен — пропускаю");
-    } else {
-        log("Кладу RoVS core");
-        write_file(&appdata.join("rovs-core.exe"), ROVS_EXE)?;
-        if !LATEST_ROVS.is_empty() {
-            write_file(&appdata.join("LATEST.ROVS"), LATEST_ROVS)?;
-        }
-    }
 
     // ToTS client
     log("Кладу ToTS client");

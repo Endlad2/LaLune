@@ -109,10 +109,6 @@ object CsqttLink {
             val link = when {
                 trimmed.startsWith("csqttr://", ignoreCase = true) ->
                     "csqtt://" + trimmed.substringAfter("://")
-                // RoVS повторяет формат csqtt://connect?..., поэтому парсится
-                // тем же кодом; протокол выбирается отдельным полем.
-                trimmed.startsWith("rovs://", ignoreCase = true) ->
-                    "csqtt://" + trimmed.substringAfter("://")
                 trimmed.startsWith("csqtt://", ignoreCase = true) ->
                     "csqtt://" + trimmed.substringAfter("://")
                 else -> return null

@@ -24,12 +24,6 @@ const URL_LATEST_CSQTTR: &str =
     "https://raw.githubusercontent.com/Endlad2/csqttr-core/refs/heads/main/LATEST";
 const URL_LATEST_CSQTT: &str =
     "https://raw.githubusercontent.com/Endlad2/csqtt-core/refs/heads/main/LATEST";
-// RoVS (Endlad2/RoVS) публикует ядро под теми же именами ассетов, что и
-// csqtt-core. Скачивание best-effort: без ядра установщик продолжает работать.
-const URL_ROVS_EXE: &str =
-    "https://github.com/Endlad2/RoVS/releases/latest/download/client-windows-x86_64.exe";
-const URL_LATEST_ROVS: &str =
-    "https://raw.githubusercontent.com/Endlad2/RoVS/refs/heads/main/LATEST";
 const URL_ICON: &str =
     "https://raw.githubusercontent.com/Endlad2/LaLune/refs/heads/main/icon.ico";
 const URL_TOTS_ZIP: &str =
@@ -73,20 +67,6 @@ fn download(client: &reqwest::blocking::Client, url: &str, dest: &Path) -> Resul
     let size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
     println!("cargo:warning=downloaded {size} bytes");
     Ok(())
-}
-
-/// Скачивает необязательный ресурс: при ошибке создаёт пустой файл, чтобы
-/// `include_bytes!` в installer.rs оставался валидным, и печатает warning.
-fn download_optional(client: &reqwest::blocking::Client, url: &str, dest: &Path) {
-    match download(client, url, dest) {
-        Ok(()) => {}
-        Err(error) => {
-            println!("cargo:warning=optional resource skipped: {url}: {error:#}");
-            if !dest.exists() {
-                let _ = fs::write(dest, b"");
-            }
-        }
-    }
 }
 
 fn try_fetch_wintun(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
@@ -186,8 +166,6 @@ fn main() -> Result<()> {
     fs::write(out.join("LATEST.CSQTT-2.1.9"), CSQTT_219_VERSION)?;
     download(&client, URL_CSQTTR_EXE, &out.join("csqttr-windows-x86_64.exe"))?;
     download(&client, URL_LATEST_CSQTTR, &out.join("LATEST.CSQTTR"))?;
-    download_optional(&client, URL_ROVS_EXE, &out.join("rovs-windows-x86_64.exe"));
-    download_optional(&client, URL_LATEST_ROVS, &out.join("LATEST.ROVS"));
     download(&client, URL_LATEST_CSQTT, &out.join("LATEST.Csqtt"))?;
     download(&client, URL_ICON, &out.join("icon.ico"))?;
     println!("cargo:rerun-if-env-changed=LALUNE_TOTS_CLIENT");

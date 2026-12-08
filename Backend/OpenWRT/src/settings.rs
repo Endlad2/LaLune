@@ -194,7 +194,7 @@ impl Settings {
         if self.auto_api_workers < MIN_AUTO_API_WORKERS { self.auto_api_workers = MIN_AUTO_API_WORKERS; }
         if self.auto_api_workers > MAX_AUTO_API_WORKERS { self.auto_api_workers = MAX_AUTO_API_WORKERS; }
 
-        if !matches!(self.auth_mode.as_str(), "manual" | "autoApi" | "autoVk" | "externalHashes" | "vkWorkspace") { self.auth_mode = "manual".into(); }
+        if !matches!(self.auth_mode.as_str(), "manual" | "autoApi" | "autoVk" | "externalHashes") { self.auth_mode = "manual".into(); }
         self.external_hashes_url = self.external_hashes_url.trim().to_string();
         if self.turn_transport.is_empty() { self.turn_transport = "udp".into(); }
         if self.obfs.is_empty() { self.obfs = "video".into(); }

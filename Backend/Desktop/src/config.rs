@@ -189,22 +189,6 @@ pub fn parse_link_for_protocol(link: &str, protocol: &str) -> Result<ConfigItem>
     }
     let lower = link.to_ascii_lowercase();
 
-    // RoVS повторяет формат csqtt://connect?... под собственной схемой: ядро
-    // разбирает её тем же парсером, а протокол выбирает нужное ядро.
-    if lower.starts_with("rovs://") || lower.starts_with(r"rovs\://") {
-        let body = link
-            .trim()
-            .replace(r"rovs\://", "rovs://")
-            .split_once("://")
-            .map(|(_, rest)| rest.to_string())
-            .unwrap_or_default();
-        let mut config = parse_csqtt(&format!("csqtt://{body}"))?;
-        config.protocol = "RoVS".into();
-        config.raw_link = link.trim().to_string();
-        log::info!("[PARSE][RoVS] parsed rovs:// link with the csqtt parser");
-        return Ok(config);
-    }
-
     if lower.starts_with("tots://") || lower.starts_with(r"tots\://") {
         return parse_tots(link);
     }
@@ -224,10 +208,6 @@ pub fn parse_link_for_protocol(link: &str, protocol: &str) -> Result<ConfigItem>
             || requested.eq_ignore_ascii_case("CSQTTR 2.5.2")
         {
             config.protocol = "CSQTTR".into();
-        } else if requested.eq_ignore_ascii_case("RoVS") {
-            // UI приводит rovs:// к csqtt:// в payload: протокол приходит
-            // отдельным полем и должен сохраниться в конфиге.
-            config.protocol = "RoVS".into();
         }
         Ok(config)
     } else if lower.starts_with("olcrtc://") {
@@ -565,23 +545,5 @@ mod csqtt_219_plain_link_tests {
 
         assert_eq!(config.protocol, "CSQTT 2.5.1");
         assert_eq!(config.peer, "127.0.0.1:46000");
-    }
-
-    #[test]
-    fn rovs_keeps_its_protocol_for_both_link_forms() {
-        // The UI normalises rovs:// to csqtt:// and passes the protocol
-        // separately; a rovs:// link must also parse on its own.
-        let csqtt = "csqtt://connect?v=2&host=127.0.0.1&peer=46000&password=secret&hashes=h1+h2";
-        let config = parse_link_for_protocol(csqtt, "RoVS").expect("RoVS profile parses");
-        assert_eq!(config.protocol, "RoVS");
-        assert_eq!(config.peer, "127.0.0.1:46000");
-        assert_eq!(config.hashes, "h1,h2");
-
-        let rovs = "rovs://connect?v=2&host=127.0.0.1&peer=46000&password=secret&hashes=h1+h2";
-        let config = parse_link_for_protocol(rovs, "CSQTT").expect("rovs:// link parses");
-        assert_eq!(config.protocol, "RoVS");
-        assert_eq!(config.peer, "127.0.0.1:46000");
-        assert_eq!(config.password, "secret");
-        assert_eq!(config.raw_link, rovs);
     }
 }

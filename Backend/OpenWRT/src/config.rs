@@ -149,12 +149,6 @@ pub fn parse_link(link: &str) -> Result<ConfigItem> {
 
     if lower.starts_with("csqtt://") {
         parse_csqtt(link)
-    } else if lower.starts_with("rovs://") {
-        // RoVS speaks the csqtt wire; the scheme only selects the core.
-        let canonical = format!("csqtt://{}", &link["rovs://".len()..]);
-        let mut config = parse_csqtt(&canonical)?;
-        config.protocol = crate::bundled_cores::Core::Rovs.id().into();
-        Ok(config)
     } else if lower.starts_with("olcrtc://") {
         parse_generic(link, "OLCRTC", "olcrtc://")
     } else if lower.starts_with("tots://") || lower.starts_with(r"tots\://") {
@@ -176,7 +170,7 @@ pub fn normalize_for_core(
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
     let mut best: Option<(usize, &str)> = None;
-    for scheme in ["rovs://", "csqttr://", "csqtt://", "olcrtc://", "tots://", r"tots\://"] {
+    for scheme in ["csqttr://", "csqtt://", "olcrtc://", "tots://", r"tots\://"] {
         if let Some(i) = lower.find(scheme) {
             if best.map_or(true, |(b, _)| i < b) {
                 best = Some((i, scheme));
@@ -199,7 +193,6 @@ pub fn normalize_for_core(
         "csqtt 2.1.9" => Some(Core::Legacy),
         "csqtt 2.5.1" => Some(Core::Csqtt),
         "csqttr" => Some(Core::Csqttr),
-        "rovs" | "rovs 2.5.3" => Some(Core::Rovs),
         _ => None,
     };
     let opaque_csqtt = scheme == "csqtt://" && !after_scheme.to_ascii_lowercase().starts_with("connect?");
@@ -207,8 +200,6 @@ pub fn normalize_for_core(
         Core::Tots
     } else if scheme == "csqttr://" {
         Core::Csqttr
-    } else if scheme == "rovs://" {
-        Core::Rovs
     } else if opaque_csqtt && selected == Core::Legacy {
         // Legacy 2.1.9 only understands plain links; an opaque (encrypted)
         // csqtt:// link needs the 2.5.1 core.
@@ -216,7 +207,7 @@ pub fn normalize_for_core(
     } else {
         selected
     });
-    let canonical = if scheme == "csqttr://" || scheme == "rovs://" {
+    let canonical = if scheme == "csqttr://" {
         format!("csqtt://{after_scheme}")
     } else {
         uri.to_string()
@@ -444,31 +435,6 @@ mod tests {
         assert_eq!(config.protocol, "CSQTTR");
         assert_eq!(config.peer, "127.0.0.1:46000");
         assert_eq!(config.raw_link, link);
-    }
-
-    #[test]
-    fn rovs_scheme_is_normalized_and_selects_rovs_core() {
-        // rovs:// -> csqtt:// for the core, protocol id stays RoVS.
-        assert_eq!(
-            normalize_for_core("rovs://connect?v=2&host=1.2.3.4", Core::Csqtt),
-            ("csqtt://connect?v=2&host=1.2.3.4".into(), Core::Rovs)
-        );
-        // A caption in front of the link also selects RoVS.
-        let plain = "csqtt://connect?v=2&host=127.0.0.1&peer=46000&password=secret&hashes=h";
-        assert_eq!(normalize_for_core(&format!("rovs:{plain}"), Core::Csqtt), (plain.into(), Core::Rovs));
-
-        let (link, core) = normalize_for_core("rovs://connect?v=2&host=127.0.0.1&peer=46000&password=secret&hashes=h1+h2", Core::Csqtt);
-        let config = parse_for_core(&link, core).expect("RoVS profile parses");
-        assert_eq!(config.protocol, "RoVS");
-        assert_eq!(config.peer, "127.0.0.1:46000");
-    }
-
-    #[test]
-    fn rovs_link_is_parsed_without_explicit_protocol() {
-        let config = super::parse_link("rovs://connect?v=2&host=127.0.0.1&peer=46000&password=secret&hashes=h1+h2")
-            .expect("RoVS link parses");
-        assert_eq!(config.protocol, "RoVS");
-        assert_eq!(config.peer, "127.0.0.1:46000");
     }
 
     #[test]

@@ -4,8 +4,8 @@
 
 - Xcode 15+, iOS 16.7+
 - App Group `group.com.lalune`
-- Статические библиотеки ядра: `libcsqtt_ios_core.a`, `libcsqttr_ios_core.a`,
-  `librovs_ios_core.a` (кладутся в `Frontend/ios/Core/` шагом CI)
+- Статические библиотеки ядра: `libcsqtt_ios_core.a`, `libcsqttr_ios_core.a`
+  (кладутся в `Frontend/ios/Core/` шагом CI)
 
 Network Extension entitlement и таргет-расширение **не нужны**: системный VPN
 поднимает приложение incy, LaLune работает как локальный SOCKS5-прокси.
@@ -15,11 +15,10 @@ Network Extension entitlement и таргет-расширение **не нуж
 1. Скопировать все `Backend/iOS/*.swift` и `LaLuneCoreBridge.h` в target
    `Runner` (это делает шаг «Copy iOS backend sources» в `build-apple.yml`).
 2. `Runner-Bridging-Header.h` должен импортировать `LaLuneCoreBridge.h` —
-   иначе Swift не увидит `csqtt_run`/`csqttr_run_extended`/`rovs_run_extended`.
+   иначе Swift не увидит `csqtt_run`/`csqttr_run_extended`.
 3. `Backend.shared.attach(window:)` и `Backend.shared.run()` вызывать из
    `SceneDelegate`, после `makeKeyAndVisible()`.
-4. Линковать `-lcsqtt_ios_core -lcsqttr_ios_core -lrovs_ios_core` и
-   `AVFoundation`.
+4. Линковать `-lcsqtt_ios_core -lcsqttr_ios_core` и `AVFoundation`.
 
 ## Entitlements (Runner)
 

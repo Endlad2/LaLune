@@ -7,10 +7,6 @@ void main() {
       final csqttr = detectConfigInput('csqttr://abc');
       expect(csqttr?.protocol, 'CSQTTR');
       expect(csqttr?.payload, 'csqtt://abc');
-      // RoVS speaks the csqtt wire, so its link reaches the backends in csqtt form.
-      final rovs = detectConfigInput('rovs://connect?v=2&host=1.2.3.4');
-      expect(rovs?.protocol, 'RoVS');
-      expect(rovs?.payload, 'csqtt://connect?v=2&host=1.2.3.4');
       expect(detectConfigInput('tots://abc')?.protocol, 'ToTS');
       expect(detectConfigInput('csqtt://connect?v=2')?.protocol,
           'CSQTT 2.1.9');
@@ -27,10 +23,6 @@ void main() {
       final relay = detectConfigInput('csqttr:csqtt://connect?v=2&host=x');
       expect(relay?.protocol, 'CSQTTR');
       expect(relay?.payload, 'csqtt://connect?v=2&host=x');
-
-      final rovs = detectConfigInput('RoVS: rovs://connect?v=2&host=x');
-      expect(rovs?.protocol, 'RoVS');
-      expect(rovs?.payload, 'csqtt://connect?v=2&host=x');
     });
 
     test('detects HTTP and HTTPS subscriptions', () {

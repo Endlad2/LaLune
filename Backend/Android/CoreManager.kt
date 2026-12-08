@@ -53,8 +53,6 @@ class CoreManager(private val context: Context) {
         const val PROTO_CSQTT_219 = "CSQTT 2.1.9"
         const val PROTO_CSQTT_251 = "CSQTT 2.5.1"
         const val PROTO_CSQTTR = "CSQTTR"
-        /** RoVS — форк csqtt 2.5.3 с выбором провайдера (VK Calls / VK Workspace). */
-        const val PROTO_ROVS = "RoVS"
         const val PROTO_TOTS = "ToTS"
 
         /** WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS). */
@@ -70,10 +68,6 @@ class CoreManager(private val context: Context) {
             "https://raw.githubusercontent.com/Endlad2/csqttr-core/refs/heads/main/LATEST"
         const val CSQTTR_URL_TEMPLATE =
             "https://github.com/Endlad2/csqttr-core/releases/download/%s/%s"
-        const val LATEST_ROVS_URL =
-            "https://raw.githubusercontent.com/Endlad2/RoVS/refs/heads/main/LATEST"
-        const val ROVS_URL_TEMPLATE =
-            "https://github.com/Endlad2/RoVS/releases/download/%s/%s"
 
         const val CSQTT_URL_TEMPLATE =
             "https://github.com/Endlad2/csqtt-core/releases/download/%s/%s"
@@ -104,7 +98,6 @@ class CoreManager(private val context: Context) {
     private val latestCsqtt = File(appDir, "LATEST.Csqtt")
     private val latestCsqtt219 = File(appDir, "LATEST.CSQTT-2.1.9")
     private val latestCsqttr = File(appDir, "LATEST.CSQTTR")
-    private val latestRovs = File(appDir, "LATEST.ROVS")
     private val latestTots = File(appDir, "LATEST.ToTS")
     private val latestWdtt = File(appDir, "LATEST.WDTToR")
     private val latestMrtt = File(appDir, "LATEST.MRTT")
@@ -137,12 +130,6 @@ class CoreManager(private val context: Context) {
                 abi.contains("x86_64") -> "libcsqttr-android-x86_64.so"
                 else -> null
             }
-            PROTO_ROVS.uppercase() -> when {
-                abi.contains("arm64") -> "librovs-android-arm64-v8a.so"
-                abi.contains("armeabi-v7a") || abi.contains("arm") -> "librovs-android-armeabi-v7a.so"
-                abi.contains("x86_64") -> "librovs-android-x86_64.so"
-                else -> null
-            }
             PROTO_CSQTT.uppercase(), PROTO_CSQTT_251.uppercase() -> when {
                 abi.contains("arm64") -> "libclient-android-arm64-v8a.so"
                 abi.contains("arm") -> "libclient-android-armeabi-v7a.so"
@@ -164,17 +151,6 @@ class CoreManager(private val context: Context) {
             PROTO_CSQTTR.uppercase() -> {
                 // CSQTTR releases reuse the upstream client asset names, but are
                 // stored under a protocol-specific filename inside LaLune.
-                val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: return null
-                when {
-                    abi.contains("arm64") -> "libclient-android-arm64-v8a.so"
-                    abi.contains("armeabi-v7a") || abi.contains("arm") -> "libclient-android-armeabi-v7a.so"
-                    abi.contains("x86_64") -> "libclient-android-x86_64.so"
-                    else -> null
-                }
-            }
-            // RoVS публикует те же имена ассетов, что и csqtt (rust-client),
-            // но внутри LaLune ядро хранится под своим именем.
-            PROTO_ROVS.uppercase() -> {
                 val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: return null
                 when {
                     abi.contains("arm64") -> "libclient-android-arm64-v8a.so"
@@ -289,7 +265,6 @@ class CoreManager(private val context: Context) {
 
     private fun latestFileFor(protocol: String): File = when {
         protocol.equals(PROTO_CSQTTR, ignoreCase = true) -> latestCsqttr
-        protocol.equals(PROTO_ROVS, ignoreCase = true) -> latestRovs
         protocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> latestCsqtt219
         protocol.equals(PROTO_TOTS, ignoreCase = true) -> latestTots
         protocol.equals(PROTO_WDTT, ignoreCase = true) -> latestWdtt
@@ -304,7 +279,6 @@ class CoreManager(private val context: Context) {
         if (protocol.equals(PROTO_MRTT, ignoreCase = true)) return "latest"
         val baseUrl = when {
             protocol.equals(PROTO_CSQTTR, ignoreCase = true) -> LATEST_CSQTTR_URL
-            protocol.equals(PROTO_ROVS, ignoreCase = true) -> LATEST_ROVS_URL
             else -> LATEST_CSQTT_URL
         }
         for (level in 1..3) {
@@ -338,7 +312,6 @@ class CoreManager(private val context: Context) {
         return when {
             protocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> downloadCsqtt219()
             protocol.equals(PROTO_CSQTTR, ignoreCase = true) -> downloadCsqttr()
-            protocol.equals(PROTO_ROVS, ignoreCase = true) -> downloadRovs()
             protocol.equals(PROTO_TOTS, ignoreCase = true) -> downloadTots()
             protocol.equals(PROTO_WDTT, ignoreCase = true) -> downloadWdtt()
             protocol.equals(PROTO_MRTT, ignoreCase = true) -> downloadMrtt()
@@ -365,18 +338,6 @@ class CoreManager(private val context: Context) {
         Log.i(TAG, "[CORE] downloading CSQTTR $url")
         return downloadFrom(url, File(coreDir, localName)).also { ok ->
             if (ok) try { latestCsqttr.writeText(version) } catch (_: Exception) {}
-        }
-    }
-
-    /** Скачивает ядро RoVS (форк csqtt 2.5.3) из релизов Endlad2/RoVS. */
-    private fun downloadRovs(): Boolean {
-        val remoteName = getRemoteAssetName(PROTO_ROVS) ?: return false
-        val localName = getCoreName(PROTO_ROVS) ?: return false
-        val version = fetchLatestVersion(PROTO_ROVS) ?: return false
-        val url = String.format(ROVS_URL_TEMPLATE, version, remoteName)
-        Log.i(TAG, "[CORE] downloading RoVS $url")
-        return downloadFrom(url, File(coreDir, localName)).also { ok ->
-            if (ok) try { latestRovs.writeText(version) } catch (_: Exception) {}
         }
     }
 
@@ -595,12 +556,7 @@ class CoreManager(private val context: Context) {
             onLog("[CORE] starting: ${redactCoreArgs(finalArgs).joinToString(" ")}")
 
             val pb = ProcessBuilder(finalArgs)
-            if (protocol.equals(PROTO_CSQTTR, ignoreCase = true) ||
-                protocol.equals(PROTO_ROVS, ignoreCase = true)
-            ) {
-                // CSQTTR и RoVS дополнительно читают пароль подключения из
-                // окружения: так он не виден в /proc. Аргумент --password при
-                // этом остаётся — форк унаследовал CLI csqtt-клиента.
+            if (protocol.equals(PROTO_CSQTTR, ignoreCase = true)) {
                 pb.environment()["CSQTT_PASSWORD"] = password
             }
             if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
@@ -981,19 +937,10 @@ class CoreManager(private val context: Context) {
             .take(6)
 
         val isCsqttr = protocol.equals(PROTO_CSQTTR, ignoreCase = true)
-        val isRovs = protocol.equals(PROTO_ROVS, ignoreCase = true)
-        // RoVS — форк csqtt 2.5.3 (тот же rust-client), но провайдер
-        // авторизации выбирается флагом --provider. В режиме vkWorkspace ядро
-        // входит гостем VK Teams: ни хешей, ни токена ВК ему не нужно.
-        val rovsWorkspace = isRovs &&
-            settings.optString("authMode", "manual").equals("vkWorkspace", ignoreCase = true)
-        if (isCsqttr || isRovs || autoVk) {
+        if (isCsqttr || autoVk) {
             val hashMode = if (autoVk) "auto_js" else "manual"
-            val vkAuthMode = when {
-                autoVk -> "auto_js"
-                rovsWorkspace -> "vkcalls"
-                else -> settings.optString("vkAuthMode", "vkcalls").ifBlank { "vkcalls" }
-            }
+            val vkAuthMode = if (autoVk) "auto_js"
+                else settings.optString("vkAuthMode", "vkcalls").ifBlank { "vkcalls" }
             val args = mutableListOf(
                 corePath,
                 "--peer", peer,
@@ -1007,12 +954,6 @@ class CoreManager(private val context: Context) {
                 "--captcha-mode", captchaMode,
                 "--turn-transport", turnTransport,
             )
-            if (isRovs) {
-                // Для всех остальных режимов (manual/autoApi/autoVk/
-                // externalHashes) ядро RoVS работает как обычный CSQTT.
-                args.add("--provider")
-                args.add(if (rovsWorkspace) "vk_workspace" else "vk_calls")
-            }
             if (!isCsqttr) {
                 args.add("--password")
                 args.add(password)
@@ -1021,7 +962,7 @@ class CoreManager(private val context: Context) {
                     args.add(deviceId)
                 }
             }
-            if (!autoVk && !rovsWorkspace && clean.isNotEmpty()) {
+            if (!autoVk && clean.isNotEmpty()) {
                 args.add("--vk")
                 args.add(clean.joinToString(","))
             }
@@ -1032,7 +973,7 @@ class CoreManager(private val context: Context) {
             if (settings.optBoolean("allowHashRedistribution", false)) {
                 args.add("--allow-hash-redistribution")
             }
-            if (!autoVk && !rovsWorkspace && settings.optBoolean("validateVkHashes", false)) {
+            if (!autoVk && settings.optBoolean("validateVkHashes", false)) {
                 args.add("--validate-vk-hashes")
             }
             return args

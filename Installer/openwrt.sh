@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # openwrt.sh — установщик LaLune для OpenWRT (aarch64, x86_64, i386, mips/mipsel, arm).
-# Оба backend-бинарника уже содержат CSQTT, CSQTTR, RoVS и CSQTT 2.1.9.
+# Оба backend-бинарника уже содержат CSQTT, CSQTTR и CSQTT 2.1.9.
 
 set -e
 
@@ -232,7 +232,7 @@ if kill -0 "$new_pid" 2>/dev/null; then
     log "backend запущен (PID=$new_pid)"
     rm -f "$LUCI_APP_ARCHIVE"
     log "  api: http://0.0.0.0:1062/ping"
-    log "  cores: CSQTT / CSQTTR / RoVS / CSQTT 2.1.9 встроены в backend"
+    log "  cores: CSQTT / CSQTTR / CSQTT 2.1.9 встроены в backend"
 else
     warn "backend не запустился, смотри $BACKEND_LOG"
     rm -f "$BACKEND_PID"

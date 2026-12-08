@@ -85,7 +85,7 @@
 curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/install-macos.sh | bash
 ```
 
-1. Скачивает `LaLune-macOS.dmg` и совместимые бинарники CSQTT / CSQTTR / RoVS / ToTS.
+1. Скачивает `LaLune-macOS.dmg` и совместимые бинарники CSQTT / CSQTTR / ToTS.
 2. Только после завершения загрузок подключает DMG через `hdiutil`.
 3. Копирует `LaLune.app` в `/Applications`.
 4. Устанавливает ядра и версии в `~/.la-lune/`.

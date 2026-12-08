@@ -107,18 +107,15 @@ build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
 build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
     f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
-# ToTS, WDTToR и RoVS собираются из исходников тем же тулчейном, что и ядра CSQTT.
+# ToTS и WDTToR собираются из исходников тем же тулчейном, что и ядра CSQTT.
 source "$backend_dir/build-thirdparty-cores.sh"
 build_tots_core "$work/tots-openwrt"
 build_wdtt_core "$work/wdtt-core"
-build_rovs_core "$work/rovs-client"
-verify_mipsel "$work/rovs-client"
-check_core_startup "$work/rovs-client" qemu-mipsel 24Kc
 
 (
     cd "$work"
     zip -9 -X openwrt-cores.zip \
-        csqtt-client csqttr-client rovs-client csqtt-219 tots-openwrt wdtt-core
+        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core
     unzip -t openwrt-cores.zip
 )
 export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"
@@ -142,6 +139,6 @@ cp "$LALUNE_OPENWRT_CORES" output/lalune-openwrt-cores-ramips.zip
     verify_mipsel "$lean_binary"
     install -m 755 "$lean_binary" output/lalune-openwrt-backend-ramips-lean
 )
-for core in csqtt-client csqttr-client rovs-client csqtt-219 tots-openwrt wdtt-core; do
+for core in csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core; do
     install -m 755 "$work/$core" "output/$core-ramips"
 done

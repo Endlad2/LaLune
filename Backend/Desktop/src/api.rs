@@ -801,7 +801,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             ProtocolKind::Csqttr => Some("csqttr-macos-arm64"),
             // WDTToR и ToTS создают интерфейс сами и качаются как отдельные
             // ядра, поэтому рядом с исполняемым файлом их не ищем.
-            ProtocolKind::Rovs | ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt => None,
+            ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt => None,
         };
         filename
             .and_then(|name| std::env::current_exe().ok()?.parent().map(|p| p.join(name)))
@@ -893,15 +893,6 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                     return err(500, format!("download CSQTTR failed: {}", e));
                 }
             }
-            ProtocolKind::Rovs => {
-                let version = match core_manager::fetch_latest_rovs(&client, &state.events).await {
-                    Some(v) => v,
-                    None => return err(500, "cannot fetch RoVS LATEST"),
-                };
-                if let Err(e) = core_manager::download_rovs(&client, &version, &core_path, &state.events).await {
-                    return err(500, format!("download RoVS failed: {}", e));
-                }
-            }
             ProtocolKind::Tots => {
                 if let Err(e) = core_manager::download_tots(&client, &core_path, &state.events).await {
                     if core_path.is_file() {
@@ -950,7 +941,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
 
     let mut auto_api_call_ids: Vec<String> = Vec::new();
 
-    if matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Rovs)
+    if matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr)
         && settings.auth_mode == "externalHashes"
     {
         if settings.external_hashes_url.trim().is_empty() {
@@ -979,7 +970,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // их хеши в settings.vk_hashes — оттуда их берёт build_wdtt_args.
     let wdtt_auto_api = kind == ProtocolKind::Wdtt
         && settings.wdtt_vk_auth_mode == "autoApi";
-    if (matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Rovs)
+    if (matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr)
         && settings.auth_mode == "autoApi") || tots_auto_api || wdtt_auto_api
     {
         let token = match vk::read_token(&state.app_dir) {
@@ -1073,7 +1064,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         &state.events,
     );
     let desktop_socks5_mode = settings.desktop_socks5_mode
-        && matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Rovs);
+        && matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr);
     let share_socks5 = settings.share_vpn;
 
     // Every fresh core start gets a fresh core log. This is intentionally done
@@ -1208,7 +1199,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         &args,
         &state.logs_path,
         state.events.clone(),
-        matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Rovs | ProtocolKind::Tots | ProtocolKind::Mrtt),
+        matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Tots | ProtocolKind::Mrtt),
         stdin,
         env,
         wb_session.as_deref(),
@@ -1397,7 +1388,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             }
 
             let ready = match kind_for_watchdog {
-                ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Rovs => consecutive_active_ticks >= 3,
+                ProtocolKind::Csqtt | ProtocolKind::Csqttr => consecutive_active_ticks >= 3,
                 ProtocolKind::Tots => tots_ready && (cfg!(target_os = "windows")
                     || state2.vpn.workers.load(std::sync::atomic::Ordering::Acquire) > 0),
                 // WDTToR поднимает WireGuard и TUN сам; готовность приходит
@@ -1977,7 +1968,6 @@ fn latest_file_for(state: &AppState, protocol: &str) -> std::path::PathBuf {
         state.app_dir.join(match kind {
             ProtocolKind::Csqtt => "LATEST.Csqtt",
             ProtocolKind::Csqttr => "LATEST.Csqttr",
-            ProtocolKind::Rovs => "LATEST.ROVS",
             ProtocolKind::Tots => "LATEST.ToTS",
             ProtocolKind::Wdtt => "LATEST.WDTToR",
             ProtocolKind::Mrtt => "LATEST.MRTT",
@@ -2017,9 +2007,6 @@ async fn core_latest_p(
             ProtocolKind::Csqttr => {
                 core_manager::fetch_latest_csqttr(&client, &state.events).await
             }
-            ProtocolKind::Rovs => {
-                core_manager::fetch_latest_rovs(&client, &state.events).await
-            }
             ProtocolKind::Tots => Some(core_manager::TOTS_CORE_VERSION.to_string()),
             ProtocolKind::Wdtt => Some("latest".to_string()),
             ProtocolKind::Mrtt => Some(
@@ -2052,9 +2039,6 @@ async fn core_check_p(
                 .await
                 .unwrap_or_default(),
             ProtocolKind::Csqttr => core_manager::fetch_latest_csqttr(&client, &state.events)
-                .await
-                .unwrap_or_default(),
-            ProtocolKind::Rovs => core_manager::fetch_latest_rovs(&client, &state.events)
                 .await
                 .unwrap_or_default(),
             ProtocolKind::Tots => core_manager::TOTS_CORE_VERSION.to_string(),
@@ -2099,7 +2083,6 @@ async fn core_download_async_p(
             match kind {
                 ProtocolKind::Csqtt => state2.app_dir.join("LATEST.Csqtt"),
                 ProtocolKind::Csqttr => state2.app_dir.join("LATEST.Csqttr"),
-                ProtocolKind::Rovs => state2.app_dir.join("LATEST.ROVS"),
                 ProtocolKind::Tots => state2.app_dir.join("LATEST.ToTS"),
                 ProtocolKind::Wdtt => state2.app_dir.join("LATEST.WDTToR"),
                 ProtocolKind::Mrtt => state2.app_dir.join("LATEST.MRTT"),
@@ -2155,23 +2138,6 @@ async fn core_download_async_p(
                         }
                     },
                     None => state2.events.emit(Event::error("cannot fetch CSQTTR LATEST".to_string())),
-                }
-            }
-            ProtocolKind::Rovs => {
-                state2.events.emit(Event::progress("core_download", 20));
-                match core_manager::fetch_latest_rovs(&client, &state2.events).await {
-                    Some(version) => match core_manager::download_rovs(&client, &version, &dest, &state2.events).await {
-                        Ok(_) => {
-                            let _ = tokio::fs::write(&latest_file, &version).await;
-                            state2.events.emit(Event::progress("core_download", 100));
-                            state2.log(format!("[CORE] RoVS updated to {}", version));
-                        }
-                        Err(e) => {
-                            state2.log(format!("[CORE] RoVS download failed: {}", e));
-                            state2.events.emit(Event::error(e.to_string()));
-                        }
-                    },
-                    None => state2.events.emit(Event::error("cannot fetch RoVS LATEST".to_string())),
                 }
             }
             ProtocolKind::Tots => {
@@ -2280,18 +2246,6 @@ async fn core_download_sync_p(
                     Err(e) => Err(e),
                 },
                 None => Err(anyhow::anyhow!("cannot fetch CSQTTR LATEST")),
-            }
-        }
-        ProtocolKind::Rovs => {
-            match core_manager::fetch_latest_rovs(&client, &state.events).await {
-                Some(version) => match core_manager::download_rovs(&client, &version, &dest, &state.events).await {
-                    Ok(_) => {
-                        let _ = tokio::fs::write(&latest_file, &version).await;
-                        Ok(version)
-                    }
-                    Err(e) => Err(e),
-                },
-                None => Err(anyhow::anyhow!("cannot fetch RoVS LATEST")),
             }
         }
         ProtocolKind::Tots => {

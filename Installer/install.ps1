@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    LaLune installer для Windows (CSQTT + CSQTTR + RoVS + ToTS).
+    LaLune installer для Windows (CSQTT + CSQTTR + ToTS).
 #>
 
 [CmdletBinding()]
@@ -18,7 +18,6 @@ $ErrorActionPreference = 'Stop'
 $REPO_LALUNE   = 'Endlad2/LaLune'
 $REPO_CSQTT    = 'Endlad2/csqtt-core'
 $REPO_CSQTTR = 'Endlad2/csqttr-core'
-$REPO_ROVS   = 'Endlad2/RoVS'
 
 $URL_LALUNE_ZIP     = "https://github.com/$REPO_LALUNE/releases/latest/download/LaLune-Windows.zip"
 $URL_BACKEND_ZIP    = "https://github.com/$REPO_LALUNE/releases/latest/download/Backend-Windows.zip"
@@ -26,8 +25,6 @@ $URL_CSQTT_EXE      = "https://github.com/$REPO_CSQTT/releases/latest/download/c
 $URL_CSQTT_219_EXE  = "https://github.com/$REPO_CSQTT/releases/download/2026.09.17.17.36/client-windows-x86_64.exe"
 $URL_CSQTTR_EXE     = "https://github.com/$REPO_CSQTTR/releases/latest/download/client-windows-x86_64.exe"
 $URL_CSQTTR_LATEST  = "https://raw.githubusercontent.com/$REPO_CSQTTR/refs/heads/main/LATEST"
-$URL_ROVS_EXE       = "https://github.com/$REPO_ROVS/releases/latest/download/client-windows-x86_64.exe"
-$URL_ROVS_LATEST    = "https://raw.githubusercontent.com/$REPO_ROVS/refs/heads/main/LATEST"
 $URL_CSQTT_LATEST   = "https://raw.githubusercontent.com/$REPO_CSQTT/refs/heads/main/LATEST"
 $URL_ICON           = "https://raw.githubusercontent.com/$REPO_LALUNE/refs/heads/main/icon.ico"
 $URL_WINTUN_ZIP     = "https://endlad2.github.io/wintun.zip"
@@ -200,7 +197,7 @@ function Main {
     Write-Host ''
     Write-Host '========================================' -ForegroundColor Green
     Write-Host '     LaLune Installer (Windows)        ' -ForegroundColor Green
-    Write-Host '     CSQTT + CSQTTR + RoVS + ToTS     ' -ForegroundColor Green
+    Write-Host '     CSQTT + CSQTTR + ToTS           ' -ForegroundColor Green
     Write-Host '========================================' -ForegroundColor Green
     Write-Host ''
 
@@ -217,8 +214,6 @@ function Main {
     $csqtt219Latest  = Join-Path $TEMP_DIR 'LATEST.CSQTT-2.1.9'
     $csqttrExe       = Join-Path $TEMP_DIR 'csqttr-windows-x86_64.exe'
     $csqttrLatest    = Join-Path $TEMP_DIR 'LATEST.CSQTTR'
-    $rovsExe         = Join-Path $TEMP_DIR 'rovs-core.exe'
-    $rovsLatest      = Join-Path $TEMP_DIR 'LATEST.ROVS'
     $csqttLatest     = Join-Path $TEMP_DIR 'LATEST.Csqtt'
     $iconFile        = Join-Path $TEMP_DIR 'icon.ico'
     $wintunZip       = Join-Path $TEMP_DIR 'wintun.zip'
@@ -239,14 +234,6 @@ function Main {
         }
         if (-not (Test-Path -LiteralPath $totsZip)) {
             Download-File -Url $URL_TOTS_ZIP -Dest $totsZip
-        }
-        if (-not (Test-Path -LiteralPath $rovsExe)) {
-            try {
-                Download-File -Url $URL_ROVS_EXE -Dest $rovsExe
-                Download-File -Url $URL_ROVS_LATEST -Dest $rovsLatest
-            } catch {
-                Write-Warn "RoVS core недоступен; установка продолжится без него: $($_.Exception.Message)"
-            }
         }
         if (-not (Test-Path -LiteralPath $mrttExe)) {
             Download-File -Url $URL_MRTT_EXE -Dest $mrttExe
@@ -270,13 +257,6 @@ function Main {
         Set-Content -LiteralPath $csqtt219Latest -Value '2026.09.17.17.36' -NoNewline -Encoding ascii
         Download-File -Url $URL_CSQTTR_EXE -Dest $csqttrExe
         Download-File -Url $URL_CSQTTR_LATEST -Dest $csqttrLatest
-        try {
-            Download-File -Url $URL_ROVS_EXE -Dest $rovsExe
-            Download-File -Url $URL_ROVS_LATEST -Dest $rovsLatest
-        } catch {
-            Remove-Item -LiteralPath $rovsExe, $rovsLatest -Force -ErrorAction SilentlyContinue
-            Write-Warn 'RoVS core недоступен; установка продолжится без него'
-        }
         Download-File -Url $URL_CSQTT_LATEST  -Dest $csqttLatest
         Download-File -Url $URL_ICON          -Dest $iconFile
         Download-File -Url $URL_WINTUN_ZIP    -Dest $wintunZip
@@ -319,17 +299,6 @@ function Main {
 
     # CSQTTR core
     Copy-Item -LiteralPath $csqttrExe -Destination (Join-Path $APPDATA_DIR 'csqttr-core.exe') -Force
-
-    # RoVS core (best-effort: без него остальные протоколы работают)
-    if (Test-Path -LiteralPath $rovsExe) {
-        Write-Step 'Кладу RoVS core'
-        Copy-Item -LiteralPath $rovsExe -Destination (Join-Path $APPDATA_DIR 'rovs-core.exe') -Force
-        if (Test-Path -LiteralPath $rovsLatest) {
-            Copy-Item -LiteralPath $rovsLatest -Destination (Join-Path $APPDATA_DIR 'LATEST.ROVS') -Force
-        }
-    } else {
-        Write-Warn 'RoVS core не установлен (нет ассета релиза)'
-    }
 
     # ToTS client
     Write-Step 'Кладу ToTS client'

@@ -21,10 +21,6 @@ class Settings {
   final String obfs;
   final String fingerprint;
   final String clientIds;
-  /// Как ядро получает авторизацию: `manual`, `autoApi`, `autoVk`,
-  /// `externalHashes` или `vkWorkspace` (гостевые TURN-креды VK Teams для ядра
-  /// RoVS: хеши звонков и VK-токен не нужны). Значение уходит в бэкенды как
-  /// есть, поэтому список допустимых режимов проверяют они.
   final String authMode;
   final String externalHashesUrl;
   final String turnTransport;

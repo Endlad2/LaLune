@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# ARM64 OpenWRT build. Builds CSQTT, CSQTTR, RoVS and pinned CSQTT 2.1.9 from
+# ARM64 OpenWRT build. Builds CSQTT, CSQTTR and pinned CSQTT 2.1.9 from
 # source, packs them into one ZIP and embeds that ZIP in the backend binary.
 
 set -euo pipefail
@@ -114,21 +114,16 @@ build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
 build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
     f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
-# ToTS, WDTToR и RoVS собираются из исходников тем же тулчейном, что и ядра CSQTT:
+# ToTS и WDTToR собираются из исходников тем же тулчейном, что и ядра CSQTT:
 # так на роутер попадают ядра, собранные именно под этот ABI.
 source "$backend_dir/build-thirdparty-cores.sh"
 build_tots_core "$work/tots-openwrt"
 build_wdtt_core "$work/wdtt-core"
-build_rovs_core "$work/rovs-client"
-verify_aarch64 "$work/rovs-client"
-if command -v qemu-aarch64 >/dev/null 2>&1; then
-    check_core_startup "$work/rovs-client" qemu-aarch64 ""
-fi
 
 (
     cd "$work"
     zip -9 -X openwrt-cores.zip \
-        csqtt-client csqttr-client rovs-client csqtt-219 tots-openwrt wdtt-core
+        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core
     unzip -t openwrt-cores.zip
 )
 export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"
@@ -136,7 +131,7 @@ export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"
 # Backend uses the same OpenWRT SDK linker and embeds openwrt-cores.zip.
 export CARGO_TARGET_DIR="$cache/target-backend-aarch64"
 cd "$backend_dir"
-log "Собираю backend со встроенными CSQTT/CSQTTR/RoVS/CSQTT 2.1.9"
+log "Собираю backend со встроенными CSQTT/CSQTTR/CSQTT 2.1.9"
 cargo build --locked --release --target "$rust_target" --bin lalune-openwrt-backend
 binary="$CARGO_TARGET_DIR/$rust_target/release/lalune-openwrt-backend"
 verify_aarch64 "$binary"

@@ -24,7 +24,6 @@ const _protocols = <String>[
   'CSQTT 2.1.9',
   'CSQTT 2.5.1',
   'CSQTTR',
-  'RoVS',
   'ToTS',
   'WDTToR',
   'MRTT',
@@ -48,8 +47,6 @@ String _placeholderFor(String protocol) {
       return 'wdtt://host:56000:56001:9000:пароль:хеш1,хеш2';
     case 'MRTT':
       return 'mrtt://<base64url>';
-    case 'RoVS':
-      return 'rovs://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2';
     default:
       return 'csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2';
   }
