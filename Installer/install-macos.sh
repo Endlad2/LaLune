@@ -5,6 +5,11 @@
 set -euo pipefail
 
 URL_DMG="https://github.com/Endlad2/LaLune/releases/latest/download/LaLune-macOS.dmg"
+# RoVS (Endlad2/RoVS) публикует ядро отдельным релизом: в старых DMG его нет,
+# поэтому установщик докачивает его best-effort в каталог данных бэкенда.
+REPO_ROVS="Endlad2/RoVS"
+URL_ROVS_CORE="https://github.com/${REPO_ROVS}/releases/latest/download/client-macos-x86_64"
+URL_ROVS_LATEST="https://raw.githubusercontent.com/${REPO_ROVS}/refs/heads/main/LATEST"
 APP_DEST="/Applications/LaLune.app"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lalune-macos.XXXXXX")"
 MOUNT_POINT="$TMP_DIR/mounted-dmg"
@@ -38,9 +43,38 @@ for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
 done
 codesign --verify --deep --strict "$APP_SOURCE" || fail "Ошибка проверки подписи приложения."
 
+# RoVS: ядро берётся из DMG, если оно там есть; иначе качаем в ~/.la-lune,
+# откуда его читает бэкенд. Любая ошибка здесь не должна ломать установку.
+install_rovs_core() {
+  local data_dir="${HOME}/.la-lune"
+  if [ -s "$CORES/rovs-core" ]; then
+    printf '[+] RoVS core уже в DMG\n'
+    return 0
+  fi
+  mkdir -p "$data_dir" || return 0
+  printf '[*] Докачиваю RoVS core...\n'
+  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 30 --max-time 600 \
+      -o "$data_dir/rovs-core.part" "$URL_ROVS_CORE"; then
+    mv -f "$data_dir/rovs-core.part" "$data_dir/rovs-core"
+    chmod +x "$data_dir/rovs-core"
+    if curl -fL --retry 2 --retry-delay 2 --connect-timeout 30 --max-time 60 \
+        -o "$data_dir/LATEST.ROVS.part" "$URL_ROVS_LATEST"; then
+      mv -f "$data_dir/LATEST.ROVS.part" "$data_dir/LATEST.ROVS"
+    else
+      rm -f "$data_dir/LATEST.ROVS.part"
+    fi
+    printf '[+] RoVS core установлен: %s\n' "$data_dir/rovs-core"
+  else
+    rm -f "$data_dir/rovs-core.part"
+    printf '[!] RoVS core недоступен; установка продолжится без него.\n' >&2
+  fi
+  return 0
+}
+
 sudo -v
 sudo rm -rf "$APP_DEST"
 sudo ditto "$APP_SOURCE" "$APP_DEST"
+install_rovs_core
 printf '[+] LaLune установлен: %s\n' "$APP_DEST"
 printf 'Ядра уже в приложении и будут доступны после первого запуска бэкенда.\n'
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then

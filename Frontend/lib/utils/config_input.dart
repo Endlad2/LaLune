@@ -32,6 +32,7 @@ DetectedConfigInput? detectConfigInput(String raw) {
 
   final lower = input.toLowerCase();
   const schemes = <String>[
+    'rovs://',
     'csqttr://',
     'csqtt://',
     'tots://',
@@ -61,6 +62,9 @@ DetectedConfigInput? detectConfigInput(String raw) {
 
   String protocol;
   switch (label) {
+    case 'rovs':
+      protocol = 'RoVS';
+      break;
     case 'csqttr':
     case 'csqttr 2.5.2':
       protocol = 'CSQTTR';
@@ -83,7 +87,9 @@ DetectedConfigInput? detectConfigInput(String raw) {
       protocol = 'MRTT';
       break;
     default:
-      if (scheme == 'csqttr://') {
+      if (scheme == 'rovs://') {
+        protocol = 'RoVS';
+      } else if (scheme == 'csqttr://') {
         protocol = 'CSQTTR';
       } else if (scheme == 'tots://' || scheme == r'tots\://') {
         protocol = 'ToTS';
@@ -102,6 +108,9 @@ DetectedConfigInput? detectConfigInput(String raw) {
   }
 
   final payload = switch (scheme) {
+    // RoVS speaks the csqtt wire, so its link is handed to the backends in the
+    // csqtt form they already parse; only the protocol id picks the RoVS core.
+    'rovs://' => 'csqtt://${uri.substring(scheme.length)}',
     'csqttr://' => 'csqtt://${uri.substring(scheme.length)}',
     r'tots\://' => 'tots://${uri.substring(scheme.length)}',
     _ => uri,

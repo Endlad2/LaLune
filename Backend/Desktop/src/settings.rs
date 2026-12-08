@@ -250,7 +250,9 @@ impl Settings {
             self.mrtt_go_dns = "yandex".into();
         }
 
-        if !matches!(self.auth_mode.as_str(), "manual" | "autoApi" | "autoVk" | "externalHashes") { self.auth_mode = "manual".into(); }
+        // vkWorkspace — гостевая авторизация VK Teams для ядра RoVS: токен и
+        // хеши звонков не используются.
+        if !matches!(self.auth_mode.as_str(), "manual" | "autoApi" | "autoVk" | "externalHashes" | "vkWorkspace") { self.auth_mode = "manual".into(); }
         self.external_hashes_url = self.external_hashes_url.trim().to_string();
         if self.turn_transport.is_empty() { self.turn_transport = "udp".into(); }
         if self.obfs.is_empty() { self.obfs = "video".into(); }

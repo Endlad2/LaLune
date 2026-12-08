@@ -56,7 +56,7 @@ return view.extend({
         const workerText = E('span', {}, '—');
         const profileSelect = E('select', { 'class': 'cbi-input-select' });
         const nameInput = E('input', { 'class': 'cbi-input-text', type: 'text', placeholder: _('Profile name') });
-        const linkInput = E('textarea', { 'class': 'cbi-input-textarea', rows: '3', placeholder: _('Paste a CSQTT / CSQTTR profile link') });
+        const linkInput = E('textarea', { 'class': 'cbi-input-textarea', rows: '3', placeholder: _('Paste a CSQTT / CSQTTR / RoVS profile link') });
         const logBox = E('pre', { 'class': 'cbi-input-text', style: 'max-height: 22rem; overflow:auto; white-space:pre-wrap' }, _('Press “Refresh logs” to load recent messages.'));
         const messageBox = E('p', { 'class': 'alert-message', hidden: true }, '');
 

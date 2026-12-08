@@ -121,6 +121,7 @@ macos-latest
 ├── copy Assets/ → Frontend/assets/
 ├── flutter pub get
 ├── download libcsqtt_ios_core.a → Frontend/ios/Core/
+├── download libcsqttr_ios_core.a / librovs_ios_core.a → Frontend/ios/Core/
 ├── xcodegen generate (Runner.xcodeproj)
 ├── patch objectVersion 77 → 56
 ├── xcodebuild build -sdk iphoneos -destination generic/platform=iOS (unsigned)

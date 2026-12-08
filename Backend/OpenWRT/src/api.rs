@@ -316,7 +316,10 @@ async fn settings_for_proto(Path(proto): Path<String>) -> impl IntoResponse {
             "allowHashRedistribution",
             "shareVpn", "showCoreLogs", "enableSmartTunnel"
         ],
-        "linkPlaceholder": "csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2",
+        "linkPlaceholder": match core {
+            Core::Rovs => "rovs://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2",
+            _ => "csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2",
+        },
     })).into_response()
 }
 
@@ -586,7 +589,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
         _ => settings.auth_mode == "autoApi",
     };
     let mut token = if wants_auto_api
-        || (matches!(kind, Core::Csqtt | Core::Csqttr | Core::Legacy) && settings.auth_mode == "autoVk")
+        || (matches!(kind, Core::Csqtt | Core::Csqttr | Core::Rovs | Core::Legacy) && settings.auth_mode == "autoVk")
     {
         match vk::read_token(&state.app_dir) {
             Some(token) => Some(token),
@@ -617,7 +620,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     }
 
     let mut runtime_config = config.clone();
-    if matches!(kind, Core::Csqtt | Core::Csqttr | Core::Legacy) && settings.auth_mode == "externalHashes" {
+    if matches!(kind, Core::Csqtt | Core::Csqttr | Core::Rovs | Core::Legacy) && settings.auth_mode == "externalHashes" {
         if settings.external_hashes_url.trim().is_empty() {
             return err(400, "external hashes URL is empty");
         }

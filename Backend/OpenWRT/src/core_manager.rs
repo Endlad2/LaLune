@@ -35,7 +35,7 @@ pub fn core_asset_name() -> &'static str {
     "client-linux-arm64"
 }
 
-/// Release-сборки ARM64 и ramips содержат одинаковые три встроенных ядра.
+/// Release-сборки ARM64 и ramips содержат одинаковый набор встроенных ядер.
 pub fn supported_protocols() -> Vec<serde_json::Value> {
     use crate::bundled_cores::{available, Core};
     let bundled = available();
@@ -52,11 +52,13 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             },
             "repo": match core {
                 Core::Csqttr => "Endlad2/csqttr-core",
+                Core::Rovs => "Endlad2/RoVS",
                 Core::Wdtt => "Endlad2/wdtt-rslib",
                 _ => "Endlad2/csqtt-core",
             },
             "realtime": true,
             "description": match core {
+                Core::Rovs => "Ядро RoVS: VK Calls и VK Workspace",
                 Core::Wdtt => "WireGuard поверх TURN/DTLS, совместим с сервером WDTT",
                 _ => "VK Calls, TURN и WRAP",
             },
@@ -483,9 +485,15 @@ pub fn build_args(
         settings.auth_mode.clone()
     };
     let is_auto_vk = auth_mode == "autoVk";
+    // RoVS — единственное ядро с выбором провайдера кредов: VK Teams guest
+    // flow (vk_workspace) не использует VK-хеши и VK-токен.
+    let is_rovs = kind == Core::Rovs;
+    let is_workspace = is_rovs && auth_mode == "vkWorkspace";
 
     let hash_mode = if is_auto_vk { "auto_js" } else { "manual" };
-    let vk_auth_mode = if is_auto_vk {
+    let vk_auth_mode = if is_workspace {
+        "workspace"
+    } else if is_auto_vk {
         "auto_js"
     } else if settings.vk_auth_mode.is_empty() {
         "vkcalls"
@@ -506,12 +514,17 @@ pub fn build_args(
         "--turn-transport".into(), settings.turn_transport.clone(),
     ];
 
+    if is_rovs {
+        args.push("--provider".into());
+        args.push(if is_workspace { "vk_workspace" } else { "vk_calls" }.into());
+    }
+
     if !kind.password_env() {
         args.push("--password".into());
         args.push(config.password.clone());
     }
 
-    if !is_auto_vk {
+    if !is_auto_vk && !is_workspace {
         args.push("--vk".into());
         args.push(hashes);
     }
@@ -906,6 +919,34 @@ mod tests {
         }
         assert!(args.windows(2).any(|pair| pair[0] == "--vk-hash-mode" && pair[1] == "auto_js"));
         assert!(crate::bundled_cores::Core::Csqttr.password_env());
+    }
+
+    #[test]
+    fn rovs_selects_provider_and_omits_vk_in_workspace_mode() {
+        let config = crate::config::ConfigItem {
+            protocol: "RoVS".into(),
+            password: "fixture-password".into(),
+            hashes: "h1,h2".into(),
+            ..Default::default()
+        };
+        let workspace = crate::settings::Settings {
+            auth_mode: "vkWorkspace".into(),
+            ..Default::default()
+        };
+        let args = build_args(&config, &workspace, 52230, effective_workers(&workspace));
+        assert!(args.windows(2).any(|pair| pair[0] == "--provider" && pair[1] == "vk_workspace"));
+        assert!(args.windows(2).any(|pair| pair[0] == "--vk-auth-mode" && pair[1] == "workspace"));
+        assert!(!args.iter().any(|arg| arg == "--vk"));
+        // RoVS получает пароль флагом (без env-переменной CSQTT_PASSWORD).
+        assert!(args.windows(2).any(|pair| pair[0] == "--password" && pair[1] == "fixture-password"));
+
+        let manual = crate::settings::Settings {
+            auth_mode: "manual".into(),
+            ..Default::default()
+        };
+        let args = build_args(&config, &manual, 52230, effective_workers(&manual));
+        assert!(args.windows(2).any(|pair| pair[0] == "--provider" && pair[1] == "vk_calls"));
+        assert!(args.windows(2).any(|pair| pair[0] == "--vk" && pair[1] == "h1,h2"));
     }
 
     #[test]

@@ -32,6 +32,11 @@ class ConfigItem {
 
   /// MRTT — туннель через TURN-серверы звонков VK и MAX (mrtt://, mrttsub://).
   bool get isMrtt => protocol.toUpperCase() == 'MRTT';
+
+  /// RoVS — форк CSQTT из Endlad2/RoVS: свой сервер и своё ядро, тот же провод
+  /// (CSQTT-WIRE-3). Отдельный протокол нужен, чтобы выбрать ядро RoVS и
+  /// провайдера кредов (--provider=vk_workspace / vk_calls).
+  bool get isRovs => protocol.toUpperCase() == 'ROVS';
   bool get isCsqtt219 => protocol.toUpperCase() == 'CSQTT 2.1.9';
   bool get isCsqtt251 =>
       protocol.toUpperCase() == 'CSQTT 2.5.1' ||

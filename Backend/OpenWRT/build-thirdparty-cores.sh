@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Сборка ядер ToTS и WDTToR из исходников для OpenWRT.
+# Сборка ядер ToTS, WDTToR и RoVS из исходников для OpenWRT.
 #
 # Скрипт подключается через `source` из build.sh (aarch64), build-ramips.sh
 # (mipsel) и build-multiarch.sh (zig). Он не настраивает тулчейн сам: вызывающий
@@ -13,6 +13,8 @@
 #   source "$backend_dir/build-thirdparty-cores.sh"
 #   build_tots_core "$work/tots-openwrt"
 #   build_wdtt_core "$work/wdtt-core"
+#   build_rovs_core "$work/rovs-client"
+#   check_core_startup "$work/rovs-client" [qemu] [qemu-cpu]
 
 # Ревизии закреплены так же, как у CSQTT-ядер: сборка должна быть
 # воспроизводимой, а не «что сейчас в main».
@@ -23,6 +25,12 @@ TOTS_SHA256=${LALUNE_TOTS_SHA256:-62dc446c4c04408268be963cbfefe2de83770b05738e2f
 WDTT_REPO=Endlad2/wdtt-rslib
 WDTT_COMMIT=${LALUNE_WDTT_COMMIT:-71dc0da}
 WDTT_SHA256=${LALUNE_WDTT_SHA256:-09d2c62745a5a1d9c347b41d65f54f1909c581695af5396c7c55029970c65ed5}
+
+# RoVS — форк CSQTT 2.5.3. Публичных релизов/закреплённых коммитов пока нет,
+# поэтому берём main; при необходимости ревизию можно закрепить через
+# LALUNE_ROVS_REF=<tag|commit>.
+ROVS_REPO=Endlad2/RoVS
+ROVS_REF=${LALUNE_ROVS_REF:-main}
 
 # kolibri-net (зависимость провайдера MAX) использует AtomicI64, которого нет
 # на MIPS32/armv5. Патчим исходник до сборки, как это делается для CSQTT.
@@ -169,4 +177,58 @@ build_wdtt_core() {
         install -m 755 "$CARGO_TARGET_DIR/${rust_target}/release/wdtt-rslib" "$dest"
     )
     log_cores "WDTToR core built: $dest"
+}
+
+# Собирает RoVS (Endlad2/RoVS, rust-client) и кладёт бинарник rovs-client в $1.
+build_rovs_core() {
+    local dest=$1
+    local src
+    src=$(fetch_source "$ROVS_REPO" "$ROVS_REF" "" "$work/rovs-src")
+    log_cores "RoVS source: $ROVS_REPO@$ROVS_REF"
+
+    # На целях без нативных 64-битных атомиков (mipsel/mips/armv5) RoVS, как и
+    # CSQTTR, переводится на portable-atomic.
+    if rovs_needs_portable_atomics; then
+        log_cores "patching RoVS atomics for $rust_target"
+        python3 "$backend_dir/ramips-core-portability.py" "$src/rust-client" rovs-client
+    fi
+    python3 "$backend_dir/musl-core-portability.py" "$src/rust-client" rovs-client
+
+    (
+        cd "$src/rust-client"
+        export CARGO_TARGET_DIR="$cache/target-cores-${abi:-aarch64}/rovs-$ROVS_REF"
+        cores_cargo_build --bin client
+        install -m 755 "$CARGO_TARGET_DIR/${rust_target}/release/client" "$dest"
+    )
+    log_cores "RoVS core built: $dest"
+}
+
+# Ядра без нативных 64-битных атомиков: MIPS32 (mips/mipsel) и armv5.
+rovs_needs_portable_atomics() {
+    case "${rust_target:-}" in
+        mips-*|mipsel-*|armv5te-*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Проверяет, что ядро запускается и печатает сообщение с -peer.
+# $1 binary, $2 qemu (пусто = запуск нативно), $3 qemu cpu (пусто = без -cpu).
+check_core_startup() {
+    local binary=$1 qemu=${2:-} qemu_cpu=${3:-}
+    local status=0 out
+    if [ -n "$qemu" ]; then
+        if [ -n "$qemu_cpu" ]; then
+            out=$(timeout 60 "$qemu" -cpu "$qemu_cpu" "$binary" 2>&1) || status=$?
+        else
+            out=$(timeout 60 "$qemu" "$binary" 2>&1) || status=$?
+        fi
+    else
+        out=$(timeout 60 "$binary" 2>&1) || status=$?
+    fi
+    if [ "$status" -ne 1 ] || ! grep -Fq -- '-peer' <<< "$out"; then
+        printf '[openwrt-cores][ERROR] core startup check failed: %s (status %s)\n%s\n' \
+            "$binary" "$status" "$out" >&2
+        exit 1
+    fi
+    log_cores "core startup check OK: $binary"
 }

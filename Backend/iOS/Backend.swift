@@ -259,7 +259,7 @@ public final class Backend {
                 return (200, json(["path": CoreManager.shared.corePath() ?? ""]))
             case ("GET", "/core/protocols"):
                 return (200, """
-                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"}]
+                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Ядро RoVS","coreAsset":"embedded"}]
                 """)
             case ("DELETE", "/core"):
                 if let p = CoreManager.shared.corePath() {
@@ -447,6 +447,12 @@ public final class Backend {
         }
         if let aw = copy["autoApiWorkers"] as? Int {
             copy["autoApiWorkers"] = min(max(aw, MIN_AUTO_API_WORKERS), MAX_AUTO_API_WORKERS)
+        }
+        // iOS хранит authMode как есть, но неизвестные значения трактуются
+        // как manual. vkWorkspace — режим RoVS (VK Teams guest flow).
+        if let mode = copy["authMode"] as? String,
+           !["manual", "autoApi", "autoVk", "externalHashes", "vkWorkspace"].contains(mode) {
+            copy["authMode"] = "manual"
         }
         if let data = try? JSONSerialization.data(withJSONObject: copy, options: .prettyPrinted) {
             try? data.write(to: settingsURL)
@@ -671,11 +677,17 @@ public final class Backend {
         var out: [String: Any] = [
             "protocol": protocolName, "peer": "", "password": "", "hashes": "", "name": ""
         ]
-        guard link.lowercased().hasPrefix("csqtt://") else {
+        let lower = link.lowercased()
+        let scheme: String
+        if lower.hasPrefix("rovs://") {
+            scheme = "rovs://"
+        } else if lower.hasPrefix("csqtt://") {
+            scheme = "csqtt://"
+        } else {
             out["peer"] = link
             return out
         }
-        let rest = String(link.dropFirst("csqtt://".count))
+        let rest = String(link.dropFirst(scheme.count))
         if rest.hasPrefix("connect?") {
             let query = String(rest.dropFirst("connect?".count))
             var host = "", port = "", password = "", hashes = ""
@@ -781,14 +793,19 @@ public final class Backend {
         return .success((config, (config["id"] as? NSNumber)?.int64Value ?? 0))
     }
 
-    /// The iOS core only understands plaintext `csqtt://`/`csqttr://` links.
+    /// The iOS core understands plaintext `csqtt://`, `csqttr://` and
+    /// `rovs://` links; RoVS-style prefixes are normalized to csqtt for the
+    /// core, while the protocol id still selects the RoVS core.
     private func parseLinkForTunnel(_ link: String, protocol name: String?) -> [String: Any]? {
         let lower = link.lowercased()
+        let isRovs = lower.hasPrefix("rovs://connect?")
         let isCsqttr = lower.hasPrefix("csqttr://connect?")
-        guard isCsqttr || lower.hasPrefix("csqtt://connect?") else { return nil }
-        let prefix = isCsqttr ? "csqttr://connect?" : "csqtt://connect?"
+        guard isRovs || isCsqttr || lower.hasPrefix("csqtt://connect?") else { return nil }
+        let prefix = isRovs ? "rovs://connect?"
+            : (isCsqttr ? "csqttr://connect?" : "csqtt://connect?")
+        let fallbackProtocol = isRovs ? "RoVS" : (isCsqttr ? "CSQTTR" : "CSQTT")
         let parsed = parseLink("csqtt://connect?" + link.dropFirst(prefix.count),
-                               protocol: name ?? (isCsqttr ? "CSQTTR" : "CSQTT"))
+                               protocol: name ?? fallbackProtocol)
         guard let peer = parsed["peer"] as? String,
               let separator = peer.lastIndex(of: ":"), separator != peer.startIndex,
               let port = UInt16(peer[peer.index(after: separator)...]), port > 0 else {

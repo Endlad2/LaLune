@@ -9,7 +9,7 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 PANEL = Path(__file__).resolve().parents[1] / "src" / "panel"
-PROTOCOLS = ["CSQTT", "CSQTTR", "CSQTT 2.1.9"]
+PROTOCOLS = ["CSQTT", "CSQTTR", "RoVS", "CSQTT 2.1.9"]
 PROFILE = {"id": 7, "name": "<img src=x>", "peer": "example.test:7000", "protocol": "CSQTTR 2.5.2"}
 
 

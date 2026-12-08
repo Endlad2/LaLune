@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Ядра CSQTT / CSQTTR / ToTS. Трёхуровневый fallback (direct / proxy-browserUA / proxy-curlUA).
+// Ядра CSQTT / CSQTTR / RoVS / ToTS. Трёхуровневый fallback (direct / proxy-browserUA / proxy-curlUA).
 //
 // stdout/stderr читаются построчно, эмитятся с префиксом [CORE]
 // и параллельно пишутся в logs.log (для watchdog'а).
@@ -70,6 +70,46 @@ pub fn csqttr_local_filename() -> &'static str {
     { "csqttr-core.exe" }
     #[cfg(not(target_os = "windows"))]
     { "csqttr-core" }
+}
+
+// ============================================================
+//  RoVS: форк csqtt 2.5.3 (VK Calls / VK Workspace)
+// ============================================================
+
+/// RoVS публикуется в релизах Endlad2/RoVS под теми же именами ассетов,
+/// что и csqtt: тег релиза — таймстемп, актуальный лежит в LATEST.
+pub const LATEST_ROVS_URL: &str =
+    "https://raw.githubusercontent.com/Endlad2/RoVS/refs/heads/main/LATEST";
+pub const ROVS_URL_TEMPLATE: &str =
+    "https://github.com/Endlad2/RoVS/releases/download/{VER}/{FILE}";
+
+pub fn rovs_asset_name() -> &'static str {
+    csqtt_asset_name()
+}
+
+pub fn rovs_local_filename() -> &'static str {
+    #[cfg(target_os = "windows")]
+    { "rovs-core.exe" }
+    #[cfg(not(target_os = "windows"))]
+    { "rovs-core" }
+}
+
+/// Скачивает LATEST (тег релиза) ядра RoVS.
+pub async fn fetch_latest_rovs(client: &reqwest::Client, events: &EventBus) -> Option<String> {
+    fetch_latest_generic(client, events, LATEST_ROVS_URL).await
+}
+
+/// Скачивает и кладёт ядро RoVS для текущей платформы.
+pub async fn download_rovs(
+    client: &reqwest::Client,
+    version: &str,
+    dest: &Path,
+    events: &EventBus,
+) -> Result<()> {
+    let url = ROVS_URL_TEMPLATE
+        .replace("{VER}", version)
+        .replace("{FILE}", rovs_asset_name());
+    download_binary(client, &url, dest, events).await
 }
 
 // ============================================================

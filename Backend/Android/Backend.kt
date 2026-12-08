@@ -735,6 +735,14 @@ class Backend(private val context: Context) {
             put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_CSQTTR) ?: "")
         })
         put(JSONObject().apply {
+            put("id", CoreManager.PROTO_ROVS)
+            put("displayName", "RoVS")
+            put("repo", "Endlad2/RoVS")
+            put("realtime", true)
+            put("description", "RoVS: CSQTT 2.5.3 fork with VK Calls / VK Workspace providers")
+            put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_ROVS) ?: "")
+        })
+        put(JSONObject().apply {
             put("id", PROTO_TOTS)
             put("displayName", "ToTS")
             put("repo", "Endlad2/ToTS")
@@ -843,13 +851,15 @@ class Backend(private val context: Context) {
             upper == PROTO_CSQTT.uppercase() ||
             upper == PROTO_CSQTT_219.uppercase() ||
             upper == PROTO_CSQTT_251.uppercase() ||
-            upper == CoreManager.PROTO_CSQTTR.uppercase()
+            upper == CoreManager.PROTO_CSQTTR.uppercase() ||
+            upper == CoreManager.PROTO_ROVS.uppercase()
         ) {
             JSONObject().apply {
                 put("protocol", when {
                     upper == PROTO_CSQTT_219.uppercase() -> PROTO_CSQTT_219
                     upper == PROTO_CSQTT_251.uppercase() -> PROTO_CSQTT_251
                     upper == CoreManager.PROTO_CSQTTR.uppercase() -> CoreManager.PROTO_CSQTTR
+                    upper == CoreManager.PROTO_ROVS.uppercase() -> CoreManager.PROTO_ROVS
                     else -> PROTO_CSQTT
                 })
                 val keys = JSONArray(listOf(
@@ -862,7 +872,11 @@ class Backend(private val context: Context) {
                 if (upper == PROTO_CSQTT_219.uppercase()) keys.put("deviceId")
                 put("keys", keys)
                 put("linkPlaceholder",
-                    "csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2")
+                    if (upper == CoreManager.PROTO_ROVS.uppercase()) {
+                        "rovs://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2"
+                    } else {
+                        "csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2"
+                    })
             }
         } else if (upper == PROTO_TOTS.uppercase()) {
             JSONObject().apply {
@@ -1173,7 +1187,7 @@ class Backend(private val context: Context) {
         s.put("mrttNotls", s.optBoolean("mrttNotls", false))
         s.put("mrttMaxEnabled", s.optBoolean("mrttMaxEnabled", false))
         val authMode = s.optString("authMode", "manual")
-        if (authMode !in setOf("manual", "autoApi", "autoVk", "externalHashes")) {
+        if (authMode !in setOf("manual", "autoApi", "autoVk", "externalHashes", "vkWorkspace")) {
             s.put("authMode", "manual")
         }
         s.put("externalHashesUrl", s.optString("externalHashesUrl", "").trim())
@@ -1343,7 +1357,8 @@ class Backend(private val context: Context) {
             .replaceFirst("tots\\://", "tots://", ignoreCase = true)
             .replaceFirst("mrtt\\://", "mrtt://", ignoreCase = true)
             .replaceFirst("mrttsub\\://", "mrttsub://", ignoreCase = true)
-        val schemes = listOf("csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
+            .replaceFirst("rovs\\://", "rovs://", ignoreCase = true)
+        val schemes = listOf("csqtt://", "csqttr://", "rovs://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
         val match = schemes.mapNotNull { scheme ->
             val index = trimmed.indexOf(scheme, ignoreCase = true)
             if (index >= 0) index to scheme else null
@@ -1356,6 +1371,9 @@ class Backend(private val context: Context) {
             "csqtt 2.1.9" -> PROTO_CSQTT_219
             "csqtt 2.5.1" -> PROTO_CSQTT_251
             "csqttr" -> CoreManager.PROTO_CSQTTR
+            // Ссылка RoVS повторяет формат csqtt://connect?..., но выбирает
+            // собственное ядро.
+            "rovs" -> CoreManager.PROTO_ROVS
             "tots" -> PROTO_TOTS
             // Подпись «WDTToR (WDTT)» в нижнем регистре — «wdttor (wdtt)».
             "wdttor", "wdttor (wdtt)", "wdtt", "wdtto" -> CoreManager.PROTO_WDTT
@@ -1369,13 +1387,14 @@ class Backend(private val context: Context) {
             !uri.substringAfter("://").startsWith("connect?", ignoreCase = true)
         val effectiveProtocol = explicitProtocol ?: when {
             normalizedScheme == "csqttr://" -> CoreManager.PROTO_CSQTTR
+            normalizedScheme == "rovs://" -> CoreManager.PROTO_ROVS
             normalizedScheme == "tots://" -> PROTO_TOTS
             normalizedScheme == "wdtt://" -> CoreManager.PROTO_WDTT
             normalizedScheme == "mrtt://" || normalizedScheme == "mrttsub://" -> PROTO_MRTT
             isOpaqueCsqtt && selectedProtocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> PROTO_CSQTT_251
             else -> selectedProtocol
         }
-        val canonicalUri = if (normalizedScheme == "csqttr://") {
+        val canonicalUri = if (normalizedScheme == "csqttr://" || normalizedScheme == "rovs://") {
             "csqtt://" + uri.substringAfter("://")
         } else {
             uri
@@ -1401,6 +1420,8 @@ class Backend(private val context: Context) {
                     put("protocol", PROTO_CSQTT_251)
                 effectiveProtocol.equals(CoreManager.PROTO_CSQTTR, ignoreCase = true) ->
                     put("protocol", CoreManager.PROTO_CSQTTR)
+                effectiveProtocol.equals(CoreManager.PROTO_ROVS, ignoreCase = true) ->
+                    put("protocol", CoreManager.PROTO_ROVS)
             }
         }
     }
@@ -2012,7 +2033,13 @@ class Backend(private val context: Context) {
         // запуском ядра и не сохраняются на диск как постоянное значение.
         val cfgHashes = sel.optString("hashes", "")
         val authMode = settings.optString("authMode", "manual")
-        val hashes = if (authMode.equals("externalHashes", ignoreCase = true)) {
+        // RoVS в режиме VK Workspace авторизуется гостем VK Teams: хеши звонков
+        // и токен ВК ему не нужны, поэтому внешний источник не скачиваем.
+        val vkWorkspace = protocol.equals(CoreManager.PROTO_ROVS, ignoreCase = true) &&
+            authMode.equals("vkWorkspace", ignoreCase = true)
+        val hashes = if (vkWorkspace) {
+            ""
+        } else if (authMode.equals("externalHashes", ignoreCase = true)) {
             val publicUrl = settings.optString("externalHashesUrl", "").trim()
             if (publicUrl.isEmpty()) return 400 to jsonErr("external hashes URL is empty")
             try {
@@ -2072,8 +2099,10 @@ class Backend(private val context: Context) {
         // Действует на все CSQTT-ядра: раньше авто-режим жил лишь внутри
         // ветки CSQTTR, и на CSQTT/2.1.9/2.5.1 кнопка «Авто ВК» не работала.
         val autoVkToken = if (
-            listOf(PROTO_CSQTT, PROTO_CSQTT_219, PROTO_CSQTT_251, CoreManager.PROTO_CSQTTR)
-                .any { protocol.equals(it, ignoreCase = true) } &&
+            listOf(
+                PROTO_CSQTT, PROTO_CSQTT_219, PROTO_CSQTT_251,
+                CoreManager.PROTO_CSQTTR, CoreManager.PROTO_ROVS,
+            ).any { protocol.equals(it, ignoreCase = true) } &&
             settings.optString("authMode", "manual").equals("autoVk", ignoreCase = true)
         ) {
             readVkToken()?.trim()?.takeIf { it.isNotEmpty() }

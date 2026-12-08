@@ -16,7 +16,7 @@
 Не поддерживаются: PowerPC, MIPS64, LoongArch, RISC-V (backend не прошёл проверку
 в эмуляторе), mips32r1 (Broadcom bmips) и
 `i386_pentium-mmx` (нет SSE2).
-Внутри всех backend уже встроены **CSQTT**, **CSQTTR** и **CSQTT 2.1.9**.
+Внутри всех backend уже встроены **CSQTT**, **CSQTTR**, **RoVS** и **CSQTT 2.1.9**.
 
 ## Установка
 

@@ -3,8 +3,9 @@
 Backend для OpenWrt: aarch64, `ramips` (`mipsel_24kc`), а также x86_64, i386,
 armv7, armv5 и mips (big-endian) (см. `build-multiarch.sh` ниже; riscv64 в
 скрипте есть, но в релиз не входит: backend не прошёл проверку в qemu).
-Все release-сборки содержат внутри backend одинаковый набор из трёх ядер:
-**CSQTT**, **CSQTTR** и **CSQTT 2.1.9**. Отдельно скачивать core на роутер не нужно.
+Все release-сборки содержат внутри backend одинаковый набор ядер:
+**CSQTT**, **CSQTTR**, **RoVS** и **CSQTT 2.1.9** (плюс **ToTS** и **WDTToR**).
+Отдельно скачивать core на роутер не нужно.
 
 ## Сборка
 
@@ -17,7 +18,8 @@ cd Backend/OpenWRT
 
 `build.sh` скачивает официальный OpenWrt SDK 25.12.5 для `armsr/armv8`,
 проверяет SHA256, собирает из зафиксированных исходников `csqtt-core`,
-`csqttr-core` и legacy CSQTT 2.1.9, упаковывает их в `openwrt-cores.zip`,
+`csqttr-core`, RoVS (`Endlad2/RoVS`, ассет `rovs-client`) и legacy CSQTT 2.1.9,
+упаковывает их в `openwrt-cores.zip`,
 передаёт ZIP в `build.rs` и собирает backend под
 `aarch64-unknown-linux-musl`.
 

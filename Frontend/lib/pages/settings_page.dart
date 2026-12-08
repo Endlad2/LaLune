@@ -386,6 +386,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   void _setAuthMode(String mode, VkTokenState vk) {
+    // vkWorkspace is deliberately absent: it authenticates as a VK Teams guest.
     if (mode == 'autoApi' || mode == 'autoVk') {
       if (!vk.hasToken) {
         Toast.show(context, 'Требуется авторизация ВК', isError: true);
@@ -1496,6 +1497,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               _authOption('autoVk', 'Авто ВК',
                   'Ядро само авторизуется через VK',
                   enabled: hasToken, vk: vk),
+              // VK Teams (Workspace) guest flow: the core mints its own TURN
+              // credentials, so no VK token and no call hashes are needed.
+              _authOption('vkWorkspace', 'VK Workspace',
+                  'TURN-креды VK Teams (гость), хеши не нужны',
+                  enabled: true, vk: vk),
               _authOption('externalHashes', 'Внешние хеши',
                   'Скачивать hashes.txt из публичного ZIP на Яндекс Диске при каждом запуске VPN',
                   enabled: true, vk: vk),

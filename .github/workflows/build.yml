@@ -363,7 +363,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "aarch64"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])'
       - uses: actions/upload-artifact@v4
         with:
           name: Output-OpenWRT
@@ -411,7 +411,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "mips"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])'
           test "$(curl -fsS -o "$test_home/panel.html" -w '%{http_code}' http://127.0.0.1:1062/panel)" = 200
           grep -F 'href="/panel/panel.css"' "$test_home/panel.html"
           grep -F 'src="/panel/panel.js"' "$test_home/panel.html"
@@ -427,6 +427,7 @@ jobs:
             Backend/OpenWRT/output/lalune-openwrt-cores-ramips.zip
             Backend/OpenWRT/output/csqtt-client-ramips
             Backend/OpenWRT/output/csqttr-client-ramips
+            Backend/OpenWRT/output/rovs-client-ramips
             Backend/OpenWRT/output/csqtt-219-ramips
             Backend/OpenWRT/output/tots-openwrt-ramips
             Backend/OpenWRT/output/wdtt-core-ramips
@@ -1200,7 +1201,7 @@ jobs:
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
           cp release/openwrt-ramips/lalune-openwrt-cores-ramips.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips-lean release/assets/
-          for core in csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core; do
+          for core in csqtt-client csqttr-client rovs-client csqtt-219 tots-openwrt wdtt-core; do
             cp "release/openwrt-ramips/$core-ramips" release/assets/
           done
           for abi in x86_64 i386 armv7 armv5 mips; do
@@ -1290,6 +1291,7 @@ jobs:
             release/assets/lalune-openwrt-backend-ramips-lean
             release/assets/csqtt-client-ramips
             release/assets/csqttr-client-ramips
+            release/assets/rovs-client-ramips
             release/assets/csqtt-219-ramips
             release/assets/lalune-openwrt-backend-x86_64
             release/assets/lalune-openwrt-cores-x86_64.zip

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Protocol registry: CSQTT, CSQTTR и ToTS.
+// Protocol registry: CSQTT, CSQTTR, RoVS и ToTS.
 // Device ID передаётся только ядру CSQTT 2.1.9.
 
 use anyhow::{anyhow, Result};
@@ -18,6 +18,8 @@ pub const CORE_LISTEN_PORT: u16 = 52230;
 pub enum ProtocolKind {
     Csqtt,
     Csqttr,
+    /// RoVS — форк csqtt 2.5.3 с выбором провайдера (VK Calls / VK Workspace).
+    Rovs,
     Tots,
     /// WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS).
     Wdtt,
@@ -30,6 +32,8 @@ impl ProtocolKind {
         match s.trim().to_ascii_uppercase().as_str() {
             "CSQTT" | "CSQTT 2.1.9" | "CSQTT 2.5.1" => Some(Self::Csqtt),
             "CSQTTR" | "CSQTTR 2.5.2" => Some(Self::Csqttr),
+            // "RoVS" → "ROVS"; ядро — форк csqtt с флагом --provider.
+            "ROVS" => Some(Self::Rovs),
             "TOTS" => Some(Self::Tots),
             // Сравнение идёт по upper-case строке: "WDTToR" → "WDTTOR".
             "WDTTOR" | "WDTTOR (WDTT)" | "WDTTO" | "WDTT" => Some(Self::Wdtt),
@@ -40,16 +44,17 @@ impl ProtocolKind {
 
     /// Умеет ли ядро этого протокола брать авторизацию ВК через stdin.
     ///
-    /// Только CSQTT и CSQTTR: остальные ядра авторизуются иначе — ToTS и WDTToR
-    /// получают хеши звонков от LaLune, MRTT работает через TURN VK/MAX.
+    /// Только CSQTT, CSQTTR и RoVS: остальные ядра авторизуются иначе — ToTS и
+    /// WDTToR получают хеши звонков от LaLune, MRTT работает через TURN VK/MAX.
     pub fn supports_auto_vk(self) -> bool {
-        matches!(self, Self::Csqtt | Self::Csqttr)
+        matches!(self, Self::Csqtt | Self::Csqttr | Self::Rovs)
     }
 
     pub fn id(&self) -> &'static str {
         match self {
             Self::Csqtt => "CSQTT",
             Self::Csqttr => "CSQTTR",
+            Self::Rovs => "RoVS",
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR",
             Self::Mrtt => "MRTT",
@@ -60,6 +65,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => "CSQTT (VK Calls)",
             Self::Csqttr => "CSQTTR",
+            Self::Rovs => "RoVS",
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR (WDTT)",
             Self::Mrtt => "MRTT (TURN VK/MAX)",
@@ -70,6 +76,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => "Endlad2/csqtt-core",
             Self::Csqttr => "Endlad2/csqttr-core",
+            Self::Rovs => "Endlad2/RoVS",
             Self::Tots => "Endlad2/ToTS",
             Self::Wdtt => "Endlad2/wdtt-rslib",
             Self::Mrtt => "Endlad2/MRTT",
@@ -80,6 +87,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => "Оригинальный протокол на базе VK Calls, TURN и WRAP.",
             Self::Csqttr => "CSQTTR 2.5.2.",
+            Self::Rovs => "RoVS: форк CSQTT 2.5.3 с провайдерами VK Calls и VK Workspace.",
             Self::Tots => "ToTS: multi-provider transport (VK, Jazz, Ya Docs, Mail Docs, Cups).",
             Self::Wdtt => "WDTToR: WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
             Self::Mrtt => "MRTT: туннель через TURN-серверы звонков VK и MAX.",
@@ -90,6 +98,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => crate::core_manager::csqtt_asset_name(),
             Self::Csqttr => crate::core_manager::csqttr_asset_name(),
+            Self::Rovs => crate::core_manager::rovs_asset_name(),
             Self::Tots => crate::core_manager::tots_asset_name(),
             Self::Wdtt => crate::core_manager::wdtt_asset_name(),
             Self::Mrtt => crate::core_manager::mrtt_asset_name(),
@@ -100,6 +109,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => crate::core_manager::csqtt_local_filename(),
             Self::Csqttr => crate::core_manager::csqttr_local_filename(),
+            Self::Rovs => crate::core_manager::rovs_local_filename(),
             Self::Tots => crate::core_manager::tots_local_filename(),
             Self::Wdtt => crate::core_manager::wdtt_local_filename(),
             Self::Mrtt => crate::core_manager::mrtt_local_filename(),
@@ -132,6 +142,14 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             "realtime": true,
             "description": "CSQTTR 2.5.2.",
             "coreAsset": crate::core_manager::csqttr_asset_name(),
+        }),
+        serde_json::json!({
+            "id": "RoVS",
+            "displayName": "RoVS",
+            "repo": "Endlad2/RoVS",
+            "realtime": true,
+            "description": "RoVS: форк CSQTT 2.5.3 с провайдерами VK Calls и VK Workspace.",
+            "coreAsset": crate::core_manager::rovs_asset_name(),
         }),
         serde_json::json!({
             "id": "ToTS",
@@ -178,6 +196,14 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
             "shareVpn", "desktopSocks5Mode", "showCoreLogs",
             "ipRoutingMode", "ipRoutingIps",
         ],
+        ProtocolKind::Rovs => vec![
+            "peer", "vkHashes", "password", "workers", "autoApiWorkers",
+            "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds",
+            "captchaMode", "vkAuthMode", "turnTransport",
+            "allowHashRedistribution", "validateVkHashes",
+            "shareVpn", "desktopSocks5Mode", "showCoreLogs",
+            "ipRoutingMode", "ipRoutingIps",
+        ],
         ProtocolKind::Tots => vec![
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
@@ -214,7 +240,9 @@ pub fn build_args(
         .unwrap_or(ProtocolKind::Csqtt);
 
     Ok(match kind {
-        ProtocolKind::Csqtt | ProtocolKind::Csqttr => build_csqtt_args(config, settings, listen_port),
+        ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Rovs => {
+            build_csqtt_args(config, settings, listen_port)
+        }
         ProtocolKind::Tots => build_tots_args(config, settings)?,
         ProtocolKind::Wdtt => build_wdtt_args(config, settings)?,
         ProtocolKind::Mrtt => build_mrtt_args(config, settings, listen_port, &crate::state::app_dir()?)?,
@@ -901,10 +929,17 @@ fn build_csqtt_args(
         settings.auth_mode.clone()
     };
     let is_auto_vk = auth_mode == "autoVk";
+    // RoVS — форк csqtt 2.5.3 (тот же rust-client), но провайдер авторизации
+    // выбирается флагом --provider. В режиме vkWorkspace ядро входит гостем
+    // VK Teams: ни хешей, ни токена ВК ему не нужно.
+    let is_rovs = config.protocol.trim().eq_ignore_ascii_case("RoVS");
+    let rovs_workspace = is_rovs && auth_mode == "vkWorkspace";
 
     let hash_mode = if is_auto_vk { "auto_js" } else { "manual" };
     let vk_auth_mode = if is_auto_vk {
         "auto_js"
+    } else if rovs_workspace {
+        "vkcalls"
     } else if settings.vk_auth_mode.is_empty() {
         "vkcalls"
     } else {
@@ -930,7 +965,14 @@ fn build_csqtt_args(
         "--turn-transport".into(), settings.turn_transport.clone(),
     ];
 
-    if !is_auto_vk {
+    // Для всех остальных режимов (manual/autoApi/autoVk/externalHashes) ядро
+    // RoVS работает как обычный CSQTT и получает провайдера vk_calls.
+    if is_rovs {
+        args.push("--provider".into());
+        args.push(if rovs_workspace { "vk_workspace" } else { "vk_calls" }.into());
+    }
+
+    if !is_auto_vk && !rovs_workspace {
         args.push("--vk".into());
         args.push(hashes);
     }
@@ -955,8 +997,8 @@ fn build_csqtt_args(
     }
     // В режиме «Авто ВК» хешей на входе нет — ядро получает их само, поэтому
     // просить проверку нечего: с этим флагом ядро ждало бы валидации пустого
-    // списка и не поднимало звонки.
-    if settings.validate_vk_hashes && !is_auto_vk {
+    // списка и не поднимало звонки. VK Workspace вообще не использует хеши.
+    if settings.validate_vk_hashes && !is_auto_vk && !rovs_workspace {
         args.push("--validate-vk-hashes".into());
     }
 
@@ -990,7 +1032,7 @@ mod auto_vk_tests {
             validate_vk_hashes: true,
             ..Settings::default()
         };
-        for name in ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR"] {
+        for name in ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR", "RoVS"] {
             let config = ConfigItem { protocol: name.into(), ..ConfigItem::default() };
             assert!(ProtocolKind::from_id(name).unwrap().supports_auto_vk());
             let args = build_args(&config, &settings, CORE_LISTEN_PORT).unwrap();
@@ -1004,6 +1046,28 @@ mod auto_vk_tests {
                 "--vk" | "--token" | "--validate-vk-hashes"
             )));
         }
+    }
+
+    #[test]
+    fn rovs_selects_its_provider_and_skips_hashes_in_vk_workspace() {
+        let mut settings = Settings {
+            auth_mode: "vkWorkspace".into(),
+            vk_hashes: "hash-one,hash-two".into(),
+            ..Settings::default()
+        };
+        let config = ConfigItem { protocol: "RoVS".into(), ..ConfigItem::default() };
+        let args = build_args(&config, &settings, CORE_LISTEN_PORT).unwrap();
+        assert!(args.windows(2).any(|p| p == ["--provider", "vk_workspace"]));
+        assert!(args.windows(2).any(|p| p == ["--vk-auth-mode", "vkcalls"]));
+        assert!(args.windows(2).any(|p| p == ["--vk-hash-mode", "manual"]));
+        assert!(!args.iter().any(|arg| arg == "--vk"));
+        assert!(!args.iter().any(|arg| arg == "--validate-vk-hashes"));
+
+        // Все остальные режимы ядра RoVS — обычный CSQTT с провайдером vk_calls.
+        settings.auth_mode = "manual".into();
+        let args = build_args(&config, &settings, CORE_LISTEN_PORT).unwrap();
+        assert!(args.windows(2).any(|p| p == ["--provider", "vk_calls"]));
+        assert!(args.windows(2).any(|p| p == ["--vk", "hash-one,hash-two"]));
     }
 
     #[test]
@@ -1023,6 +1087,7 @@ mod auto_vk_tests {
     #[test]
     fn only_the_csqtt_cores_take_the_vk_bootstrap() {
         // У остальных ядер другая авторизация: подсовывать им кадр ВК нельзя.
+        assert!(ProtocolKind::Rovs.supports_auto_vk());
         assert!(!ProtocolKind::Tots.supports_auto_vk());
         assert!(!ProtocolKind::Wdtt.supports_auto_vk());
         assert!(!ProtocolKind::Mrtt.supports_auto_vk());
@@ -1034,6 +1099,8 @@ pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
         ProtocolKind::Csqtt | ProtocolKind::Csqttr => {
             "csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2"
         }
+        // RoVS повторяет формат csqtt://connect?... под собственной схемой.
+        ProtocolKind::Rovs => "rovs://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2",
         ProtocolKind::Tots => "tots://<base64url-json>",
         ProtocolKind::Wdtt => "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2",
         ProtocolKind::Mrtt => "mrtt://<base64url>",

@@ -8,7 +8,7 @@
 У проекта нет Apple Developer, поэтому NetworkExtension (системный туннель)
 недоступен. Схема такая:
 
-1. `TunnelSession` запускает ядро CSQTT/CSQTTR **внутри приложения**; ядро
+1. `TunnelSession` запускает ядро CSQTT/CSQTTR/RoVS **внутри приложения**; ядро
    отдаёт сырые IPv4-пакеты по UDP на `127.0.0.1:52230`.
 2. `PacketPump` читает эти пакеты, `TcpStack` и `UdpNat` реализуют userspace
    TCP/UDP поверх них, `TunnelResolver` делает DNS через туннель.
@@ -45,7 +45,7 @@
 | `Ipv4Routing.swift` | Правила «напрямую vs через туннель» |
 | `IncyConfig.swift` | Deeplink-схема incy |
 | `CallKeepAlive.swift` | Локальный «режим звонка» (тихий сгенерированный звук) |
-| `LaLuneCoreBridge.h` | C API ядра (`csqtt_run`, `csqttr_run_extended`, ...) |
+| `LaLuneCoreBridge.h` | C API ядра (`csqtt_run`, `csqttr_run_extended`, `rovs_run_extended`, ...) |
 | `HttpServer.swift` | HTTP-сервер на Network.framework |
 | `SceneDelegate.swift` | Окно + FlutterViewController, запуск Backend |
 | `AppDelegate.swift` | Уведомления и background task |

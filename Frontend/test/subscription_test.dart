@@ -125,6 +125,7 @@ void main() {
       expect(normalizeSubProtocol('CSQTT-2.5.1'), 'CSQTT 2.5.1');
       expect(normalizeSubProtocol('csqtt-2.1.9'), 'CSQTT 2.1.9');
       expect(normalizeSubProtocol('CSQTTR'), 'CSQTTR');
+      expect(normalizeSubProtocol('ROVS'), 'RoVS');
       expect(normalizeSubProtocol('tots'), 'ToTS');
       expect(normalizeSubProtocol(''), 'CSQTT');
     });

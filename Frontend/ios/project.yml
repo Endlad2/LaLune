@@ -76,9 +76,9 @@ targets:
           - "$(PROJECT_DIR)/Flutter/Release/share_plus.xcframework/ios-arm64"
           - "$(PROJECT_DIR)/Flutter/Release/shared_preferences_foundation.xcframework/ios-arm64"
 
-        # Ядро CSQTT/CSQTTR линкуется прямо в приложение: системного туннеля
-        # (NetworkExtension) больше нет, системный VPN поднимает incy, а мы
-        # отдаём ему локальный SOCKS5.
+        # Ядра CSQTT/CSQTTR/RoVS линкуются прямо в приложение: системного
+        # туннеля (NetworkExtension) больше нет, системный VPN поднимает incy,
+        # а мы отдаём ему локальный SOCKS5.
         LIBRARY_SEARCH_PATHS:
           - "$(inherited)"
           - "$(PROJECT_DIR)/Core"
@@ -109,6 +109,7 @@ targets:
           - "AudioToolbox"
           - "-lcsqtt_ios_core"
           - "-lcsqttr_ios_core"
+          - "-lrovs_ios_core"
 
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"

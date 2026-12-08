@@ -2,7 +2,7 @@
 //
 // iOS tunnel session without NetworkExtension.
 //
-// The CSQTT/CSQTTR core is linked into the app and started in-process. It
+// The CSQTT/CSQTTR/RoVS core is linked into the app and started in-process. It
 // speaks raw IPv4 over UDP on 127.0.0.1:52230. LaLune bridges those packets
 // into a userspace stack (TCP + UDP) and exposes the result as a local SOCKS5
 // proxy. The incy app is then asked, through its URL scheme, to route system
@@ -174,11 +174,19 @@ final class TunnelSession {
         let protocolName = (config["protocol"] as? String)
             ?? (settings["protocol"] as? String) ?? "CSQTT"
         let upper = protocolName.uppercased()
-        guard upper.hasPrefix("CSQTT") || upper.hasPrefix("CSQTTR") else {
-            fail("iOS поддерживает только CSQTT/CSQTTR", completion: completion)
+        guard upper.hasPrefix("CSQTT") || upper.hasPrefix("CSQTTR") || upper.hasPrefix("ROVS") else {
+            fail("iOS поддерживает только CSQTT/CSQTTR/RoVS", completion: completion)
             return
         }
-        self.protocolName = upper.hasPrefix("CSQTTR") ? "CSQTTR" : protocolName
+        let isRovs = upper.hasPrefix("ROVS")
+        self.protocolName = isRovs
+            ? "RoVS"
+            : (upper.hasPrefix("CSQTTR") ? "CSQTTR" : protocolName)
+
+        // RoVS умеет брать TURN-креды из VK Teams (Workspace): в этом режиме
+        // ядру не нужны ни VK-хеши, ни VK-токен, только пароль профиля.
+        let authMode = settings["authMode"] as? String ?? "manual"
+        let isVkWorkspace = isRovs && authMode == "vkWorkspace"
 
         let peer = (config["peer"] as? String ?? settings["peer"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -188,13 +196,22 @@ final class TunnelSession {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !peer.isEmpty else { fail("Не выбран CSQTT peer", completion: completion); return }
         guard !password.isEmpty else { fail("Пустой пароль CSQTT", completion: completion); return }
-        guard !hashes.isEmpty else { fail("Пустые VK-хеши", completion: completion); return }
+        if !isVkWorkspace {
+            guard !hashes.isEmpty else { fail("Пустые VK-хеши", completion: completion); return }
+        }
 
         let workers = settings["workers"] as? Int ?? 9
         let obfs = settings["obfs"] as? String ?? "video"
         let fingerprint = settings["fingerprint"] as? String ?? "firefox"
         let clientIds = settings["clientIds"] as? String ?? "8202606,6287487"
         let vkAuthMode = settings["vkAuthMode"] as? String ?? "vkcalls"
+        // RoVS: vkWorkspace -> --provider vk_workspace (без --vk/хешей),
+        // иначе -> --provider vk_calls. iOS-ядро выбирает провайдера по паре
+        // пустой `vk` + `vk_auth_mode = "workspace"`.
+        let coreVkAuthMode = isVkWorkspace ? "workspace" : vkAuthMode
+        let coreVk = isVkWorkspace ? "" : hashes
+        // В vk_workspace хешей нет, проверять нечего (как и на десктопе).
+        let rovsValidate = validate && !isVkWorkspace
         let captchaMode = settings["captchaMode"] as? String ?? "auto"
         let turnTransport = settings["turnTransport"] as? String ?? "udp"
         let validate = settings["validateVkHashes"] as? Bool ?? false
@@ -225,6 +242,7 @@ final class TunnelSession {
 
         setPhase("starting-core")
         log("[TUNNEL] start protocol=\(self.protocolName) peer=\(peer) " +
+            "provider=\(isRovs ? (isVkWorkspace ? "vk_workspace" : "vk_calls") : "-") " +
             "workers=\(workers) turnTransport=\(turnTransport) " +
             "incyDirectIPRules=\(routes.bypassCidrs.count) " +
             "incyDirectDomains=\(routes.bypassDomains.count)")
@@ -235,11 +253,27 @@ final class TunnelSession {
         let directDomains = routes.bypassDomains.joined(separator: ",")
         let listen = "127.0.0.1:\(coreListenPort)"
         let csqttr = self.protocolName.uppercased().hasPrefix("CSQTTR")
+        let rovs = self.protocolName.uppercased().hasPrefix("ROVS")
         let runID = self.runGeneration
         self.coreStarted = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let code: Int32
-            if csqttr {
+            if rovs {
+                code = rovs_run_extended(
+                    peer.cString(using: .utf8), coreVk.cString(using: .utf8),
+                    password.cString(using: .utf8), listen.cString(using: .utf8),
+                    Int32(workers), "manual".cString(using: .utf8),
+                    coreVkAuthMode.cString(using: .utf8), captchaMode.cString(using: .utf8),
+                    fingerprint.cString(using: .utf8), clientIds.cString(using: .utf8),
+                    obfs.cString(using: .utf8), turnTransport.cString(using: .utf8),
+                    "auto".cString(using: .utf8), 0,
+                    "".cString(using: .utf8), "".cString(using: .utf8),
+                    "".cString(using: .utf8), "".cString(using: .utf8),
+                    rovsValidate, "".cString(using: .utf8),
+                    true, false, false, false, directDomains.cString(using: .utf8),
+                    true, false, directIPs.cString(using: .utf8), false
+                )
+            } else if csqttr {
                 code = csqttr_run_extended(
                     peer.cString(using: .utf8), hashes.cString(using: .utf8),
                     password.cString(using: .utf8), listen.cString(using: .utf8),
@@ -305,6 +339,7 @@ final class TunnelSession {
         }
         csqtt_set_log_callback(callback)
         csqttr_set_log_callback(callback)
+        rovs_set_log_callback(callback)
     }
 
     /// Only one session exists at a time; the C callback cannot capture `self`,
@@ -701,7 +736,10 @@ final class TunnelSession {
             self.setState("disconnecting", "Отключение...")
             self.teardownLocked()
             DispatchQueue.global(qos: .userInitiated).async {
-                if self.protocolName.uppercased().hasPrefix("CSQTTR") {
+                let upper = self.protocolName.uppercased()
+                if upper.hasPrefix("ROVS") {
+                    _ = rovs_stop()
+                } else if upper.hasPrefix("CSQTTR") {
                     _ = csqttr_stop()
                 } else {
                     _ = csqtt_stop()
@@ -833,9 +871,15 @@ final class TunnelSession {
         guard coreStarted, !coreStopPending else { return }
         coreStopPending = true
         let generation = runGeneration
-        let stopCore: () -> Void = protocolName.uppercased().hasPrefix("CSQTTR")
-            ? { _ = csqttr_stop() }
-            : { _ = csqtt_stop() }
+        let upper = protocolName.uppercased()
+        let stopCore: () -> Void
+        if upper.hasPrefix("ROVS") {
+            stopCore = { _ = rovs_stop() }
+        } else if upper.hasPrefix("CSQTTR") {
+            stopCore = { _ = csqttr_stop() }
+        } else {
+            stopCore = { _ = csqtt_stop() }
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             stopCore()
             self?.queue.async {
