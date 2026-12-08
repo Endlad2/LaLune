@@ -113,6 +113,8 @@ class Backend(private val context: Context) {
     private val logsFile = File(appDir, "logs.log")
     private val tokenFile = File(appDir, "token.json")
     private val selectedConfigFile = File(appDir, "selected_config.json")
+    private val tilePrefs = context.getSharedPreferences("quick_settings", Context.MODE_PRIVATE)
+    private val lastTileProfileKey = "last_selected_config_id"
     private val totsRuntimeFile = File(appDir, "tots_runtime.json")
 
     private val eventSubscribers = CopyOnWriteArrayList<EventStream>()
@@ -1310,11 +1312,25 @@ class Backend(private val context: Context) {
         if (selectedConfigFile.exists()) JSONObject(selectedConfigFile.readText()) else null
     } catch (_: Exception) { null }
 
+    private fun rememberTileProfile(id: Long) {
+        // Persist only the ID, not another copy of the link or credentials.
+        if (id > 0 && tilePrefs.getLong(lastTileProfileKey, 0) != id) {
+            if (!tilePrefs.edit().putLong(lastTileProfileKey, id).commit()) {
+                Log.w(TAG, "Could not persist the last selected Quick Settings profile")
+            }
+        }
+    }
+
     private fun writeSelectedConfig(c: JSONObject) {
+        rememberTileProfile(c.optLong("id", 0))
         try { selectedConfigFile.writeText(c.toString()) } catch (_: Exception) {}
     }
 
     private fun clearSelectedConfig() {
+        // Migrate a pre-update selection before deselecting it in the UI.
+        if (!tilePrefs.contains(lastTileProfileKey)) {
+            rememberTileProfile(readSelectedConfig()?.optLong("id", 0) ?: 0)
+        }
         try { selectedConfigFile.delete() } catch (_: Exception) {}
     }
 
@@ -1878,13 +1894,41 @@ class Backend(private val context: Context) {
         return 200 to jsonOk("latencyMs" to latency)
     }
 
-    private fun vpnConnect(body: String, temporaryProfile: JSONObject? = null): Pair<Int, String> {
+    // Called only by the system-bound tile in this process, not by a new HTTP
+    // route. Resolve the ID against current configs, never the old snapshot:
+    // edited configurations stay current and deleted ones cannot reconnect.
+    internal fun toggleFromQuickSettings(disconnect: Boolean): Int =
+        withVpnLifecycle(allowCleanup = disconnect) {
+            if (disconnect) {
+                if (LaLuneVpnService.snapshotConnected) vpnDisconnect() else 200 to "{}"
+            } else if (LaLuneVpnService.snapshotConfigId != 0L ||
+                vpnState in listOf("connecting", "checking") ||
+                LaLuneVpnService.snapshotConnected
+            ) {
+                409 to jsonErr("VPN operation in progress")
+            } else if (VpnService.prepare(context) != null) {
+                403 to jsonErr("VPN consent required")
+            } else {
+                val lastId = tilePrefs.getLong(lastTileProfileKey, 0).takeIf { it > 0 }
+                    ?: readSelectedConfig()?.optLong("id", 0)
+                    ?: 0
+                val profile = if (lastId > 0) findConfig(lastId) else null
+                if (profile == null) 404 to jsonErr("no saved config selected")
+                else vpnConnect("{}", tileProfile = profile)
+            }
+        }.first
+
+    private fun vpnConnect(
+        body: String,
+        temporaryProfile: JSONObject? = null,
+        tileProfile: JSONObject? = null,
+    ): Pair<Int, String> {
         // A new connection attempt starts with an empty log (the file itself is
         // truncated when the core starts).
         logs.clear()
         val settings = loadSettings()
         val requestedId = try { JSONObject(body).optLong("configId", 0) } catch (_: Exception) { 0 }
-        val sel = temporaryProfile ?: (if (requestedId != 0L) {
+        val sel = temporaryProfile ?: tileProfile ?: (if (requestedId != 0L) {
             findConfig(requestedId)?.also { writeSelectedConfig(it) }
                 ?: return 404 to jsonErr("config not found")
         } else {
@@ -1910,7 +1954,9 @@ class Backend(private val context: Context) {
             catch (_: Exception) { return 500 to jsonErr("cannot prepare ToTS runtime") }
             addLog("[VPN] ToTS runtime prepared; requesting Android VPN service")
 
-            return beginVpnService(selectedId, temporary = temporaryProfile != null)
+            return beginVpnService(
+                selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null,
+            )
         } else {
             try { totsRuntimeFile.delete() } catch (_: Exception) {}
         }
@@ -2049,10 +2095,16 @@ class Backend(private val context: Context) {
 
         if (temporaryProfile == null && settings.optBoolean("shareVpn", false)) startSocks5()
 
-        return beginVpnService(selectedId, temporary = temporaryProfile != null)
+        return beginVpnService(
+            selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null,
+        )
     }
 
-    private fun beginVpnService(selectedId: Long, temporary: Boolean): Pair<Int, String> {
+    private fun beginVpnService(
+        selectedId: Long,
+        temporary: Boolean,
+        fromTile: Boolean = false,
+    ): Pair<Int, String> {
         LaLuneVpnService.snapshotConfigId = selectedId
         LaLuneVpnService.snapshotProtocol = runCatching {
             findConfig(selectedId)?.optString("protocol").orEmpty()
@@ -2060,9 +2112,20 @@ class Backend(private val context: Context) {
         markVpnConnecting()
         // The temporary path does not need an Activity. Submit START before
         // returning to the caller so cleanup cannot overtake a posted START.
-        if (temporary) {
-            if (startVpnService()) return 200 to jsonOk("ok" to true, "status" to "connecting")
+        if (temporary || fromTile) {
+            // QS also reports the real framework result rather than posting a
+            // background start that might fail after an "accepted" response.
+            if (startVpnService()) {
+                if (fromTile) luaRuntime?.onConnect()
+                return 200 to jsonOk("ok" to true, "status" to "connecting")
+            }
             LaLuneVpnService.snapshotConfigId = 0
+            if (fromTile) {
+                LaLuneVpnService.snapshotProtocol = ""
+                coreManager?.stopCore()
+                runCatching { totsRuntimeFile.delete() }
+                stopSocks5()
+            }
             return 500 to jsonErr("Не удалось запустить VPN-сервис")
         }
         mainHandler.post {

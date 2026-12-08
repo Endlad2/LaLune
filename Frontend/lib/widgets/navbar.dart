@@ -2,12 +2,12 @@
 
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/assets.dart';
 import '../theme/seasonal_theme.dart';
+import 'android_frost.dart';
 
 class NavBar extends StatelessWidget {
   final int currentIndex;
@@ -26,16 +26,15 @@ class NavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = SeasonPalette.fromContext(context);
     final borderRadius = BorderRadius.circular(20);
-    final lightweight =
-        !kIsWeb && Theme.of(context).platform == TargetPlatform.android;
+    final android = usesAndroidFrost(context);
     final bar = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            palette.surface.withOpacity(lightweight ? 0.88 : 0.52),
-            palette.background.withOpacity(lightweight ? 0.78 : 0.42),
+            palette.surface.withOpacity(android ? 0.74 : 0.52),
+            palette.background.withOpacity(android ? 0.66 : 0.42),
           ],
         ),
         borderRadius: borderRadius,
@@ -57,16 +56,19 @@ class NavBar extends StatelessWidget {
       ),
     );
 
-    Widget surface = bar;
-    if (!lightweight) {
+    final Widget surface;
+    if (android) {
+      surface = AndroidFrost(child: bar);
+    } else {
       final filter = ImageFilter.blur(
         sigmaX: 16,
         sigmaY: 16,
         tileMode: TileMode.clamp,
       );
-      surface = BackdropGroup.of(context) == null
-          ? BackdropFilter(filter: filter, child: bar)
-          : BackdropFilter.grouped(filter: filter, child: bar);
+      surface =
+          BackdropGroup.of(context) == null
+              ? BackdropFilter(filter: filter, child: bar)
+              : BackdropFilter.grouped(filter: filter, child: bar);
     }
     final content = DecoratedBox(
       decoration: BoxDecoration(
@@ -79,10 +81,7 @@ class NavBar extends StatelessWidget {
           ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: surface,
-      ),
+      child: ClipRRect(borderRadius: borderRadius, child: surface),
     );
 
     return SafeArea(

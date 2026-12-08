@@ -88,25 +88,26 @@ class MainActivity : FlutterActivity() {
          * Запускает (или проверяет) backend без Activity.
          *
          * Нужно Quick Settings плитке: система создаёт её сервис в процессе
-         * приложения, но Activity может отсутствовать. Возвращает true, если
-         * backend отвечает на /ping.
+         * приложения, но Activity может отсутствовать. Возвращает текущий
+         * backend после готовности; плитка вызывает его напрямую.
          */
-        suspend fun ensureBackendFromService(context: Context): Boolean {
+        internal suspend fun backendForQuickSettings(context: Context): Backend? {
             val app = context.applicationContext
             ensureBackendImpl(app, null, "tile")
             // HTTP-сервер поднимается в отдельном потоке и может ещё
             // освобождать порт после перезапуска: ждём готовности, а не
             // считаем первый же отказ окончательным.
             repeat(20) {
-                if (isBackendAlive(app)) return true
+                val backend = sharedBackend
+                if (backend?.httpReady == true) return backend
                 delay(250)
             }
-            return false
+            return null
         }
 
         /**
          * Проверка живости HTTP-сервера. Вынесена в companion: её используют и
-         * Activity-watchdog, и плитка.
+         * Activity-watchdog и Flutter через method channel.
          */
         fun isBackendAlive(context: Context): Boolean {
             var conn: HttpURLConnection? = null

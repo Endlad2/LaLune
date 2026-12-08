@@ -6,9 +6,8 @@
 // Плитка живёт в том же процессе, что и приложение, но Activity может
 // отсутствовать — система создаёт сервис по нажатию, даже если приложение
 // было выгружено. Поэтому запуск идёт через тот же backend, что и у UI:
-// MainActivity.ensureBackendFromService() поднимает его при необходимости, а
-// дальше используется обычный HTTP API на 127.0.0.1. Так плитка и приложение
-// никогда не расходятся в состоянии.
+// MainActivity.backendForQuickSettings() поднимает его при необходимости.
+// Плитка вызывает тот же VPN lifecycle напрямую, без отдельного HTTP API.
 //
 // Согласие на VPN (VpnService.prepare) выдаётся только через UI: если его ещё
 // нет, плитка открывает приложение, а не пытается запустить туннель молча.
@@ -21,7 +20,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Icon
-import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -29,22 +27,17 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
 import android.widget.Toast
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 class LaLuneTileService : TileService() {
 
     companion object {
         private const val TAG = "LaLune-Tile"
-        private const val API_TIMEOUT_MS = 5_000
-        // Подключение включает скачивание ядра и прогрев воркеров, поэтому
-        // ответа ждём заметно дольше обычного запроса.
-        private const val CONNECT_TIMEOUT_MS = 120_000
+        private val actionPending = AtomicBoolean(false)
 
         /**
          * Область на весь процесс.
@@ -60,6 +53,11 @@ class LaLuneTileService : TileService() {
     private var statusReceiver: BroadcastReceiver? = null
 
     // ---------------------------------------------------------------- lifecycle
+
+    override fun onTileAdded() {
+        super.onTileAdded()
+        updateTile()
+    }
 
     override fun onStartListening() {
         super.onStartListening()
@@ -80,72 +78,46 @@ class LaLuneTileService : TileService() {
     // -------------------------------------------------------------------- click
 
     override fun onClick() {
-        val connected = LaLuneVpnService.snapshotConnected
-        val state = LaLuneVpnService.snapshotState
-        Log.i(TAG, "click: connected=$connected state=$state")
+        if (isLocked) unlockAndRun(::toggle) else toggle()
+    }
 
-        // Пока идёт подключение, повторное нажатие не должно запускать вторую
-        // попытку: backend уже занят, а пользователь просто ждёт.
-        if (!connected && (state == "connecting" || state == "checking")) {
-            updateTile()
-            return
-        }
+    private fun toggle() {
+        val disconnect = LaLuneVpnService.snapshotConnected
+        val transitioning = LaLuneVpnService.snapshotState in listOf("connecting", "checking", "disconnecting")
+        if (transitioning || !actionPending.compareAndSet(false, true)) return
 
-        // Показываем реакцию сразу: подключение может занять несколько секунд.
-        setTileState(active = !connected, subtitle = if (connected) "Отключение…" else "Подключение…")
-
+        setTileState(active = true, subtitle = if (disconnect) "Отключение…" else "Подключение…")
         work.launch {
             try {
-                if (connected) disconnect() else connect()
+                val backend = MainActivity.backendForQuickSettings(applicationContext)
+                if (backend == null) {
+                    toast("LaLune: сервис не отвечает")
+                    return@launch
+                }
+                when (val code = backend.toggleFromQuickSettings(disconnect)) {
+                    in 200..299, 409 -> Unit
+                    403 -> {
+                        toast("Разрешите VPN в LaLune")
+                        openApp()
+                    }
+                    404 -> {
+                        toast("Выберите конфиг в LaLune")
+                        openApp()
+                    }
+                    else -> {
+                        Log.w(TAG, "Quick Settings action failed: $code")
+                        toast(if (disconnect) "Не удалось отключиться" else "Не удалось подключиться")
+                        if (!disconnect) openApp()
+                    }
+                }
             } catch (e: Exception) {
-                Log.w(TAG, "click failed: ${e.message}", e)
-                toast("LaLune: ${e.message ?: "ошибка"}")
+                Log.w(TAG, "Quick Settings action failed: ${e.javaClass.simpleName}")
+                toast("Не удалось переключить VPN")
             } finally {
+                actionPending.set(false)
                 main.post { updateTile() }
             }
         }
-    }
-
-    /** Отключает активное подключение через тот же API, что использует UI. */
-    private suspend fun disconnect() {
-        val (code, body) = post("/vpn/disconnect", "{}", API_TIMEOUT_MS)
-        if (code !in 200..299) {
-            Log.w(TAG, "disconnect HTTP $code: $body")
-            toast("LaLune: не удалось отключиться")
-        }
-    }
-
-    /**
-     * Подключает последний выбранный конфиг.
-     *
-     * Пустое тело `/vpn/connect` означает «взять выбранный профиль» — ровно то
-     * поведение, которое нужно плитке.
-     */
-    private suspend fun connect() {
-        if (!MainActivity.ensureBackendFromService(applicationContext)) {
-            toast("LaLune: сервис не отвечает")
-            return
-        }
-
-        // Согласие на VPN нельзя выдать из плитки — только через диалог.
-        if (VpnService.prepare(this) != null) {
-            Log.i(TAG, "VPN consent is missing, opening the app")
-            toast("Разрешите VPN в LaLune")
-            openApp()
-            return
-        }
-
-        val (code, body) = post("/vpn/connect", "{}", CONNECT_TIMEOUT_MS)
-        if (code in 200..299) {
-            Log.i(TAG, "connect accepted: $body")
-            return
-        }
-        // Любая причина отказа (нет профиля, не скачалось ядро, система
-        // запретила foreground-сервис) разбирается только в UI: показываем
-        // текст и открываем приложение.
-        Log.w(TAG, "connect failed HTTP $code: $body")
-        toast("LaLune: ${errorMessage(body)}")
-        openApp()
     }
 
     // --------------------------------------------------------------------- tile
@@ -153,7 +125,9 @@ class LaLuneTileService : TileService() {
     private fun updateTile() {
         val state = LaLuneVpnService.snapshotState
         val connected = LaLuneVpnService.snapshotConnected
-        val busy = state == "connecting" || state == "checking"
+        val busy = state == "connecting" || state == "checking" ||
+            (!connected && (actionPending.get() ||
+                (state != "error" && LaLuneVpnService.snapshotConfigId > 0)))
         setTileState(
             active = connected || busy,
             subtitle = when {
@@ -251,36 +225,4 @@ class LaLuneTileService : TileService() {
         }
     }
 
-    /** Достаёт текст ошибки из ответа backend (`{"error": "..."}`). */
-    private fun errorMessage(body: String): String {
-        return try {
-            JSONObject(body).optString("error", "").ifBlank { "ошибка" }
-        } catch (_: Exception) {
-            "ошибка"
-        }
-    }
-
-    /** POST к локальному API backend. Возвращает код и тело ответа. */
-    private fun post(path: String, payload: String, timeoutMs: Int): Pair<Int, String> {
-        val port = Backend.portFor(packageName)
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection
-            conn.connectTimeout = API_TIMEOUT_MS
-            conn.readTimeout = timeoutMs
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.outputStream.use { it.write(payload.toByteArray()) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            code to body
-        } catch (e: Exception) {
-            Log.w(TAG, "POST $path failed: ${e.message}")
-            -1 to ""
-        } finally {
-            try { conn?.disconnect() } catch (_: Exception) {}
-        }
-    }
 }

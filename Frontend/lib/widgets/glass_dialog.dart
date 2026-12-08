@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import 'android_frost.dart';
 
 double _dialogBlurSigma() {
   if (kIsWeb) return 14.0;
@@ -17,17 +18,27 @@ BoxDecoration _dialogGlassDecoration(
   Color? requested,
   SeasonPalette palette, {
   required bool blurBackdrop,
+  required bool android,
 }) {
-  final baseTop = !blurBackdrop
-      ? Color.alphaBlend(const Color(0x10FFFFFF), palette.surface)
-      : requested != null
-      ? requested.withOpacity(0.54)
-      : palette.surface.withOpacity(0.56);
-  final baseBottom = !blurBackdrop
-      ? palette.background
-      : requested != null
-      ? requested.withOpacity(0.46)
-      : palette.background.withOpacity(0.48);
+  final baseTop =
+      android
+          ? Color.alphaBlend(
+            const Color(0x10FFFFFF),
+            palette.surface,
+          ).withOpacity(0.76)
+          : !blurBackdrop
+          ? Color.alphaBlend(const Color(0x10FFFFFF), palette.surface)
+          : requested != null
+          ? requested.withOpacity(0.54)
+          : palette.surface.withOpacity(0.56);
+  final baseBottom =
+      android
+          ? palette.background.withOpacity(0.70)
+          : !blurBackdrop
+          ? palette.background
+          : requested != null
+          ? requested.withOpacity(0.46)
+          : palette.background.withOpacity(0.48);
 
   return BoxDecoration(
     gradient: LinearGradient(
@@ -37,15 +48,16 @@ BoxDecoration _dialogGlassDecoration(
     ),
     borderRadius: borderRadius,
     border: Border.all(color: Colors.white.withOpacity(0.18), width: 1),
-    boxShadow: blurBackdrop
-        ? [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.38),
-              blurRadius: 28,
-              offset: const Offset(0, 12),
-            ),
-          ]
-        : null,
+    boxShadow:
+        blurBackdrop && !android
+            ? [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.38),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ]
+            : null,
   );
 }
 
@@ -56,19 +68,21 @@ Widget _glassLayer(
   Color? backgroundColor,
   bool blurBackdrop = true,
 }) {
+  final android = usesAndroidFrost(context);
   final surface = DecoratedBox(
     decoration: _dialogGlassDecoration(
       borderRadius,
       backgroundColor,
       SeasonPalette.fromContext(context),
       blurBackdrop: blurBackdrop,
+      android: android,
     ),
     child: child,
   );
-  // A static tinted surface doesn't have to render the moving wallpaper
-  // into an off-screen buffer on the first frame of the reveal.
   final Widget panel;
-  if (blurBackdrop) {
+  if (android) {
+    panel = AndroidFrost(child: surface);
+  } else if (blurBackdrop) {
     final blur = _dialogBlurSigma();
     panel = BackdropFilter(
       filter: ImageFilter.blur(

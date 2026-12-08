@@ -82,11 +82,12 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async =>
-                  result = await showAddConfigDialog(context),
-              child: const Text('+'),
-            ),
+            builder:
+                (context) => TextButton(
+                  onPressed:
+                      () async => result = await showAddConfigDialog(context),
+                  child: const Text('+'),
+                ),
           ),
         ),
       );
@@ -95,18 +96,20 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(ScaleTransition), findsWidgets);
-      expect(find.byType(BackdropFilter), fast ? findsNothing : findsOneWidget);
+      Iterable<BackdropFilter> activeBlur() => tester
+          .widgetList<BackdropFilter>(find.byType(BackdropFilter))
+          .where((filter) => filter.enabled);
+      expect(activeBlur(), hasLength(fast ? 0 : 1));
       await tester.pumpAndSettle();
+      expect(activeBlur(), hasLength(1));
 
       await tester.tap(find.text('CSQTT 2.1.9'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('ToTS'), findsOneWidget);
-      expect(
-        find.byType(BackdropFilter),
-        fast ? findsNothing : findsNWidgets(2),
-      );
+      expect(activeBlur(), hasLength(fast ? 0 : 2));
       await tester.pumpAndSettle();
+      expect(activeBlur(), hasLength(fast ? 1 : 2));
 
       await tester.tap(find.text('ToTS'));
       await tester.pumpAndSettle();

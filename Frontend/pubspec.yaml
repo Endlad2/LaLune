@@ -89,6 +89,7 @@ flutter:
 
   shaders:
     - shaders/glass_modal.frag
+    - shaders/glass_backdrop.frag
 
   fonts:
     - family: Nunito
