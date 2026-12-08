@@ -15,12 +15,17 @@ double _dialogBlurSigma() {
 BoxDecoration _dialogGlassDecoration(
   BorderRadius borderRadius,
   Color? requested,
-  SeasonPalette palette,
-) {
-  final baseTop = requested != null
+  SeasonPalette palette, {
+  required bool blurBackdrop,
+}) {
+  final baseTop = !blurBackdrop
+      ? Color.alphaBlend(const Color(0x10FFFFFF), palette.surface)
+      : requested != null
       ? requested.withOpacity(0.54)
       : palette.surface.withOpacity(0.56);
-  final baseBottom = requested != null
+  final baseBottom = !blurBackdrop
+      ? palette.background
+      : requested != null
       ? requested.withOpacity(0.46)
       : palette.background.withOpacity(0.48);
 
@@ -32,13 +37,15 @@ BoxDecoration _dialogGlassDecoration(
     ),
     borderRadius: borderRadius,
     border: Border.all(color: Colors.white.withOpacity(0.18), width: 1),
-    boxShadow: [
-      BoxShadow(
-        color: Colors.black.withOpacity(0.38),
-        blurRadius: 28,
-        offset: const Offset(0, 12),
-      ),
-    ],
+    boxShadow: blurBackdrop
+        ? [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.38),
+              blurRadius: 28,
+              offset: const Offset(0, 12),
+            ),
+          ]
+        : null,
   );
 }
 
@@ -47,26 +54,35 @@ Widget _glassLayer(
   required Widget child,
   required BorderRadius borderRadius,
   Color? backgroundColor,
+  bool blurBackdrop = true,
 }) {
-  final blur = _dialogBlurSigma();
-  final filter = ImageFilter.blur(
-    sigmaX: blur,
-    sigmaY: blur,
-    tileMode: TileMode.clamp,
-  );
   final surface = DecoratedBox(
     decoration: _dialogGlassDecoration(
       borderRadius,
       backgroundColor,
       SeasonPalette.fromContext(context),
+      blurBackdrop: blurBackdrop,
     ),
     child: child,
   );
+  // A static tinted surface doesn't have to render the moving wallpaper
+  // into an off-screen buffer on the first frame of the reveal.
+  final Widget panel;
+  if (blurBackdrop) {
+    final blur = _dialogBlurSigma();
+    panel = BackdropFilter(
+      filter: ImageFilter.blur(
+        sigmaX: blur,
+        sigmaY: blur,
+        tileMode: TileMode.clamp,
+      ),
+      child: surface,
+    );
+  } else {
+    panel = surface;
+  }
   return RepaintBoundary(
-    child: ClipRRect(
-      borderRadius: borderRadius,
-      child: BackdropFilter(filter: filter, child: surface),
-    ),
+    child: ClipRRect(borderRadius: borderRadius, child: panel),
   );
 }
 
@@ -86,6 +102,7 @@ class GlassAlertDialog extends StatelessWidget {
   final ShapeBorder? shape;
   final Color? backgroundColor;
   final bool scrollable;
+  final bool blurBackdrop;
 
   const GlassAlertDialog({
     super.key,
@@ -103,6 +120,7 @@ class GlassAlertDialog extends StatelessWidget {
     this.shape,
     this.backgroundColor,
     this.scrollable = false,
+    this.blurBackdrop = true,
   });
 
   @override
@@ -170,6 +188,7 @@ class GlassAlertDialog extends StatelessWidget {
           context,
           borderRadius: radius,
           backgroundColor: backgroundColor,
+          blurBackdrop: blurBackdrop,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

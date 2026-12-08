@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Цветовые схемы сезонов; статусные цвета соединения остаются постоянными.
-// Стеклянные поверхности намеренно полупрозрачные: фактический blur
-// выполняется GlassDialog/GlassCard, а Theme не перекрывает его сплошным цветом.
+// Стеклянные поверхности используют палитру темы; способ отрисовки
+// выбирает сам виджет.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'seasonal_theme.dart';
@@ -70,7 +71,10 @@ ThemeData buildAppTheme({LaLuneSeason season = LaLuneSeason.classic}) {
 
   return base.copyWith(
     scaffoldBackgroundColor: Colors.transparent,
-    splashFactory: InkSparkle.splashFactory,
+    // Avoid first-interaction shader work for a decorative ink effect.
+    splashFactory: !kIsWeb && base.platform == TargetPlatform.android
+        ? InkRipple.splashFactory
+        : InkSparkle.splashFactory,
     colorScheme: base.colorScheme.copyWith(
       primary: palette.accent,
       onPrimary: Colors.white,

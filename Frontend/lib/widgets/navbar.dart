@@ -2,6 +2,7 @@
 
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
@@ -25,14 +26,16 @@ class NavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = SeasonPalette.fromContext(context);
     final borderRadius = BorderRadius.circular(20);
+    final lightweight =
+        !kIsWeb && Theme.of(context).platform == TargetPlatform.android;
     final bar = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            palette.surface.withOpacity(0.52),
-            palette.background.withOpacity(0.42),
+            palette.surface.withOpacity(lightweight ? 0.88 : 0.52),
+            palette.background.withOpacity(lightweight ? 0.78 : 0.42),
           ],
         ),
         borderRadius: borderRadius,
@@ -54,12 +57,17 @@ class NavBar extends StatelessWidget {
       ),
     );
 
-    const sigma = 16.0;
-    final filter = ImageFilter.blur(
-      sigmaX: sigma,
-      sigmaY: sigma,
-      tileMode: TileMode.clamp,
-    );
+    Widget surface = bar;
+    if (!lightweight) {
+      final filter = ImageFilter.blur(
+        sigmaX: 16,
+        sigmaY: 16,
+        tileMode: TileMode.clamp,
+      );
+      surface = BackdropGroup.of(context) == null
+          ? BackdropFilter(filter: filter, child: bar)
+          : BackdropFilter.grouped(filter: filter, child: bar);
+    }
     final content = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
@@ -73,9 +81,7 @@ class NavBar extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: BackdropGroup.of(context) == null
-            ? BackdropFilter(filter: filter, child: bar)
-            : BackdropFilter.grouped(filter: filter, child: bar),
+        child: surface,
       ),
     );
 

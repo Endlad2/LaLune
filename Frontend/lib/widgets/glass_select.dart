@@ -19,6 +19,7 @@ class GlassSelectField extends StatelessWidget {
   final String? title;
   final GlassSelectTrailingBuilder? trailingBuilder;
   final bool enabled;
+  final bool lightweightDialog;
 
   const GlassSelectField({
     super.key,
@@ -28,6 +29,7 @@ class GlassSelectField extends StatelessWidget {
     this.title,
     this.trailingBuilder,
     this.enabled = true,
+    this.lightweightDialog = false,
   });
 
   Future<void> _open(BuildContext context) async {
@@ -35,19 +37,19 @@ class GlassSelectField extends StatelessWidget {
     final selected = await showPointDialog<String>(
       context: context,
       barrierDismissible: true,
+      fade: !lightweightDialog,
       barrierColor: Colors.black.withOpacity(0.42),
       builder: (dialogContext) => GlassAlertDialog(
         title: Text(title ?? 'Выберите значение'),
+        blurBackdrop: !lightweightDialog,
         contentPadding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440, maxHeight: 420),
           child: ListView.separated(
             shrinkWrap: true,
             itemCount: items.length,
-            separatorBuilder: (_, __) => Divider(
-              height: 1,
-              color: Colors.white.withOpacity(0.08),
-            ),
+            separatorBuilder: (_, __) =>
+                Divider(height: 1, color: Colors.white.withOpacity(0.08)),
             itemBuilder: (context, index) {
               final item = items[index];
               final active = item == value;
@@ -57,8 +59,9 @@ class GlassSelectField extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                 ),
-                tileColor:
-                    active ? kAccent.withOpacity(0.18) : Colors.transparent,
+                tileColor: active
+                    ? kAccent.withOpacity(0.18)
+                    : Colors.transparent,
                 leading: Icon(
                   active ? Icons.radio_button_checked : Icons.radio_button_off,
                   size: 18,
@@ -69,7 +72,9 @@ class GlassSelectField extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: active ? kAccentWhite : Colors.white.withOpacity(0.92),
+                    color: active
+                        ? kAccentWhite
+                        : Colors.white.withOpacity(0.92),
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
@@ -111,10 +116,7 @@ class GlassSelectField extends StatelessWidget {
                   ),
                 ),
               ),
-              if (trailing != null) ...[
-                const SizedBox(width: 4),
-                trailing,
-              ],
+              if (trailing != null) ...[const SizedBox(width: 4), trailing],
               const SizedBox(width: 8),
               Icon(
                 Icons.keyboard_arrow_down_rounded,

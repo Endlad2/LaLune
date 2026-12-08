@@ -21,7 +21,6 @@
 //   Тогда все API-запросы идут на IP роутера. Сверху показывается
 //   зелёный баннер. При отключении — возврат на 127.0.0.1.
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -40,7 +39,7 @@ import 'seasonal_effects.dart';
 import 'theme/app_theme.dart';
 import 'theme/assets.dart';
 import 'theme/seasonal_theme.dart';
-import 'widgets/navbar.dart';
+import 'widgets/tab_pager.dart';
 import 'widgets/max_binding_actions.dart';
 import 'widgets/router_banner.dart';
 import 'widgets/update_dialog.dart';
@@ -166,15 +165,9 @@ class RootShell extends ConsumerStatefulWidget {
 }
 
 class _RootShellState extends ConsumerState<RootShell> {
-  static const _pageTransitionDuration = Duration(milliseconds: 280);
-
-  int _currentPage = 0;
-  late final PageController _pageController;
-
   @override
   void initState() {
     super.initState();
-    _pageController = PageController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(backendWatchdogProvider);
@@ -189,37 +182,6 @@ class _RootShellState extends ConsumerState<RootShell> {
       if (mounted && update != null) await showReleaseUpdate(context, update);
     } catch (_) {
       // Offline startup is normal; Info shows errors for manual retries.
-    }
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  // ConfigsNotifier already refreshes the list after add/delete. Avoid
-  // remounting the whole page, which caused visible flashes on Android.
-  void _reloadConnection() {}
-
-  void _onNavSelect(int i) {
-    if (i == _currentPage || i < 0 || i >= 4) return;
-    setState(() => _currentPage = i);
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      // Sliding four backdrop-heavy pages at once is noticeably expensive on
-      // mobile GPUs. Android gets an immediate tab switch; desktop keeps the
-      // animated transition.
-      _pageController.animateToPage(
-        i,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
-    } else {
-      _pageController.animateToPage(
-        i,
-        duration: _pageTransitionDuration,
-        curve: Curves.easeInOutCubic,
-      );
     }
   }
 
@@ -288,39 +250,15 @@ class _RootShellState extends ConsumerState<RootShell> {
                   if (backendStatus == BackendStatus.dead)
                     _BackendOfflineBanner(),
                   Expanded(
-                    child: RepaintBoundary(
-                      child: PageView(
-                        controller: _pageController,
-                        physics: const PageScrollPhysics(
-                          parent: ClampingScrollPhysics(),
-                        ),
-                        onPageChanged: (i) {
-                          if (_currentPage != i) {
-                            setState(() => _currentPage = i);
-                          }
-                        },
-                        children: [
-                          _RetainedPage(
-                            key: const ValueKey('connection'),
-                            child: ConnectionPage(onReload: _reloadConnection),
-                          ),
-                          const _RetainedPage(
-                            key: ValueKey('settings'),
-                            child: SettingsPage(),
-                          ),
-                          const _RetainedPage(
-                            key: ValueKey('info'),
-                            child: InfoPage(),
-                          ),
-                          const _RetainedPage(
-                            key: ValueKey('logs'),
-                            child: LogsPage(),
-                          ),
-                        ],
-                      ),
+                    child: TabPager(
+                      pages: [
+                        ConnectionPage(onReload: _reloadConnection),
+                        const SettingsPage(),
+                        const InfoPage(),
+                        const LogsPage(),
+                      ],
                     ),
                   ),
-                  NavBar(currentIndex: _currentPage, onSelect: _onNavSelect),
                 ],
               ),
             ),
@@ -331,26 +269,8 @@ class _RootShellState extends ConsumerState<RootShell> {
   }
 }
 
-/// Keeps a visited page mounted so navigation preserves its scroll and form state.
-class _RetainedPage extends StatefulWidget {
-  const _RetainedPage({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  State<_RetainedPage> createState() => _RetainedPageState();
-}
-
-class _RetainedPageState extends State<_RetainedPage>
-    with AutomaticKeepAliveClientMixin<_RetainedPage> {
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return widget.child;
-  }
+void _reloadConnection() {
+  // ConfigsNotifier already refreshes after edits without remounting the page.
 }
 
 class _BackendOfflineBanner extends StatelessWidget {

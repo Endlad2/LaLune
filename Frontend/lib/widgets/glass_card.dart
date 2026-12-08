@@ -29,8 +29,14 @@ class GlassCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = SeasonPalette.fromContext(context);
     final borderRadius = BorderRadius.circular(radius);
-    final topAlpha = (0.38 + opacity * 0.45).clamp(0.0, 0.65);
-    final bottomAlpha = (0.28 + opacity * 0.35).clamp(0.0, 0.58);
+    // Mobile GPUs otherwise re-filter the wallpaper and animated particles
+    // under every moving card. Tint the surface instead on Android.
+    final lightweight =
+        !kIsWeb && Theme.of(context).platform == TargetPlatform.android;
+    final topAlpha = ((lightweight ? 0.76 : 0.38) + opacity * 0.45)
+        .clamp(0.0, lightweight ? 0.92 : 0.65);
+    final bottomAlpha = ((lightweight ? 0.65 : 0.28) + opacity * 0.35)
+        .clamp(0.0, lightweight ? 0.86 : 0.58);
 
     final decoration = BoxDecoration(
       gradient: LinearGradient(
@@ -63,18 +69,13 @@ class GlassCard extends StatelessWidget {
 
     final surface = DecoratedBox(decoration: decoration, child: content);
 
-    final effectiveBlur =
-        !kIsWeb && defaultTargetPlatform == TargetPlatform.android && blur > 14
-        ? 14.0
-        : blur;
-
     Widget body;
-    if (effectiveBlur <= 0) {
+    if (lightweight || blur <= 0) {
       body = surface;
     } else {
       final filter = ImageFilter.blur(
-        sigmaX: effectiveBlur,
-        sigmaY: effectiveBlur,
+        sigmaX: blur,
+        sigmaY: blur,
         tileMode: TileMode.clamp,
       );
       body = BackdropGroup.of(context) == null

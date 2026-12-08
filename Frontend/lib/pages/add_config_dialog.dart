@@ -6,6 +6,7 @@
 
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/glass_dialog.dart';
@@ -32,8 +33,9 @@ const _protocols = <String>[
 /// На iOS WDTToR недоступен: клиент там работает без NetworkExtension
 /// (трафик идёт в incy через SOCKS5), а WireGuard-туннелю нужен именно
 /// системный VPN-провайдер.
-List<String> protocolsForCurrentPlatform() =>
-    Platform.isIOS ? _protocols.where((p) => p != 'WDTToR').toList() : _protocols;
+List<String> protocolsForCurrentPlatform() => Platform.isIOS
+    ? _protocols.where((p) => p != 'WDTToR').toList()
+    : _protocols;
 
 String _placeholderFor(String protocol) {
   switch (protocol) {
@@ -51,17 +53,22 @@ String _placeholderFor(String protocol) {
 }
 
 Future<AddConfigResult?> showAddConfigDialog(BuildContext context) {
+  final lightweight =
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   return showPointDialog<AddConfigResult>(
     context: context,
     barrierDismissible: true,
     barrierColor: Colors.transparent,
     useRootNavigator: true,
-    builder: (_) => const _AddConfigDialog(),
+    fade: !lightweight,
+    builder: (_) => _AddConfigDialog(lightweight: lightweight),
   );
 }
 
 class _AddConfigDialog extends StatefulWidget {
-  const _AddConfigDialog();
+  const _AddConfigDialog({required this.lightweight});
+
+  final bool lightweight;
 
   @override
   State<_AddConfigDialog> createState() => _AddConfigDialogState();
@@ -89,8 +96,11 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
     Future<void>.delayed(const Duration(milliseconds: 300), () {
       final field = _linkKey.currentContext;
       if (mounted && _linkFocus.hasFocus && field != null) {
-        Scrollable.ensureVisible(field, duration: const Duration(milliseconds: 180),
-            alignment: 1);
+        Scrollable.ensureVisible(
+          field,
+          duration: const Duration(milliseconds: 180),
+          alignment: 1,
+        );
       }
     });
   }
@@ -106,14 +116,14 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
   void _save() {
     final link = _linkController.text.trim();
     if (link.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Введите ссылку')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Введите ссылку')));
       return;
     }
-    Navigator.of(context, rootNavigator: true).pop(
-      AddConfigResult(_protocol, link),
-    );
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).pop(AddConfigResult(_protocol, link));
   }
 
   /// Ссылка `mrtt://` однозначно определяет протокол: выбираем MRTT сразу при
@@ -129,6 +139,7 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
   Widget build(BuildContext context) {
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     return GlassAlertDialog(
+      blurBackdrop: !widget.lightweight,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: Colors.white.withOpacity(0.1)),
@@ -156,6 +167,7 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
               ),
               const SizedBox(height: 6),
               GlassSelectField(
+                lightweightDialog: widget.lightweight,
                 value: _protocol,
                 items: protocolsForCurrentPlatform(),
                 title: 'Протокол',
@@ -222,10 +234,7 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
           onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
           child: const Text('Отмена'),
         ),
-        ElevatedButton(
-          onPressed: _save,
-          child: const Text('Сохранить'),
-        ),
+        ElevatedButton(onPressed: _save, child: const Text('Сохранить')),
       ],
     );
   }

@@ -11,6 +11,7 @@ Future<T?> showPointDialog<T>({
   Color? barrierColor,
   bool useRootNavigator = true,
   Alignment origin = Alignment.center,
+  bool fade = true,
 }) {
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
@@ -33,14 +34,13 @@ Future<T?> showPointDialog<T>({
       transitionBuilder: (context, animation, _, child) {
         if (reduceMotion) return child;
         final eased = animation.drive(CurveTween(curve: Curves.easeOutCubic));
-        return FadeTransition(
-          opacity: eased,
-          child: ScaleTransition(
-            alignment: origin,
-            scale: eased.drive(Tween<double>(begin: 0.06, end: 1)),
-            child: child,
-          ),
+        final reveal = ScaleTransition(
+          alignment: origin,
+          scale: eased.drive(Tween<double>(begin: 0.06, end: 1)),
+          child: child,
         );
+        // Skip the temporary opacity layer on the lightweight route.
+        return fade ? FadeTransition(opacity: eased, child: reveal) : reveal;
       },
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
     ),
