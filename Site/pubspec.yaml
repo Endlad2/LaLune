@@ -1,6 +1,6 @@
 name: lalune_web
 description: LaLune — кроссплатформенный VPN-клиент (веб-версия)
-version: 1.1.2
+version: 1.1.3
 publish_to: 'none'
 
 environment:
