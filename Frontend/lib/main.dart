@@ -34,6 +34,7 @@ import 'pages/info_page.dart';
 import 'pages/logs_page.dart';
 import 'pages/settings_page.dart';
 import 'state/configs_notifier.dart';
+import 'state/update_provider.dart';
 import 'state/vpn_notifier.dart';
 import 'seasonal_effects.dart';
 import 'theme/app_theme.dart';
@@ -42,6 +43,7 @@ import 'theme/seasonal_theme.dart';
 import 'widgets/navbar.dart';
 import 'widgets/max_binding_actions.dart';
 import 'widgets/router_banner.dart';
+import 'widgets/update_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -174,8 +176,20 @@ class _RootShellState extends ConsumerState<RootShell> {
     super.initState();
     _pageController = PageController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref.read(backendWatchdogProvider);
+      _checkForUpdateOnStartup();
     });
+  }
+
+  Future<void> _checkForUpdateOnStartup() async {
+    try {
+      final result = await ref.read(updateCheckProvider.future);
+      final update = result.update;
+      if (mounted && update != null) await showReleaseUpdate(context, update);
+    } catch (_) {
+      // Offline startup is normal; Info shows errors for manual retries.
+    }
   }
 
   @override

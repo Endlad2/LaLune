@@ -15,9 +15,9 @@ REVISIONS = {
     'Halloween': 'e40d158ff29c38132e1b8734392278a1508bf71c',
     'Christmas': 'd86d1da438ac5f29ebee208423f012ebf3ff76e1',
 }
-ART = ('background.png', 'connect.png', 'settings.png', 'info.png', 'logs.png')
+ART = ('background.png', 'lune.png', 'connect.png', 'settings.png', 'info.png', 'logs.png')
 COMMON = {
-    'lune.png': REVISIONS['Default'], 'max_qr.jpg': REVISIONS['Christmas'],
+    'max_qr.jpg': REVISIONS['Christmas'],
     'icons/default_vpn.png': REVISIONS['Christmas'],
     'icons/trash.png': REVISIONS['Christmas'],
 }

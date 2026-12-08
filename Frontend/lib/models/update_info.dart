@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 class UpdateInfo {
-  final bool hasUpdate;
-  final String remoteTag;
-  final String localVersion;
-
   const UpdateInfo({
-    this.hasUpdate = false,
-    this.remoteTag = '',
-    this.localVersion = '',
+    required this.tag,
+    required this.name,
+    required this.changelog,
+    required this.url,
+    required this.publishedAt,
   });
 
-  factory UpdateInfo.fromJson(Map<String, dynamic> j) => UpdateInfo(
-        hasUpdate: (j['hasUpdate'] ?? false) as bool,
-        remoteTag: (j['remoteTag'] ?? '') as String,
-        localVersion: (j['localVersion'] ?? '') as String,
-      );
-
-  static const empty = UpdateInfo();
+  final String tag;
+  final String name;
+  final String changelog;
+  final Uri url;
+  final DateTime publishedAt;
 }

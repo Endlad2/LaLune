@@ -60,7 +60,7 @@ class ThemePack {
   }) async {
     final cache = cacheRoot ?? await getTemporaryDirectory();
     final directory = Directory(
-      '${cache.path}/lalune-themes-v1/${season.archiveName}',
+      '${cache.path}/lalune-themes-v2/${season.archiveName}',
     );
     final data = await rootBundle.load(
       'assets/themes/${season.archiveName}.zip',

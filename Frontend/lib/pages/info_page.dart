@@ -8,13 +8,15 @@ import '../widgets/glass_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/update_info.dart';
+import '../api/release_updates.dart';
+import '../state/update_provider.dart';
 import '../state/providers.dart';
 import '../theme/assets.dart';
 import '../theme/seasonal_theme.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/ios_socks_notice.dart';
 import '../widgets/toast.dart';
+import '../widgets/update_dialog.dart';
 import '../widgets/point_dialog.dart';
 
 class InfoPage extends ConsumerStatefulWidget {
@@ -25,77 +27,15 @@ class InfoPage extends ConsumerStatefulWidget {
 }
 
 class _InfoPageState extends ConsumerState<InfoPage> {
-  static const String _fallbackVersion = 'unknown';
-  String _laluneVersion = _fallbackVersion;
-
-  UpdateInfo _lalune = UpdateInfo.empty;
-  bool _checkingLaLune = false;
-  bool _isLatestStable = false;
-
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(_refreshAll);
-  }
-
-  Future<void> _refreshAll() async {
-    final api = ref.read(apiClientProvider);
-    var localVersion = _laluneVersion;
-
-    // Show the version reported by the running backend, which CI stamps
-    // with the exact release tag (stable version or STABLE-shortsha).
+  Future<void> _manualCheckLaLune() async {
     try {
-      final version = await api.getJson('/version');
-      final value = (version['backend'] ?? version['ui'] ?? '').toString();
-      if (value.isNotEmpty) {
-        localVersion = value;
-        if (mounted) setState(() => _laluneVersion = value);
-      }
-    } catch (_) {}
-
-    try {
-      final j = await api.getJson('/update/check');
-      final rawInfo = UpdateInfo.fromJson(j);
-      final sameStableVersion = _sameReleaseVersion(
-        localVersion,
-        rawInfo.remoteTag,
-      );
-      final info = sameStableVersion
-          ? UpdateInfo(
-              hasUpdate: false,
-              remoteTag: rawInfo.remoteTag,
-              localVersion: localVersion,
-            )
-          : rawInfo;
-      if (mounted) {
-        setState(() {
-          _lalune = info;
-          _isLatestStable = sameStableVersion;
-        });
+      final result = await ref.refresh(updateCheckProvider.future);
+      if (mounted && result.update != null) {
+        await showReleaseUpdate(context, result.update!);
       }
     } catch (_) {
-      if (mounted) setState(() => _isLatestStable = false);
+      // The error is shown inline with the retry button.
     }
-  }
-
-  bool _sameReleaseVersion(String local, String remote) {
-    String normalize(String value) {
-      final v = value.trim();
-      if (v.length > 1 && (v.startsWith('v') || v.startsWith('V'))) {
-        return v.substring(1);
-      }
-      return v;
-    }
-
-    final a = normalize(local);
-    final b = normalize(remote);
-    return a.isNotEmpty && b.isNotEmpty && a == b;
-  }
-
-  Future<void> _manualCheckLaLune() async {
-    setState(() => _checkingLaLune = true);
-    await _refreshAll();
-    if (mounted) setState(() => _checkingLaLune = false);
   }
 
   // ============================================================
@@ -189,6 +129,9 @@ class _InfoPageState extends ConsumerState<InfoPage> {
 
   @override
   Widget build(BuildContext context) {
+    final check = ref.watch(updateCheckProvider);
+    final result = check.asData?.value;
+    final update = result?.update;
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
       child: Center(
@@ -202,39 +145,33 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                       fontWeight: FontWeight.w700,
                       color: Color(0xFFE5484D))),
               const SizedBox(height: 4),
-              Text('Client v$_laluneVersion',
+              Text('LaLune $installedRelease',
                   style: TextStyle(color: Colors.white.withOpacity(0.5))),
               const SizedBox(height: 20),
 
               // LaLune
               _block('LaLune', [
-                _kv('Установлено', _laluneVersion),
-                _kv('Доступно', _lalune.remoteTag.isEmpty
-                    ? '—' : _lalune.remoteTag),
+                _kv('Установлено', installedRelease),
+                _kv('Доступно', result?.latestTag.isNotEmpty == true
+                    ? result!.latestTag : '—'),
               ]),
               _actionButton(
-                label: _checkingLaLune
+                label: check.isLoading
                     ? 'Проверка...'
                     : 'Проверить обновления LaLune',
-                onTap: _checkingLaLune ? null : _manualCheckLaLune,
+                onTap: check.isLoading ? null : _manualCheckLaLune,
               ),
-              if (_lalune.hasUpdate) ...[
+              if (!check.isLoading) ...[
                 const SizedBox(height: 8),
-                _updateHint(
-                  'Доступно обновление LaLune: ${_lalune.remoteTag}',
-                  onTap: () {
-                    final api = ref.read(apiClientProvider);
-                    api.getJson('/update/url').then((j) {
-                      final url = j['url'] as String? ?? '';
-                      if (url.isNotEmpty) {
-                        api.postJson('/platform/open-url', {'url': url});
-                      }
-                    });
-                  },
-                ),
-              ] else if (_isLatestStable) ...[
-                const SizedBox(height: 8),
-                _latestStableHint(),
+                if (check.hasError)
+                  const Text('Не удалось проверить обновления. Попробуйте ещё раз.')
+                else if (update != null)
+                  _updateHint(
+                    'Доступно обновление LaLune: ${update.tag}',
+                    onTap: () => showReleaseUpdate(context, update),
+                  )
+                else
+                  const Text('Новых обновлений не найдено'),
               ],
               const SizedBox(height: 18),
 
@@ -410,31 +347,6 @@ class _InfoPageState extends ConsumerState<InfoPage> {
               borderRadius: BorderRadius.circular(10)),
         ),
         child: Text(label),
-      ),
-    );
-  }
-
-  Widget _latestStableHint() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF7CFF9A).withOpacity(0.12),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF7CFF9A).withOpacity(0.35)),
-      ),
-      child: const Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.check_circle_outline, size: 17, color: Color(0xFF7CFF9A)),
-          SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              'Вы используете последнюю стабильную версию LaLune',
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
       ),
     );
   }

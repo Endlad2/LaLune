@@ -885,7 +885,9 @@ jobs:
 
       - name: Build Android APK (release, signed)
         working-directory: Frontend
-        run: flutter build apk --release
+        env:
+          LALUNE_RELEASE_TAG: ${{ needs.prepare-version.outputs.version }}
+        run: flutter build apk --release --dart-define="LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG"
 
       - name: Verify release APK contents and signature
         shell: bash
