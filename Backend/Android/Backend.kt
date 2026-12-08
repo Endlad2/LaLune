@@ -54,7 +54,7 @@ class Backend(private val context: Context) {
         // next to the original app (1062) without a bind conflict.
         const val LALUNE_TEST_PORT = 1064
         const val HOST = "127.0.0.1"
-        const val VERSION = "1.0.1"
+        const val VERSION = "1.2.0"
 
         /**
          * Куда пишут те, кто не является бэкендом, но обязан быть виден в
