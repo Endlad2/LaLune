@@ -135,6 +135,8 @@ jobs:
       - name: Build Flutter iOS frameworks
         shell: bash
         working-directory: Frontend
+        env:
+          LALUNE_RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
         run: |
           set -euo pipefail
 
@@ -197,7 +199,7 @@ jobs:
 
           # --debug/--profile default to true, so they must be switched off
           # explicitly; project.yml only links Flutter/Release.
-          FRAMEWORK_FLAGS=(--output=ios/Flutter --no-debug --no-profile --release)
+          FRAMEWORK_FLAGS=(--output=ios/Flutter --no-debug --no-profile --release "--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
 
           if run_attempt flutter-frameworks-nocodesign \
                flutter build ios-framework "${FRAMEWORK_FLAGS[@]}" --no-codesign; then
@@ -495,11 +497,13 @@ jobs:
 
       - name: Build Flutter app
         working-directory: Frontend
+        env:
+          LALUNE_RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
         run: |
           set -euo pipefail
           flutter config --enable-macos-desktop
           flutter pub get
-          flutter build macos --release
+          flutter build macos --release --dart-define="LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG"
 
       - name: Checkout ToTS
         uses: actions/checkout@v4

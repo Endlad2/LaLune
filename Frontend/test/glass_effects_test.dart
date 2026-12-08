@@ -6,7 +6,7 @@ import 'package:lalune/widgets/glass_dialog.dart';
 import 'package:lalune/widgets/navbar.dart';
 
 void main() {
-  testWidgets('Android keeps glass blur on cards and the navigation bar',
+  testWidgets('Android cards and navigation use lightweight tinted surfaces',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: ThemeData(platform: TargetPlatform.android),
@@ -21,16 +21,17 @@ void main() {
     expect(
         find.descendant(
             of: find.byType(GlassCard), matching: find.byType(BackdropFilter)),
-        findsOneWidget);
+        findsNothing);
     expect(
         find.descendant(
             of: find.byType(NavBar), matching: find.byType(BackdropFilter)),
-        findsOneWidget);
+        findsNothing);
   });
 
   testWidgets('cards share a blur only inside an explicit group',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(platform: TargetPlatform.linux),
       home: Scaffold(
         body: Column(children: [
           BackdropGroup(

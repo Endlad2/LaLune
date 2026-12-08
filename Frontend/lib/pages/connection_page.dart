@@ -25,7 +25,9 @@ import '../widgets/ios_socks_notice.dart';
 import '../widgets/moon_button.dart';
 import '../widgets/qr_scanner_dialog.dart';
 import '../widgets/toast.dart';
+import '../widgets/theme_picker_button.dart';
 import 'add_config_dialog.dart';
+import '../widgets/point_dialog.dart';
 
 String _formatTrafficBytes(int value) {
   if (value < 1024) return '$value B';
@@ -307,7 +309,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
   }
 
   Future<void> _confirmDelete(int id) async {
-    final ok = await showDialog<bool>(
+    final ok = await showPointDialog<bool>(
       context: context,
       barrierColor: Colors.transparent,
       builder: (ctx) => GlassAlertDialog(
@@ -394,7 +396,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
   }
 
   Future<void> _confirmDeleteSub(Subscription sub) async {
-    final ok = await showDialog<bool>(
+    final ok = await showPointDialog<bool>(
       context: context,
       barrierColor: Colors.transparent,
       builder: (ctx) => GlassAlertDialog(
@@ -652,6 +654,8 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                 _QrButton(onTap: _showQrScanner),
                 const SizedBox(width: 10),
               ],
+              const ThemePickerButton(),
+              const SizedBox(width: 10),
               if (isIosPlatform) ...[
                 const IosSocksNoticeButton(),
                 const SizedBox(width: 10),
@@ -705,7 +709,7 @@ class _QrButtonState extends State<_QrButton> {
               shape: BoxShape.circle,
               color: Colors.white.withOpacity(_hover ? 0.14 : 0.07),
               border: Border.all(
-                color: const Color(0xFF2FBF71)
+                color: Theme.of(context).colorScheme.primary
                     .withOpacity(_hover ? 0.72 : 0.42),
               ),
             ),
@@ -762,7 +766,7 @@ class _AddButtonState extends State<_AddButton> {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF2FBF71)
+                  color: Theme.of(context).colorScheme.primary
                       .withOpacity(_hover ? 0.35 : 0.0),
                   blurRadius: 18,
                   spreadRadius: 2,

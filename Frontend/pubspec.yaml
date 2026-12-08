@@ -22,6 +22,7 @@ dependencies:
   flutter_riverpod: ^2.5.1
 
   # Utils
+  archive: ^4.7.0
   shared_preferences: ^2.3.2
   path_provider: ^2.1.5
   share_plus: ^10.1.4
@@ -60,7 +61,7 @@ flutter_launcher_icons:
   image_path: "../Assets/icon.png"
 
   # Адаптивная иконка Android 8+
-  adaptive_icon_background: "#07160F"
+  adaptive_icon_background: "#0A0E2A"
   adaptive_icon_foreground: "../Assets/icon_foreground.png"
 
   # Убрать alpha у iOS (App Store не принимает прозрачность)
@@ -77,8 +78,9 @@ flutter:
   # Сюда build.py копирует корневой Assets/.
   assets:
     - auth/wb_chat_session.js
-    - assets/
-    - assets/icons/
+    - assets/themes/Default.zip
+    - assets/themes/Christmas.zip
+    - assets/themes/Halloween.zip
     - assets/openwrt/
     # Лицензия шрифта должна распространяться вместе с самим шрифтом (OFL 1.1).
     # Сами .ttf попадают в бандл через раздел fonts ниже, поэтому здесь только

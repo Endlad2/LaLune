@@ -3,19 +3,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lalune/pages/add_config_dialog.dart';
 
 void main() {
-  testWidgets('keeps the link field visible above a landscape keyboard',
-      (tester) async {
+  testWidgets('keeps the link field visible above a landscape keyboard', (
+    tester,
+  ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1200, 720);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) {
-      return TextButton(
-        onPressed: () => showAddConfigDialog(context),
-        child: const Text('open'),
-      );
-    })));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return TextButton(
+              onPressed: () => showAddConfigDialog(context),
+              child: const Text('open'),
+            );
+          },
+        ),
+      ),
+    );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextField));
@@ -32,12 +39,18 @@ void main() {
   });
 
   testWidgets('does not cover the page with a modal scrim', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) {
-      return TextButton(
-        onPressed: () => showAddConfigDialog(context),
-        child: const Text('open-no-scrim'),
-      );
-    })));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return TextButton(
+              onPressed: () => showAddConfigDialog(context),
+              child: const Text('open-no-scrim'),
+            );
+          },
+        ),
+      ),
+    );
 
     await tester.tap(find.text('open-no-scrim'));
     // Один pump только запускает переход маршрута: ModalBarrier появляется на
@@ -60,4 +73,48 @@ void main() {
     );
   });
 
+  for (final platform in [TargetPlatform.android, TargetPlatform.linux]) {
+    testWidgets('cold add + protocol dialogs on ${platform.name}', (
+      tester,
+    ) async {
+      final fast = platform == TargetPlatform.android;
+      AddConfigResult? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async =>
+                  result = await showAddConfigDialog(context),
+              child: const Text('+'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('+'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(ScaleTransition), findsWidgets);
+      expect(find.byType(BackdropFilter), fast ? findsNothing : findsOneWidget);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('CSQTT 2.1.9'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('ToTS'), findsOneWidget);
+      expect(
+        find.byType(BackdropFilter),
+        fast ? findsNothing : findsNWidgets(2),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('ToTS'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'tots://test');
+      await tester.tap(find.text('Сохранить'));
+      await tester.pumpAndSettle();
+      expect(result?.protocol, 'ToTS');
+      expect(result?.link, 'tots://test');
+    }, variant: TargetPlatformVariant({platform}));
+  }
 }

@@ -87,7 +87,7 @@ def resolve_release_version() -> str:
     return f"{stable}-{short_sha}"
 
 
-# Propagate to build.rs so the backend API/UI report the release tag.
+# Stamp both the desktop backend and the Flutter UI with the release tag.
 os.environ["LALUNE_VERSION"] = resolve_release_version()
 
 # ────────────────────────────────────────────────────────────────
@@ -284,17 +284,18 @@ def build_frontend(target_os: str) -> Path:
     # ── flutter pub get ──────────────────────────────────────
     run(["flutter", "pub", "get"], cwd=FRONTEND, label="flutter pub get")
 
+    release_define = f"--dart-define=LALUNE_RELEASE_TAG={os.environ['LALUNE_VERSION']}"
     # ── flutter build ────────────────────────────────────────
     if target_os == "windows":
-        run(["flutter", "build", "windows", "--release"], cwd=FRONTEND,
+        run(["flutter", "build", "windows", "--release", release_define], cwd=FRONTEND,
             label="flutter build windows --release")
         result_dir = FRONTEND / "build" / "windows" / "x64" / "runner" / "Release"
     elif target_os == "linux":
-        run(["flutter", "build", "linux", "--release"], cwd=FRONTEND,
+        run(["flutter", "build", "linux", "--release", release_define], cwd=FRONTEND,
             label="flutter build linux --release")
         result_dir = FRONTEND / "build" / "linux" / "x64" / "release" / "bundle"
     elif target_os == "macos":
-        run(["flutter", "build", "macos", "--release"], cwd=FRONTEND,
+        run(["flutter", "build", "macos", "--release", release_define], cwd=FRONTEND,
             label="flutter build macos --release")
         result_dir = FRONTEND / "build" / "macos" / "Build" / "Products" / "Release" / "lalune.app"
     else:

@@ -65,6 +65,46 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final protocol in ['ToTS', 'MRTT']) {
+    testWidgets('$protocol controls fit a narrow screen', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(320, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final client = MockClient((request) async => http.Response(
+            switch (request.url.path) {
+              '/settings' => jsonEncode(Settings().toJson()),
+              '/configs' => '[{"id":7,"protocol":"$protocol"}]',
+              '/configs/selected' => '{"id":7}',
+              '/vk/token/state' => '{"hasToken":false}',
+              _ => '{}',
+            },
+            200,
+          ));
+      addTearDown(client.close);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(ApiClient(httpClient: client)),
+        ],
+        child: const MaterialApp(home: Scaffold(body: SettingsPage())),
+      ));
+      await tester.pumpAndSettle();
+      final list = find.byType(Scrollable).first;
+      final label = find.text(protocol == 'ToTS' ? 'Провайдеры' : 'Транспорт и DNS');
+      await tester.scrollUntilVisible(label, 240, scrollable: list);
+      expect(find.text('Workers'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Сохранить настройки'),
+        240,
+        scrollable: list,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   for (final platform in [TargetPlatform.android, TargetPlatform.linux]) {
     testWidgets('manual VK sign-in and advanced options on $platform',
         (tester) async {

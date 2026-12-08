@@ -4,6 +4,7 @@
 
 import 'package:flutter/material.dart';
 import 'glass_dialog.dart';
+import 'point_dialog.dart';
 
 Future<bool?> showConfirmDialog(
   BuildContext context, {
@@ -12,7 +13,7 @@ Future<bool?> showConfirmDialog(
   String confirmLabel = 'Да',
   String cancelLabel = 'Отмена',
 }) {
-  return showDialog<bool>(
+  return showPointDialog<bool>(
     context: context,
     barrierColor: Colors.transparent,
     builder: (ctx) => GlassAlertDialog(

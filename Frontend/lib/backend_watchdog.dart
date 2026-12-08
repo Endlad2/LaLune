@@ -14,7 +14,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'api/api_client.dart';
 import 'state/providers.dart';
 
 enum BackendStatus { unknown, alive, dead }
@@ -71,6 +70,3 @@ final backendWatchdogProvider =
     StateNotifierProvider<BackendWatchdog, BackendStatus>((ref) {
   return BackendWatchdog(ref);
 });
-
-/// Утилита для проверки «жив ли API прямо сейчас».
-Future<bool> isBackendAlive(ApiClient api) => api.ping();

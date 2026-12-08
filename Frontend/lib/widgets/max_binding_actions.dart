@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../utils/mrtt_max_turn.dart';
 import 'toast.dart';
+import 'point_dialog.dart';
 
 final _groupUrl = RegExp(r'^https://web\.max\.ru/-[0-9]+$');
 
@@ -149,7 +150,7 @@ class MaxBinding extends ChangeNotifier {
       while (context.mounted) {
         final picked = await _pick();
         if (picked == null || !context.mounted) return;
-        final accepted = await showDialog<bool>(
+        final accepted = await showPointDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('Оставить эту привязку?'),
@@ -242,19 +243,18 @@ class _MaxBindingActionsState extends State<MaxBindingActions> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Text(
+            binding.groupUrl ?? 'Группа не выбрана',
+            style: Theme.of(context).textTheme.bodySmall,
+            overflow: TextOverflow.ellipsis,
+            maxLines: 2,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
             children: [
-              Expanded(
-                child: Text(
-                  binding.groupUrl ?? 'Группа не выбрана',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: Colors.white.withOpacity(binding.bound ? 0.75 : 0.45),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
+              OutlinedButton.icon(
                 onPressed: binding.busy
                     ? null
                     : () async {
@@ -263,26 +263,27 @@ class _MaxBindingActionsState extends State<MaxBindingActions> {
                         setState(() {});
                         widget.onChanged();
                       },
-                child: Text(binding.bound ? 'Изменить привязку' : 'Привязать'),
+                icon: const Icon(Icons.link, size: 18),
+                label: Text(binding.bound ? 'Изменить привязку' : 'Привязать'),
               ),
+              if (binding.bound)
+                TextButton(
+                  onPressed: binding.busy
+                      ? null
+                      : () async {
+                          await binding.unbind();
+                          if (!context.mounted) return;
+                          setState(() {});
+                          widget.onEnabled(false);
+                        },
+                  child: const Text('Отвязать'),
+                ),
             ],
           ),
-          if (binding.busy) const LinearProgressIndicator(),
-          if (binding.bound)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: binding.busy
-                    ? null
-                    : () async {
-                        await binding.unbind();
-                        if (!context.mounted) return;
-                        setState(() {});
-                        widget.onEnabled(false);
-                      },
-                child: const Text('Отвязать'),
-              ),
-            ),
+          if (binding.busy) ...[
+            const SizedBox(height: 8),
+            const LinearProgressIndicator(),
+          ],
         ],
       );
     },
