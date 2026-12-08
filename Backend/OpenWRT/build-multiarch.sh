@@ -64,14 +64,32 @@ if [ -n "$qemu" ]; then
 fi
 
 fetch() {
-    local url=$1 destination=$2 expected_sha=$3
-    if [ ! -f "$destination" ]; then
-        curl --fail --location --retry 5 --retry-delay 3 --output "$work/download" "$url"
-        printf '%s  %s\n' "$expected_sha" "$work/download" | sha256sum --check
-        mv "$work/download" "$destination"
-    else
+    local url=$1 destination=$2 expected_sha=$3 fallback=${4:-}
+    local source
+    local -a sources=("$url")
+
+    if [ -f "$destination" ]; then
         printf '%s  %s\n' "$expected_sha" "$destination" | sha256sum --check
+        return
     fi
+
+    if [ -n "$fallback" ]; then
+        sources+=("$fallback")
+    fi
+    for source in "${sources[@]}"; do
+        log "Downloading ${destination##*/} from $source"
+        if curl --fail --location --silent --show-error \
+            --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 180 --retry 3 --retry-delay 3 --retry-max-time 60 \
+            --output "$work/download" "$source" &&
+            printf '%s  %s\n' "$expected_sha" "$work/download" | sha256sum --check; then
+            mv -- "$work/download" "$destination"
+            return
+        fi
+        log "Download or checksum verification failed: $source"
+        rm -f -- "$work/download"
+    done
+    fail "could not download a verified ${destination##*/}"
 }
 
 # ---- pinned zig --------------------------------------------------------
@@ -176,7 +194,10 @@ run_target() {  # run a target binary natively or under qemu-user
 build_core() (
     local repo=$1 commit=$2 expected_sha=$3 name=$4
     local zip="$cache/$repo-$commit.zip"
-    fetch "https://github.com/Endlad2/$repo/archive/$commit.zip" "$zip" "$expected_sha"
+    # The public archive URL normally redirects here. Prefer the actual ZIP
+    # endpoint to avoid a failing redirect hop, but keep the same pinned bytes.
+    fetch "https://codeload.github.com/Endlad2/$repo/zip/$commit" "$zip" "$expected_sha" \
+        "https://github.com/Endlad2/$repo/archive/$commit.zip"
     unzip -q "$zip" -d "$work"
     cd "$work/$repo-$commit/rust-client"
     if [ "$patch_atomics" = 1 ]; then
