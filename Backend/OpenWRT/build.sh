@@ -37,8 +37,9 @@ fetch() {
 
 sdk_name=openwrt-sdk-25.12.5-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64
 sdk_archive="$sdk_name.tar.zst"
-fetch "https://downloads.openwrt.org/releases/25.12.5/targets/armsr/armv8/$sdk_archive" \
-    "$cache/$sdk_archive" 1b0316604a3e820b2b008a1baff3f9dac6716af942bef800930e58c7de98c98b
+bash "$backend_dir/fetch-sdk.sh" "https://downloads.openwrt.org/releases/25.12.5/targets/armsr/armv8/$sdk_archive" \
+    "$cache/$sdk_archive" 1b0316604a3e820b2b008a1baff3f9dac6716af942bef800930e58c7de98c98b \
+    259249686 "${OPENWRT_SDK_ARMSR_DRIVE_IDS:-}"
 sdk="$cache/$sdk_name"
 if [ ! -d "$sdk" ]; then
     log "Распаковываю OpenWRT SDK"

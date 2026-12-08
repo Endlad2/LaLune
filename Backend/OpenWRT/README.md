@@ -110,3 +110,17 @@ curl http://127.0.0.1:1062/core/protocols
 Backend использует `~/.la-lune/` для `configs.db`, `settings.json`, `token.json`,
 логов и PID-файла установщика. Встроенные core извлекаются только на время
 запуска и не требуют постоянного файла `csqtt-client-aarch64`.
+
+### SDK mirror for CI
+
+For the pinned OpenWrt 25.12.5 SDKs, the build can download Google Drive
+parts instead of fetching the whole archive from the upstream server.
+Set `OPENWRT_SDK_ARMSR_DRIVE_IDS` and `OPENWRT_SDK_RAMIPS_DRIVE_IDS` in
+GitHub Actions repository variables. Each value is the three Drive file
+IDs, separated by spaces, in part order `00 01 02` (84 MiB chunks).
+Only these public SDK parts need to be readable by the runner. Do not
+put account tokens in these variables or share the whole folder.
+
+The fetcher checks the expected byte length and pinned SHA‑256 before
+installing an archive in the cache. If Drive fails or is unconfigured,
+it tries the UFPR mirror and then the original OpenWrt download server.

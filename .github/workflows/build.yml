@@ -328,6 +328,8 @@ jobs:
             curl zstd zip unzip cmake jq qemu-user binutils
       - name: Build OpenWRT backend + bundled cores
         working-directory: Backend/OpenWRT
+        env:
+          OPENWRT_SDK_ARMSR_DRIVE_IDS: ${{ vars.OPENWRT_SDK_ARMSR_DRIVE_IDS }}
         run: |
           set -o pipefail
           chmod +x build.sh
@@ -388,6 +390,8 @@ jobs:
 
       - name: Build ramips (mipsel_24kc) backend and bundled cores
         working-directory: Backend/OpenWRT
+        env:
+          OPENWRT_SDK_RAMIPS_DRIVE_IDS: ${{ vars.OPENWRT_SDK_RAMIPS_DRIVE_IDS }}
         run: bash build-ramips.sh
 
       - name: Smoke-test the ramips backend under QEMU

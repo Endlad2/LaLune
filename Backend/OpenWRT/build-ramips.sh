@@ -23,8 +23,9 @@ fetch() {
 
 sdk_name=openwrt-sdk-25.12.5-ramips-mt7621_gcc-14.3.0_musl.Linux-x86_64
 sdk_archive="$sdk_name.tar.zst"
-fetch "https://downloads.openwrt.org/releases/25.12.5/targets/ramips/mt7621/$sdk_archive" \
-    "$cache/$sdk_archive" 9962084f4131610e90e48bc864c6ceade0b238f15f335de5f672910532b20e9c
+bash "$backend_dir/fetch-sdk.sh" "https://downloads.openwrt.org/releases/25.12.5/targets/ramips/mt7621/$sdk_archive" \
+    "$cache/$sdk_archive" 9962084f4131610e90e48bc864c6ceade0b238f15f335de5f672910532b20e9c \
+    230083003 "${OPENWRT_SDK_RAMIPS_DRIVE_IDS:-}"
 sdk="$cache/$sdk_name"
 if [ ! -d "$sdk" ]; then
     tar --zstd -xf "$cache/$sdk_archive" -C "$work"
