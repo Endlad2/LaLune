@@ -329,7 +329,7 @@ jobs:
       - name: Build OpenWRT backend + bundled cores
         working-directory: Backend/OpenWRT
         env:
-          OPENWRT_SDK_ARMSR_DRIVE_IDS: ${{ vars.OPENWRT_SDK_ARMSR_DRIVE_IDS }}
+          OPENWRT_SDK_ARMSR_DRIVE_IDS: ${{ vars.OPENWRT_SDK_ARMSR_DRIVE_IDS || '1ItQmGSrW-kIit2qkCZGbTLO4N9bVWaqa 1DInTBoivm4B60qcuHc78uBdB7Anr5hSl 16aBBzfqFkRB8VGBilxSB48e8aYp25xp2' }}
         run: |
           set -o pipefail
           chmod +x build.sh
@@ -391,7 +391,7 @@ jobs:
       - name: Build ramips (mipsel_24kc) backend and bundled cores
         working-directory: Backend/OpenWRT
         env:
-          OPENWRT_SDK_RAMIPS_DRIVE_IDS: ${{ vars.OPENWRT_SDK_RAMIPS_DRIVE_IDS }}
+          OPENWRT_SDK_RAMIPS_DRIVE_IDS: ${{ vars.OPENWRT_SDK_RAMIPS_DRIVE_IDS || '1oUyfCjXg0Ghwgsw2g209EkFlVHjoVyib 1IsUItWOoI7DTZNnL5JEmSWQ_njWCaDeY 1u5mINbNwg-hABM6CtYB2RgdzmAXw-SQZ' }}
         run: bash build-ramips.sh
 
       - name: Smoke-test the ramips backend under QEMU
