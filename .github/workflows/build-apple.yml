@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: apple-release-${{ github.repository }}
-  cancel-in-progress: false
+  group: apple-release-${{ github.repository }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Keep a single Flutter version across all workflows: the app code and

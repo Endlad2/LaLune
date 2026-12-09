@@ -232,7 +232,7 @@ build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
 build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
     f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
-build_core RoVS 8b0e5f579df21e485495f81c9ca26693420addd1 "" rovs-client
+build_core RoVS e32ec8b2a4567270d1dac73cf50d5e7ad83d131b "" rovs-client
 
 # ToTS и WDTToR собираются из исходников тем же тулчейном (zig + build-std),
 # что и ядра CSQTT.

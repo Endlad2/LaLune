@@ -25,7 +25,34 @@ env:
   MRTT_REVISION: stable
   LALUNE_VERSION: ${{ inputs.stable_version }}
 
+concurrency:
+  group: lalune-build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  cancel-superseded-pr-builds:
+    name: Cancel superseded PR builds
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Cancel older builds of this PR branch only
+        shell: bash
+        run: |
+          set -euo pipefail
+          created="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch="$HEAD_BRANCH" -f event=pull_request -F per_page=100 --paginate |
+            jq -r --arg sha "$HEAD_SHA" --arg created "$created" '.workflow_runs[] | select(.head_sha != $sha and .created_at < $created and .status != "completed" and (.name == "Build LaLune" or .name == "Build Apple")) | .id' |
+            while IFS= read -r run; do
+              echo "Cancelling superseded run $run"
+              gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel" || echo "::warning::Could not cancel run $run (it may already be finished)"
+            done
+
 
   # ============================================================
   #  Version preparation / manual commit

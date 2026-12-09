@@ -54,7 +54,7 @@ class CoreManager(private val context: Context) {
         const val PROTO_CSQTT_251 = "CSQTT 2.5.1"
         const val PROTO_CSQTTR = "CSQTTR"
         const val PROTO_ROVS = "RoVS"
-        const val ROVS_RELEASE = "2026.12.09.05.16"
+        const val ROVS_RELEASE = "2026.12.09.06.50"
 
         fun effectiveSettings(settings: org.json.JSONObject, protocol: String): org.json.JSONObject {
             if (!protocol.equals(PROTO_ROVS, ignoreCase = true)) return settings

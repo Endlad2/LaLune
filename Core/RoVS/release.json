@@ -1,7 +1,7 @@
 {
   "repository": "Endlad2/RoVS",
-  "tag": "2026.12.09.05.16",
-  "commit": "8b0e5f579df21e485495f81c9ca26693420addd1",
+  "tag": "2026.12.09.06.50",
+  "commit": "e32ec8b2a4567270d1dac73cf50d5e7ad83d131b",
   "assets": {
     "client-linux-arm64": {
       "sha256": "4335d42bf7628965bd5ad39178bb188d94b2abcb977ede7bbd570f3c894464b0",
@@ -24,7 +24,7 @@
       "size": 10520056
     },
     "client-windows-x86_64.exe": {
-      "sha256": "54b64df92a15a8556fdfeb8e0af99b3fc55234cd7457f24e98402d54e55df109",
+      "sha256": "4589105df80037c11f7d76991a20ed5b84fd230bbb2e2a8cca796bd90fc2dfd2",
       "size": 10835456
     },
     "libclient-android-arm64-v8a.so": {
@@ -40,8 +40,8 @@
       "size": 11152416
     },
     "librovs_ios_core.a": {
-      "sha256": "7e99c8bfd3341ce40345275fa8b0460472681334967dfb2faed756b0d3488526",
-      "size": 43875480
+      "sha256": "d79bfcbdf3575ba7cf32ac3d6e535ca122d131a7ee0bd224b9ce5bd950c5a45b",
+      "size": 44027072
     }
   },
   "iosCommit": "e32ec8b2a4567270d1dac73cf50d5e7ad83d131b"

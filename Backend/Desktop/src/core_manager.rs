@@ -22,7 +22,7 @@ pub const CSQTTR_URL_TEMPLATE: &str =
 
 pub const CSQTT_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/csqtt-core/releases/download/{VER}/{FILE}";
-pub const ROVS_RELEASE: &str = "2026.12.09.05.16";
+pub const ROVS_RELEASE: &str = "2026.12.09.06.50";
 pub const CSQTT_219_RELEASE: &str = "2026.09.17.17.36";
 const TOTS_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/{FILE}";
