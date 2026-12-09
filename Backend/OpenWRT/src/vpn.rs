@@ -25,7 +25,7 @@ pub const CORE_LISTEN_PORT: u16 = 52230;
 pub const WDTT_TUN_NAME: &str = "wdtt0";
 pub const TUN_NAME: &str = "lalune0";
 pub const TUN_MTU: u16 = 1300;
-pub const ROVS_MAX_MTU: u16 = 1280;
+pub const ROVS_MAX_MTU: u16 = 1040;
 
 pub fn mtu_for_core(rovs: bool) -> u16 {
     if rovs { TUN_MTU.min(ROVS_MAX_MTU) } else { TUN_MTU }
@@ -36,7 +36,7 @@ mod rovs_mtu_tests {
     use super::*;
     #[test]
     fn only_rovs_uses_the_lower_mtu() {
-        assert_eq!(mtu_for_core(true), 1280);
+        assert_eq!(mtu_for_core(true), 1040);
         assert_eq!(mtu_for_core(false), 1300);
     }
 }
