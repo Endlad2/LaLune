@@ -44,15 +44,14 @@ manifest.write_text(
 lock = client / "Cargo.lock"
 text = lock.read_text(encoding="utf-8")
 package = "\n[[package]]\n"
-import tomllib
-name = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["name"]
+name = re.search(r'(?m)^name\s*=\s*"([^"]+)"', manifest.read_text(encoding="utf-8")).group(1)
 client_package = package + f'name = "{name}"\n'
 before, client_and_rest = text.split(client_package, 1)
 upstream_client, after = client_and_rest.split(package, 1)
 assert '\n "primp",\n' in upstream_client
 upstream_client = upstream_client.replace('\n "primp",\n', '\n "portable-atomic",\n "primp",\n', 1)
 marker = package + 'name = "powerfmt"'
-assert marker in after and 'name = "portable-atomic"' not in text
+assert marker in text and 'name = "portable-atomic"' not in text
 portable_atomic = """
 [[package]]
 name = "portable-atomic"
@@ -61,6 +60,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 """
 lock.write_text(
-    before + client_package + upstream_client + package + after.replace(marker, portable_atomic + marker, 1),
+    (before + client_package + upstream_client + package + after).replace(marker, portable_atomic + marker, 1),
     encoding="utf-8",
 )
