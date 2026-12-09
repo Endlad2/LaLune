@@ -427,6 +427,7 @@ jobs:
             Backend/OpenWRT/output/lalune-openwrt-cores-ramips.zip
             Backend/OpenWRT/output/csqtt-client-ramips
             Backend/OpenWRT/output/csqttr-client-ramips
+            Backend/OpenWRT/output/rovs-client-ramips
             Backend/OpenWRT/output/csqtt-219-ramips
             Backend/OpenWRT/output/tots-openwrt-ramips
             Backend/OpenWRT/output/wdtt-core-ramips
@@ -775,6 +776,14 @@ jobs:
           file "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so"
           file "$DEST/x86_64/libcsqttr-android-x86_64.so"
 
+      - name: Download verified RoVS Android binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            python3 scripts/fetch-rovs-asset.py "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/librovs-android-$abi.so"
+          done
+
       - name: Checkout ToTS
         uses: actions/checkout@v4
         with:
@@ -900,7 +909,10 @@ jobs:
           APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
           [ -n "$APK" ] || { echo "::error::Flutter did not produce app-release.apk"; exit 1; }
           echo "APK: $APK"
-          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|libtots|libmrtt|libmdtt' || true
+          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|librovs-android|libtots|libmrtt|libmdtt' || true
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
+          done
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK"
@@ -1200,7 +1212,7 @@ jobs:
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
           cp release/openwrt-ramips/lalune-openwrt-cores-ramips.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips-lean release/assets/
-          for core in csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core; do
+          for core in csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core rovs-client; do
             cp "release/openwrt-ramips/$core-ramips" release/assets/
           done
           for abi in x86_64 i386 armv7 armv5 mips; do
@@ -1290,6 +1302,7 @@ jobs:
             release/assets/lalune-openwrt-backend-ramips-lean
             release/assets/csqtt-client-ramips
             release/assets/csqttr-client-ramips
+            release/assets/rovs-client-ramips
             release/assets/csqtt-219-ramips
             release/assets/lalune-openwrt-backend-x86_64
             release/assets/lalune-openwrt-cores-x86_64.zip

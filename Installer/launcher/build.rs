@@ -8,6 +8,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use sha2::{Digest, Sha256};
 
 const URL_LALUNE_ZIP: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/LaLune-Windows.zip";
@@ -166,6 +167,16 @@ fn main() -> Result<()> {
     fs::write(out.join("LATEST.CSQTT-2.1.9"), CSQTT_219_VERSION)?;
     download(&client, URL_CSQTTR_EXE, &out.join("csqttr-windows-x86_64.exe"))?;
     download(&client, URL_LATEST_CSQTTR, &out.join("LATEST.CSQTTR"))?;
+    let rovs = out.join("rovs-windows-x86_64.exe");
+    const ROVS_SHA: &str = "54b64df92a15a8556fdfeb8e0af99b3fc55234cd7457f24e98402d54e55df109";
+    if rovs.is_file() && format!("{:x}", Sha256::digest(fs::read(&rovs)?)) != ROVS_SHA {
+        fs::remove_file(&rovs)?;
+    }
+    download(&client, "https://github.com/Endlad2/RoVS/releases/download/2026.12.09.05.16/client-windows-x86_64.exe", &rovs)?;
+    if format!("{:x}", Sha256::digest(fs::read(&rovs)?)) != ROVS_SHA {
+        bail!("RoVS SHA-256 mismatch");
+    }
+    fs::write(out.join("LATEST.RoVS"), "2026.12.09.05.16")?;
     download(&client, URL_LATEST_CSQTT, &out.join("LATEST.Csqtt"))?;
     download(&client, URL_ICON, &out.join("icon.ico"))?;
     println!("cargo:rerun-if-env-changed=LALUNE_TOTS_CLIENT");

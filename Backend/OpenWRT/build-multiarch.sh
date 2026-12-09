@@ -193,12 +193,19 @@ run_target() {  # run a target binary natively or under qemu-user
 
 build_core() (
     local repo=$1 commit=$2 expected_sha=$3 name=$4
-    local zip="$cache/$repo-$commit.zip"
-    # The public archive URL normally redirects here. Prefer the actual ZIP
-    # endpoint to avoid a failing redirect hop, but keep the same pinned bytes.
-    fetch "https://codeload.github.com/Endlad2/$repo/zip/$commit" "$zip" "$expected_sha" \
-        "https://github.com/Endlad2/$repo/archive/$commit.zip"
-    unzip -q "$zip" -d "$work"
+    if [ "$repo" = RoVS ]; then
+        git init -q "$work/$repo-$commit"
+        git -C "$work/$repo-$commit" fetch -q --depth 1 "https://github.com/Endlad2/RoVS.git" "$commit"
+        git -C "$work/$repo-$commit" checkout -q --detach FETCH_HEAD
+        test "$(git -C "$work/$repo-$commit" rev-parse HEAD)" = "$commit"
+    else
+        local zip="$cache/$repo-$commit.zip"
+        # The public archive URL normally redirects here. Prefer the actual ZIP
+        # endpoint to avoid a failing redirect hop, but keep the same pinned bytes.
+        fetch "https://codeload.github.com/Endlad2/$repo/zip/$commit" "$zip" "$expected_sha" \
+            "https://github.com/Endlad2/$repo/archive/$commit.zip"
+        unzip -q "$zip" -d "$work"
+    fi
     cd "$work/$repo-$commit/rust-client"
     if [ "$patch_atomics" = 1 ]; then
         python3 "$backend_dir/ramips-core-portability.py" .
@@ -225,6 +232,8 @@ build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
 build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
     f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
+build_core RoVS 8b0e5f579df21e485495f81c9ca26693420addd1 "" rovs-client
+
 # ToTS и WDTToR собираются из исходников тем же тулчейном (zig + build-std),
 # что и ядра CSQTT.
 source "$backend_dir/build-thirdparty-cores.sh"
@@ -234,7 +243,7 @@ build_wdtt_core "$work/wdtt-core"
 (
     cd "$work"
     zip -9 -X openwrt-cores.zip \
-        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core
+        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core rovs-client
     unzip -t openwrt-cores.zip
 )
 export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"

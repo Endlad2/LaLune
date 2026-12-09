@@ -29,6 +29,8 @@ for tag in "$CSQTT" "$CSQTTR" "$WDTT"; do test -n "$tag"; done
 download csqtt-core "$CSQTT" client-macos-x86_64 "$DEST/csqtt-core"
 download csqtt-core "$CSQTT_219" client-macos-x86_64 "$DEST/csqtt-219"
 download csqttr-core "$CSQTTR" client-macos-x86_64 "$DEST/csqttr-core"
+python3 "$(dirname "$0")/fetch-rovs-asset.py" client-macos-x86_64 "$DEST/rovs-core"
+printf '%s\n' '2026.12.09.05.16' > "$DEST/LATEST.RoVS"
 download wdtt-rslib "$WDTT" wdtt-core-macos-universal "$DEST/wdtt-core"
 test -s "$TOTS_BIN"
 cp "$TOTS_BIN" "$DEST/tots-client"
@@ -40,13 +42,13 @@ printf '%s\n' "$CSQTTR" > "$DEST/LATEST.Csqttr"
 printf '%s\n' "$TOTS_REVISION" > "$DEST/LATEST.ToTS"
 printf '%s\n' latest > "$DEST/LATEST.WDTToR"
 
-for core in csqtt-core csqtt-219 csqttr-core; do
-  lipo -verify_arch x86_64 "$DEST/$core"
+for core in csqtt-core csqtt-219 csqttr-core rovs-core; do
+  lipo "$DEST/$core" -verify_arch x86_64
 done
-lipo -verify_arch arm64 x86_64 "$DEST/wdtt-core"
-lipo -verify_arch arm64 "$DEST/tots-client"
+lipo "$DEST/wdtt-core" -verify_arch arm64 x86_64
+lipo "$DEST/tots-client" -verify_arch arm64
 
-for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
+for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client; do
   chmod 755 "$DEST/$core"
   codesign --force --sign - "$DEST/$core"
   codesign --verify --strict "$DEST/$core"

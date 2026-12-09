@@ -297,6 +297,19 @@ function Main {
     Copy-Item -LiteralPath $csqttExe -Destination (Join-Path $APPDATA_DIR 'csqtt-core.exe') -Force
     Copy-Item -LiteralPath $csqtt219Exe -Destination (Join-Path $APPDATA_DIR 'csqtt-219.exe') -Force
 
+    # RoVS (pinned, verified)
+    $rovsExe = Join-Path $TEMP_DIR 'rovs-windows-x86_64-2026.12.09.05.16.exe'
+    $rovsHash = '54b64df92a15a8556fdfeb8e0af99b3fc55234cd7457f24e98402d54e55df109'
+    if ((Test-Path -LiteralPath $rovsExe) -and ((Get-FileHash -LiteralPath $rovsExe -Algorithm SHA256).Hash -ne $rovsHash)) {
+        Remove-Item -LiteralPath $rovsExe -Force
+    }
+    Download-File -Url 'https://github.com/Endlad2/RoVS/releases/download/2026.12.09.05.16/client-windows-x86_64.exe' -Dest $rovsExe
+    if ((Get-FileHash -LiteralPath $rovsExe -Algorithm SHA256).Hash -ne $rovsHash) {
+        throw 'RoVS SHA-256 mismatch'
+    }
+    Copy-Item -LiteralPath $rovsExe -Destination (Join-Path $APPDATA_DIR 'rovs-core.exe') -Force
+    Set-Content -LiteralPath (Join-Path $APPDATA_DIR 'LATEST.RoVS') -Value '2026.12.09.05.16' -NoNewline -Encoding ascii
+
     # CSQTTR core
     Copy-Item -LiteralPath $csqttrExe -Destination (Join-Path $APPDATA_DIR 'csqttr-core.exe') -Force
 

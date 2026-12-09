@@ -33,7 +33,7 @@ APP_SOURCE="$MOUNT_POINT/LaLune.app"
 if [ ! -d "$APP_SOURCE" ]; then APP_SOURCE="$MOUNT_POINT/lalune.app"; fi
 [ -d "$APP_SOURCE" ] || fail "В DMG не найден .app bundle."
 CORES="$APP_SOURCE/Contents/Resources/cores"
-for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
+for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client; do
   [ -s "$CORES/$core" ] && [ -x "$CORES/$core" ] || fail "В DMG отсутствует ядро $core. Нужен новый релиз LaLune."
 done
 codesign --verify --deep --strict "$APP_SOURCE" || fail "Ошибка проверки подписи приложения."

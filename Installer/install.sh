@@ -187,6 +187,21 @@ main() {
             warn "MRTT: для $(uname -m) нет desktop-бинарника; пропускаю"
         fi
     fi
+    local rovs_exe="$TEMP_DIR/rovs-${csqtt_asset}-2026.12.09.05.16"
+    local rovs_sha
+    case "$csqtt_asset" in
+        client-linux-arm64) rovs_sha="4335d42bf7628965bd5ad39178bb188d94b2abcb977ede7bbd570f3c894464b0" ;;
+        client-linux-armv7) rovs_sha="84f5ca0f20eb8df1d958e39f63c6574561431933dfcf4c972c2f1856291d2dc3" ;;
+        client-linux-i686) rovs_sha="adb0db0df103b63d5d30bbd926915710183f5bddf053864f223357014c104c31" ;;
+        client-linux-x86_64) rovs_sha="15803782b850f712b89d1d7784342da8b0255bfc4936fa75144837f1f31dd9c1" ;;
+        *) fail "Нет RoVS для $csqtt_asset"; exit 1 ;;
+    esac
+    if [ -f "$rovs_exe" ] && ! printf '%s  %s\n' "$rovs_sha" "$rovs_exe" | sha256sum --check --status; then
+        rm -f "$rovs_exe"
+    fi
+    download "https://github.com/Endlad2/RoVS/releases/download/2026.12.09.05.16/$csqtt_asset" "$rovs_exe"
+    printf '%s  %s\n' "$rovs_sha" "$rovs_exe" | sha256sum --check
+
     ok "файлы готовы"
 
     mkdir -p "$APPDATA_DIR" "$APP_DIR"
@@ -228,6 +243,9 @@ main() {
     cp -f "$csqttr_exe" "${APPDATA_DIR}/csqttr-core"
     chmod +x "${APPDATA_DIR}/csqttr-core"
     cp -f "$latest_csqttr" "${APPDATA_DIR}/LATEST.CSQTTR"
+    step "Кладу RoVS core"
+    install -m 755 "$rovs_exe" "${APPDATA_DIR}/rovs-core"
+    printf '%s\n' '2026.12.09.05.16' > "${APPDATA_DIR}/LATEST.RoVS"
 
 
     if [ "$tots_supported" = "1" ]; then

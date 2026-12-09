@@ -1,0 +1,47 @@
+{
+  "repository": "Endlad2/RoVS",
+  "tag": "2026.12.09.05.16",
+  "commit": "8b0e5f579df21e485495f81c9ca26693420addd1",
+  "assets": {
+    "client-linux-arm64": {
+      "sha256": "4335d42bf7628965bd5ad39178bb188d94b2abcb977ede7bbd570f3c894464b0",
+      "size": 9576264
+    },
+    "client-linux-armv7": {
+      "sha256": "84f5ca0f20eb8df1d958e39f63c6574561431933dfcf4c972c2f1856291d2dc3",
+      "size": 8131488
+    },
+    "client-linux-i686": {
+      "sha256": "adb0db0df103b63d5d30bbd926915710183f5bddf053864f223357014c104c31",
+      "size": 9810596
+    },
+    "client-linux-x86_64": {
+      "sha256": "15803782b850f712b89d1d7784342da8b0255bfc4936fa75144837f1f31dd9c1",
+      "size": 11474608
+    },
+    "client-macos-x86_64": {
+      "sha256": "6b012e14e672e59d9e9df54e10e10b2ba388b8d481628542bed20d33bed4c0bc",
+      "size": 10520056
+    },
+    "client-windows-x86_64.exe": {
+      "sha256": "54b64df92a15a8556fdfeb8e0af99b3fc55234cd7457f24e98402d54e55df109",
+      "size": 10835456
+    },
+    "libclient-android-arm64-v8a.so": {
+      "sha256": "bc820183910d4417745e60210fe4a74c0284b158f95d237db4e16dab506cd839",
+      "size": 9495248
+    },
+    "libclient-android-armeabi-v7a.so": {
+      "sha256": "91cffecd2f33d2bfb6b3a4aa0d57fae3abd26ce426461a258ebca7a8a3cef5a8",
+      "size": 6943112
+    },
+    "libclient-android-x86_64.so": {
+      "sha256": "a4b9df601e5cac180038c11b7a32aab48e51505edc8a52e78b31fc56a0d20a18",
+      "size": 11152416
+    },
+    "librovs_ios_core.a": {
+      "sha256": "7e99c8bfd3341ce40345275fa8b0460472681334967dfb2faed756b0d3488526",
+      "size": 43875480
+    }
+  }
+}

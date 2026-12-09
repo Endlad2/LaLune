@@ -29,11 +29,12 @@ const MIGRATED_FILES: [&str; 7] = [
 /// Cores that were downloaded into the old directory. Copying them avoids a
 /// pointless re-download after the directory moves.
 #[cfg(not(target_os = "windows"))]
-const MIGRATED_CORES: [&str; 6] = [
+const MIGRATED_CORES: [&str; 7] = [
     "tots-client",
     "csqtt-core",
     "csqtt-219",
     "csqttr-core",
+    "rovs-core",
     "wdtt-core",
     "wintun.dll",
 ];
@@ -290,6 +291,7 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
         ("csqtt-core", "LATEST.Csqtt"),
         ("csqtt-219", "LATEST.CSQTT-2.1.9"),
         ("csqttr-core", "LATEST.Csqttr"),
+        ("rovs-core", "LATEST.RoVS"),
         ("wdtt-core", "LATEST.WDTToR"),
         ("tots-client", "LATEST.ToTS"),
     ] {
@@ -299,6 +301,7 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
         let dest = app_dir.join(name);
         let source = bundled.join(name);
         let marker_path = app_dir.join(marker);
+        if name == "rovs-core" && !source.is_file() { continue; } // Older DMGs lack RoVS.
         if dest.exists() && (name != "tots-client"
             || fs::read_to_string(&marker_path).is_ok_and(|version| {
                 version.trim() == crate::core_manager::TOTS_CORE_VERSION

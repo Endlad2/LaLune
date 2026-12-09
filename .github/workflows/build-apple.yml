@@ -261,6 +261,11 @@ jobs:
           fi
           ls -la Frontend/ios/Core/libcsqttr_ios_core.a
 
+      - name: Download verified RoVS iOS archive
+        run: |
+          python3 scripts/fetch-rovs-asset.py librovs_ios_core.a Frontend/ios/Core/librovs_ios_core.a
+          lipo Frontend/ios/Core/librovs_ios_core.a -verify_arch x86_64 arm64
+
       - name: Generate Xcode project
         working-directory: Frontend/ios
         run: |
@@ -560,11 +565,11 @@ jobs:
           test -x "$APP/Contents/Resources/lalune-wb-chat-login"
           codesign --verify --strict "$APP/Contents/Resources/lalune-wb-chat-login"
           CORES="$APP/Contents/Resources/cores"
-          for core in csqtt-core csqtt-219 csqttr-core wdtt-core tots-client; do
+          for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client; do
             test -s "$CORES/$core" && test -x "$CORES/$core" || exit 1
             codesign --verify --strict "$CORES/$core"
           done
-          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR LATEST.ToTS; do
+          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.RoVS LATEST.WDTToR LATEST.ToTS; do
             test -s "$CORES/$marker"
           done
           HOME="$WORK/home" "$APP/Contents/Resources/lalune-backend" >"$WORK/backend.log" 2>&1 &
@@ -575,7 +580,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:1062/ping >/dev/null || { cat "$WORK/backend.log"; exit 1; }
-          for core in csqtt-core csqtt-219 csqttr-core wdtt-core; do
+          for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core; do
             test -x "$WORK/home/.la-lune/$core"
             cmp "$CORES/$core" "$WORK/home/.la-lune/$core"
           done
@@ -586,7 +591,7 @@ jobs:
           else
             test ! -e "$WORK/home/.la-lune/tots-client"
           fi
-          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.WDTToR; do
+          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.RoVS LATEST.WDTToR; do
             cmp "$CORES/$marker" "$WORK/home/.la-lune/$marker"
           done
 
