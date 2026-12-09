@@ -1451,6 +1451,17 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                     .clone()
                     .unwrap_or_else(|| vpn::DEFAULT_DNS.to_string());
                 let mut mtu = tun_mtu.unwrap_or(vpn::TUN_MTU);
+                #[cfg(target_os = "linux")]
+                if kind_for_watchdog == ProtocolKind::Rovs {
+                    let safe = vpn::rovs_safe_mtu(mtu);
+                    if safe != mtu {
+                        state2.log(format!(
+                            "[VPN] RoVS: MTU {} -> {} (Linux TUN compatibility)",
+                            mtu, safe
+                        ));
+                    }
+                    mtu = safe;
+                }
                 if kind_for_watchdog == ProtocolKind::Mrtt {
                     // Ядро заворачивает каждый пакет в RTP+AEAD (до 80 байт) и
                     // шлёт одной UDP-датаграммой; если это больше MTU канала,

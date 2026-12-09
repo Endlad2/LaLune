@@ -31,6 +31,30 @@ pub const TOTS_TUN_NAME: &str = "utun106";
 /// WDTToR creates and owns its own TUN interface.
 pub const WDTT_TUN_NAME: &str = "wdtt0";
 pub const TUN_MTU: u16 = 1400;
+ 
+/// Conservative Linux TUN MTU for RoVS's encapsulated transport.
+/// Never increase a smaller MTU negotiated with the server.
+#[cfg(target_os = "linux")]
+pub const ROVS_LINUX_MAX_MTU: u16 = 1280;
+
+#[cfg(target_os = "linux")]
+pub fn rovs_safe_mtu(requested: u16) -> u16 {
+    requested.min(ROVS_LINUX_MAX_MTU)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod rovs_mtu_tests {
+    use super::*;
+
+    #[test]
+    fn caps_large_mtu_without_increasing_smaller_values() {
+        assert_eq!(rovs_safe_mtu(TUN_MTU), 1280);
+        assert_eq!(rovs_safe_mtu(1500), 1280);
+        assert_eq!(rovs_safe_mtu(1280), 1280);
+        assert_eq!(rovs_safe_mtu(1200), 1200);
+    }
+}
+
 pub const DEFAULT_TUN_IP: &str = "10.66.67.12";
 pub const DEFAULT_DNS: &str = "8.8.8.8,8.8.4.4";
 
