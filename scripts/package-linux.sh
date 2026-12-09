@@ -106,6 +106,8 @@ rpm_version="${PACKAGE_VERSION%%-*}"
 rpm_release=1
 if [[ "$PACKAGE_VERSION" == *-* ]]; then rpm_release="0.${PACKAGE_VERSION#*-}"; fi
 cat > "$rpm_top/SPECS/lalune.spec" <<SPEC
+# Keep the RPM file tree identical to the DEB payload.
+%global _build_id_links none
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 Name: lalune
