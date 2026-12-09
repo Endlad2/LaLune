@@ -64,6 +64,7 @@ Future<void> showOpenWrtInstallFlow(BuildContext context) async {
       port: credentials.port,
       username: credentials.username,
       password: credentials.password,
+      leanCore: credentials.leanCore,
     ),
   );
 }
@@ -73,7 +74,9 @@ class _SshCredentials {
   final String password;
   final int port;
 
-  const _SshCredentials(this.username, this.password, {this.port = 22});
+  final String leanCore;
+
+  const _SshCredentials(this.username, this.password, {this.port = 22, this.leanCore = 'csqttr-client'});
 }
 
 Future<_SshCredentials?> _showCredentialsDialog(
@@ -101,6 +104,7 @@ class _SshCredentialsDialogState extends State<_SshCredentialsDialog> {
   late final TextEditingController _passCtl;
   late final TextEditingController _portCtl;
   bool _obscure = true;
+  String _leanCore = 'csqttr-client';
 
   @override
   void initState() {
@@ -115,7 +119,7 @@ class _SshCredentialsDialogState extends State<_SshCredentialsDialog> {
     if (user.isEmpty) return;
     final port = int.tryParse(_portCtl.text.trim()) ?? 22;
     FocusScope.of(context).unfocus();
-    Navigator.pop(context, _SshCredentials(user, _passCtl.text, port: port));
+    Navigator.pop(context, _SshCredentials(user, _passCtl.text, port: port, leanCore: _leanCore));
   }
 
   @override
@@ -176,6 +180,16 @@ class _SshCredentialsDialogState extends State<_SshCredentialsDialog> {
                 ),
               ),
               onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              value: _leanCore,
+              decoration: const InputDecoration(labelText: 'Ядро для роутера с малой памятью'),
+              items: const [
+                DropdownMenuItem(value: 'csqttr-client', child: Text('CSQTTR')),
+                DropdownMenuItem(value: 'rovs-client', child: Text('RoVS')),
+              ],
+              onChanged: (value) => setState(() => _leanCore = value ?? 'csqttr-client'),
             ),
             const SizedBox(height: 10),
             Text(
@@ -460,12 +474,14 @@ class _InstallProgressDialog extends StatefulWidget {
   final int port;
   final String username;
   final String password;
+  final String leanCore;
 
   const _InstallProgressDialog({
     required this.host,
     this.port = 22,
     required this.username,
     required this.password,
+    this.leanCore = 'csqttr-client',
   });
 
   @override
@@ -509,6 +525,7 @@ class _InstallProgressDialogState extends State<_InstallProgressDialog> {
       port: widget.port,
       username: widget.username,
       password: widget.password,
+      leanCore: widget.leanCore,
       onProgress: (message) {
         if (mounted) setState(() => _status = message);
       },

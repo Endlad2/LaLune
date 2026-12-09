@@ -122,6 +122,13 @@ class OpenWrtInstaller {
   ) async {
     final name =
         abi == 'aarch64' ? 'lalune-openwrt-backend' : 'lalune-openwrt-backend-$abi';
+    return _obtainReleaseAsset(name, onProgress);
+  }
+
+  static Future<Uint8List?> _obtainReleaseAsset(
+    String name,
+    void Function(String message)? onProgress,
+  ) async {
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
       try {
@@ -221,8 +228,12 @@ class OpenWrtInstaller {
     int port = 22,
     required String username,
     required String password,
+    String leanCore = 'csqttr-client',
     void Function(String message)? onProgress,
   }) async {
+    if (!const ['csqttr-client', 'rovs-client'].contains(leanCore)) {
+      throw ArgumentError.value(leanCore, 'leanCore');
+    }
     SSHClient? client;
     var stage = 'подключение к SSH';
     final trace = StringBuffer();
@@ -301,7 +312,7 @@ class OpenWrtInstaller {
       try {
         await client.run('/etc/init.d/lalune stop >/dev/null 2>&1; '
             'killall lalune-openwrt-backend >/dev/null 2>&1; '
-            'killall csqtt-client csqttr-client >/dev/null 2>&1; sleep 2; '
+            'killall csqtt-client csqttr-client rovs-client >/dev/null 2>&1; sleep 2; '
             'echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true');
       } catch (_) {}
       logTrace('Old backend stopped & caches dropped');
@@ -349,9 +360,11 @@ class OpenWrtInstaller {
           // (19,5 МБ) такой роутер не вмещает ни backend, ни распакованное ядро.
           onProgress?.call('Роутер с малой памятью: загружаю лёгкую сборку...');
           final leanBackend =
-              await _loadAsset('assets/openwrt/lalune-openwrt-backend-$abi-lean');
-          final leanCore = await _loadAsset('assets/openwrt/csqttr-client-$abi');
-          if (leanBackend == null || leanCore == null) {
+              await _loadAsset('assets/openwrt/lalune-openwrt-backend-$abi-lean') ??
+              await _obtainReleaseAsset('lalune-openwrt-backend-$abi-lean', onProgress);
+          final leanCoreBytes = await _loadAsset('assets/openwrt/$leanCore-$abi') ??
+              await _obtainReleaseAsset('$leanCore-$abi', onProgress);
+          if (leanBackend == null || leanCoreBytes == null) {
             logTrace('Lean assets missing for abi=$abi');
             final diag = await _collectRouterDiagnostics(client);
             final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag);
@@ -366,8 +379,8 @@ class OpenWrtInstaller {
           await client.run('rm -f "$target" "$target.part" '
               '/usr/lib/lalune-run/*.part 2>/dev/null; '
               'mkdir -p /usr/lib/lalune-run && chmod 755 /usr/lib/lalune-run; sync');
-          final coreError = await _pushFile(client, leanCore,
-              '/usr/lib/lalune-run/csqttr-client', 'ядро', onProgress, setStage);
+          final coreError = await _pushFile(client, leanCoreBytes,
+              '/usr/lib/lalune-run/$leanCore', 'ядро $leanCore', onProgress, setStage);
           if (coreError != null) {
 logTrace('Lean core upload failed: $coreError');
             final diag = await _collectRouterDiagnostics(client);
