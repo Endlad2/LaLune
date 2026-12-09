@@ -9,6 +9,39 @@ const int kMinAutoApiWorkers = 9;
 const int kMaxAutoApiWorkers = 27;
 
 class Settings {
+  final Map<String, dynamic> rovsSettings;
+
+  static const _rovsKeys = <String>[
+    'peer', 'password', 'vkHashes', 'workers', 'autoWorkers',
+    'autoApiWorkers', 'authMode', 'externalHashesUrl', 'obfs',
+    'fingerprint', 'clientIds', 'captchaMode', 'vkAuthMode',
+    'turnTransport', 'turnHost', 'turnPort', 'validateVkHashes',
+    'allowHashRedistribution', 'enableSmartTunnel', 'showCoreLogs',
+    'shareVpn', 'desktopSocks5Mode', 'ipRoutingMode', 'ipRoutingIps',
+    'androidAppRoutingMode', 'androidVpnApps', 'androidAutoSleepTunnel',
+  ];
+
+  Settings forRovs() {
+    final values = toJson();
+    final defaults = Settings(workers: 10, autoApiWorkers: 10).toJson();
+    for (final key in _rovsKeys) {
+      values[key] = rovsSettings[key] ?? defaults[key];
+    }
+    return Settings.fromJson(values);
+  }
+
+  Settings storeRovsView(Settings persisted) {
+    final values = toJson();
+    final original = persisted.toJson();
+    final nested = <String, dynamic>{...persisted.rovsSettings};
+    for (final key in _rovsKeys) {
+      nested[key] = values[key];
+      values[key] = original[key];
+    }
+    values['rovsSettings'] = nested;
+    return Settings.fromJson(values);
+  }
+
   // CSQTT
   final String peer;
   final String vkHashes;
@@ -94,6 +127,7 @@ class Settings {
   final bool androidAutoSleepTunnel;
 
   Settings({
+    this.rovsSettings = const {},
     this.peer = '',
     this.vkHashes = '',
     this.vkJsToken = '',
@@ -177,6 +211,9 @@ class Settings {
     if (aw > kMaxAutoApiWorkers) aw = kMaxAutoApiWorkers;
 
     return Settings(
+      rovsSettings: j['rovsSettings'] is Map
+          ? Map<String, dynamic>.from(j['rovsSettings'] as Map)
+          : const {},
       peer: (j['peer'] ?? '') as String,
       vkHashes: (j['vkHashes'] ?? '') as String,
       vkJsToken: (j['vkJsToken'] ?? '') as String,
@@ -253,6 +290,7 @@ class Settings {
   }
 
   Map<String, dynamic> toJson() => {
+        'rovsSettings': rovsSettings,
         'peer': peer,
         'vkHashes': vkHashes,
         'vkJsToken': vkJsToken,
@@ -327,6 +365,7 @@ class Settings {
       };
 
   Settings copyWith({
+    Map<String, dynamic>? rovsSettings,
     String? peer,
     String? vkHashes,
     String? vkJsToken,
@@ -400,6 +439,7 @@ class Settings {
     bool? androidAutoSleepTunnel,
   }) =>
       Settings(
+        rovsSettings: rovsSettings ?? this.rovsSettings,
         peer: peer ?? this.peer,
         vkHashes: vkHashes ?? this.vkHashes,
         vkJsToken: vkJsToken ?? this.vkJsToken,

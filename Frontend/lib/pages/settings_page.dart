@@ -110,6 +110,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool get _isTots => _selectedConfig?.isTots == true;
   bool get _isWdtt => _selectedConfig?.isWdtt == true;
   bool get _isMrtt => _selectedConfig?.isMrtt == true;
+  bool get _isRovs => _selectedConfig?.protocol.toLowerCase() == 'rovs';
   bool get _isCsqtt219 => _selectedConfig?.isCsqtt219 == true;
 
   @override
@@ -171,8 +172,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ]);
     if (!mounted || api.baseUrl != baseUrl) return;
 
-    final s = ref.read(settingsProvider).data;
+    final stored = ref.read(settingsProvider).data;
     final cfg = ref.read(configsProvider).selected;
+    final s = cfg?.protocol.toLowerCase() == 'rovs' ? stored.forRovs() : stored;
 
     _s = s;
     _selectedConfig = cfg;
@@ -250,7 +252,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (!mounted) return;
       final cfg = ref.read(configsProvider).selected;
       if (_selectedConfig?.id == cfg?.id) return;
-      final settings = ref.read(settingsProvider).data;
+      if (_isRovs != (cfg?.protocol.toLowerCase() == 'rovs')) {
+        _load();
+        return;
+      }
+      final stored = ref.read(settingsProvider).data;
+      final settings = _isRovs ? stored.forRovs() : stored;
       setState(() {
         _selectedConfig = cfg;
         // These fields describe the selected profile, not the profile that
@@ -305,6 +312,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     var w = int.tryParse(workersText) ?? kDefaultWorkers;
     if (w < kMinWorkers) w = kMinWorkers;
     if (w > kMaxWorkers) w = kMaxWorkers;
+    if (_isRovs) w = w.clamp(5, 100).toInt();
 
     var aw = int.tryParse(autoApiWorkersText) ?? kDefaultAutoApiWorkers;
     if (aw < kMinAutoApiWorkers) aw = kMinAutoApiWorkers;
@@ -319,7 +327,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // Это позволяет пользователю ввести хеши вручную и сохранить их
     // в settings.vkHashes. Backend fallback'ом возьмёт их, если у конфига
     // hashes пустые.
-    final s = _s.copyWith(
+    final edited = _s.copyWith(
       peer: _peerCtl.text.trim(),
       vkHashes: _vkHashesCtl.text.trim(),
       password: _passwordCtl.text,
@@ -354,6 +362,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       mrttDeviceId: _mrttDeviceIdCtl.text.trim(),
       mrttTurnHosts: _mrttTurnHostsCtl.text.trim(),
     );
+    final s = _isRovs
+        ? edited.storeRovsView(ref.read(settingsProvider).data)
+        : edited;
 
     setState(() => _busy = true);
     var ok = false;
@@ -369,7 +380,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
     setState(() {
       _busy = false;
-      _s = s;
+      _s = _isRovs ? s.forRovs() : s;
       if (ok) _hashesDirty = false;
     });
     final saveError = ref.read(settingsProvider).error;
@@ -1450,12 +1461,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             label: 'Client IDs',
             controller: _clientIdsCtl,
             onChanged: (_) => _markDirty()),
-        _toggleRow('Allow hash redistribution', _s.allowHashRedistribution,
+        if (!_isRovs) _toggleRow('Allow hash redistribution', _s.allowHashRedistribution,
             (v) {
           setState(() => _s = _s.copyWith(allowHashRedistribution: v));
           _markDirty();
         }),
-        _toggleRow('Validate VK hashes', _s.validateVkHashes, (v) {
+        if (!_isRovs) _toggleRow('Validate VK hashes', _s.validateVkHashes, (v) {
           setState(() => _s = _s.copyWith(validateVkHashes: v));
           _markDirty();
         }),
@@ -1496,6 +1507,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               _authOption('autoVk', 'Авто ВК',
                   'Ядро само авторизуется через VK',
                   enabled: hasToken, vk: vk),
+              if (_isRovs)
+                _authOption('vkWorkspace', 'VK Workspace',
+                    'Гостевой режим VK Workspace — хеши и токен ВК не нужны',
+                    enabled: true, vk: vk),
               _authOption('externalHashes', 'Внешние хеши',
                   'Скачивать hashes.txt из публичного ZIP на Яндекс Диске при каждом запуске VPN',
                   enabled: true, vk: vk),

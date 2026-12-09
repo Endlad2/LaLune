@@ -24,6 +24,7 @@ const _protocols = <String>[
   'CSQTT 2.1.9',
   'CSQTT 2.5.1',
   'CSQTTR',
+  'RoVS',
   'ToTS',
   'WDTToR',
   'MRTT',
@@ -33,9 +34,9 @@ const _protocols = <String>[
 /// На iOS WDTToR недоступен: клиент там работает без NetworkExtension
 /// (трафик идёт в incy через SOCKS5), а WireGuard-туннелю нужен именно
 /// системный VPN-провайдер.
-List<String> protocolsForCurrentPlatform() => Platform.isIOS
-    ? _protocols.where((p) => p != 'WDTToR').toList()
-    : _protocols;
+List<String> protocolsForCurrentPlatform() => _protocols.where((p) =>
+    !(Platform.isIOS && p == 'WDTToR') &&
+    !(p == 'RoVS' && (Platform.isIOS || Platform.isAndroid))).toList();
 
 String _placeholderFor(String protocol) {
   switch (protocol) {
@@ -129,6 +130,11 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
   /// Ссылка `mrtt://` однозначно определяет протокол: выбираем MRTT сразу при
   /// вставке, чтобы профиль не сохранился с чужим протоколом.
   void _onLinkChanged(String value) {
+    if (value.trimLeft().toLowerCase().startsWith('rovs://') &&
+        protocolsForCurrentPlatform().contains('RoVS')) {
+      setState(() => _protocol = 'RoVS');
+      return;
+    }
     if (_protocol == 'MRTT') return;
     if (value.trimLeft().toLowerCase().startsWith('mrtt://')) {
       setState(() => _protocol = 'MRTT');

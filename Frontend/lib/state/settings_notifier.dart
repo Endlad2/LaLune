@@ -116,6 +116,8 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
             savedSettings.ipRoutingIps != s.ipRoutingIps ||
             savedSettings.showCoreLogs != s.showCoreLogs ||
             savedSettings.authMode != s.authMode ||
+            savedSettings.rovsSettings['authMode'] != s.rovsSettings['authMode'] ||
+            savedSettings.rovsSettings['workers'] != s.rovsSettings['workers'] ||
             savedSettings.externalHashesUrl != s.externalHashesUrl) {
           throw StateError('Настройки не подтверждены бэкендом');
         }

@@ -53,6 +53,8 @@ String normalizeSubProtocol(String raw) {
       return 'CSQTT 2.1.9';
     case 'CSQTT':
       return 'CSQTT';
+    case 'ROVS':
+      return 'RoVS';
     case 'CSQTTR':
     case 'CSQTTR 2.5.2':
       return 'CSQTTR';
@@ -570,6 +572,7 @@ String _protocolFromLink(String link) {
   if (lower.startsWith('tots://')) return 'ToTS';
   if (lower.startsWith('wdtt://')) return 'WDTToR';
   if (lower.startsWith('mrtt://')) return 'MRTT';
+  if (lower.startsWith('rovs://')) return 'RoVS';
   if (lower.startsWith('csqttr://')) return 'CSQTTR';
   if (lower.startsWith('csqtt://')) return 'CSQTT';
   return 'CSQTT';
