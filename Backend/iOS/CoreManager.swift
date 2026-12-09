@@ -13,7 +13,7 @@ final class CoreManager {
     private let APP_GROUP = "group.com.lalune"
     private let EMBEDDED_CSQTT_VERSION = "2.5.1"
     private let EMBEDDED_CSQTTR_VERSION = "2.5.2"
-    private let EMBEDDED_ROVS_VERSION = "23fbe0d8a1be"
+    private let EMBEDDED_ROVS_VERSION = "e32ec8b2a456"
 
     private let LATEST_CSQTT_URL =
         "https://raw.githubusercontent.com/Endlad2/csqtt-core/refs/heads/main/LATEST"
