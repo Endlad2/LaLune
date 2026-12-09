@@ -2,7 +2,7 @@ name: Build Apple
 
 on:
   push:
-    branches: [rovs-integration-apple]
+    branches: [main, rovs-integration-apple]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -31,7 +31,12 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
     steps:
-      - name: Find the latest published release
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Resolve release tag
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,6 +44,10 @@ jobs:
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             TAG="pr-${{ github.event.pull_request.number }}"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            STABLE="$(tr -d '\r\n' < STABLE)"
+            [[ "$STABLE" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+            TAG="${STABLE}-$(git rev-parse --short=7 HEAD)"
           elif [ "$GITHUB_EVENT_NAME" = push ]; then
             TAG="apple-ci-${GITHUB_SHA:0:7}"
           else
@@ -631,7 +640,7 @@ jobs:
   publish:
     name: Attach Apple builds to the release
     needs: [resolve-release, build-ios, build-desktop-macos]
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() && (needs.build-ios.result == 'success' || needs.build-desktop-macos.result == 'success') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && !cancelled() && needs.resolve-release.result == 'success' && needs.build-ios.result == 'success' && needs.build-desktop-macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -647,6 +656,28 @@ jobs:
         with:
           name: Output-macOS
           path: release/macos
+
+      - name: Wait for the matching main build release
+        if: github.event_name == 'push'
+        timeout-minutes: 65
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 120); do
+            if target=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .target_commitish 2>/dev/null); then
+              if [ "$target" != "$GITHUB_SHA" ]; then
+                echo "::error::Release $RELEASE_TAG targets $target, expected $GITHUB_SHA"
+                exit 1
+              fi
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::Matching main build release was not published"
+          exit 1
 
       - name: Upload completed builds
         env:
