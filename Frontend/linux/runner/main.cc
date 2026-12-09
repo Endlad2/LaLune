@@ -28,6 +28,12 @@ static std::string lalune_home() {
 }
 
 static std::string manager_path() {
+  // Native packages install a root-owned backend. Do not elevate a stale
+  // backend from a previous per-user installation when running packaged UI.
+  g_autofree char* self = g_file_read_link("/proc/self/exe", nullptr);
+  if (self && std::strcmp(self, "/usr/lib/lalune/app/LaLune") == 0) {
+    return "/usr/lib/lalune/LaLuneManager";
+  }
   return lalune_home() + "/.la-lune/LaLuneManager";
 }
 

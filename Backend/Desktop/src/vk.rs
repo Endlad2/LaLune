@@ -195,7 +195,9 @@ pub fn token_state(app_dir: &PathBuf) -> VkTokenState {
 #[cfg(all(has_embedded_token_fetcher, target_os = "windows"))]
 const EMBEDDED_TOKEN_FETCHER: &[u8] =
     include_bytes!("../assets/token-fetcher-windows-amd64.exe.gz");
-#[cfg(all(has_embedded_token_fetcher, target_os = "linux"))]
+#[cfg(all(has_embedded_token_fetcher, target_os = "linux", target_arch = "aarch64"))]
+const EMBEDDED_TOKEN_FETCHER: &[u8] = include_bytes!("../assets/token-fetcher-linux-arm64.gz");
+#[cfg(all(has_embedded_token_fetcher, target_os = "linux", not(target_arch = "aarch64")))]
 const EMBEDDED_TOKEN_FETCHER: &[u8] = include_bytes!("../assets/token-fetcher-linux-amd64.gz");
 
 /// Directory (relative to appDir) where the unpacked fetcher lives.

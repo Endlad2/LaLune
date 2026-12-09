@@ -66,6 +66,7 @@ build_target() {
 }
 
 build_target linux amd64 token-fetcher-linux-amd64 token-fetcher-linux-amd64.gz
+build_target linux arm64 token-fetcher-linux-arm64 token-fetcher-linux-arm64.gz
 build_target windows amd64 token-fetcher.exe token-fetcher-windows-amd64.exe.gz
 
 echo "[build] artifacts in ${ASSETS_DIR}:"

@@ -124,9 +124,21 @@ jobs:
   #  Desktop Linux
   # ============================================================
   build-desktop-linux:
-    name: Desktop Linux
+    name: Desktop Linux (${{ matrix.arch }})
     needs: [prepare-version, build-token-fetcher, build-mrtt-assets]
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-22.04
+            rust_arch: x86_64
+            artifact: Output-Linux
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+            rust_arch: aarch64
+            artifact: Output-Linux-arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -153,6 +165,7 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
 
       - uses: subosito/flutter-action@v2
+        if: matrix.arch == 'amd64'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -164,7 +177,16 @@ jobs:
           sudo apt-get install -y \
             clang cmake ninja-build pkg-config \
             libgtk-3-dev liblzma-dev \
-            libstdc++-12-dev
+            libstdc++-12-dev rpm cpio binutils unzip xz-utils
+      - name: Bootstrap pinned native ARM64 Flutter SDK
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-arm64"
+          echo "$RUNNER_TEMP/flutter-arm64/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter-arm64/bin/flutter" --version
+          "$RUNNER_TEMP/flutter-arm64/bin/flutter" precache --linux
       - name: Install Pillow (РґР»СЏ make_icons.py)
         run: python -m pip install --upgrade pip Pillow
 
@@ -190,16 +212,25 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' "$TOTS_REVISION" > tots-source/target/release/LATEST.ToTS
-          tar -czf Output/tots-client-x86_64-unknown-linux-gnu.tar.gz \
+          tar -czf Output/tots-client-${{ matrix.rust_arch }}-unknown-linux-gnu.tar.gz \
             -C tots-source/target/release tots-client LATEST.ToTS \
             -C "$PWD/tots-source" LICENSE NOTICE Providers/jazz-session/LICENSE
 
+      - name: Build and verify self-contained DEB and RPM packages
+        env:
+          PACKAGE_VERSION: ${{ needs.prepare-version.outputs.version }}
+          PACKAGE_ARCH: ${{ matrix.arch }}
+          PACKAGE_BUILD: ${{ needs.prepare-version.outputs.build_ref }}
+        run: bash scripts/package-linux.sh
+
       - uses: actions/upload-artifact@v4
         with:
-          name: Output-Linux
+          name: ${{ matrix.artifact }}
           path: |
             Output/*.zip
-            Output/tots-client-x86_64-unknown-linux-gnu.tar.gz
+            Output/*.tar.gz
+            Output/*.deb
+            Output/*.rpm
           if-no-files-found: error
 
   # ============================================================
@@ -1030,11 +1061,16 @@ jobs:
               -ldflags "-s -w" -o "$temp/$name" .
             gzip -n -c "$temp/$name" > "$assets/$name.gz"
           done
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w" -o "$temp/wb-chat-login-linux-arm64" .
+          gzip -n -c "$temp/wb-chat-login-linux-arm64" > "$assets/wb-chat-login-linux-arm64.gz"
 
       - name: Verify embedded assets
         run: |
           set -euo pipefail
           for asset in \
+            Backend/Desktop/assets/token-fetcher-linux-arm64.gz \
+            Backend/Desktop/assets/wb-chat-login-linux-arm64.gz \
             Backend/Desktop/assets/token-fetcher-linux-amd64.gz \
             Backend/Desktop/assets/token-fetcher-windows-amd64.exe.gz \
             Backend/Desktop/assets/wb-chat-login-linux-amd64.gz \
@@ -1122,6 +1158,11 @@ jobs:
             ( cd mrtt-source/mdtt &&               GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath                 -ldflags "-s -w" -o "$RUNNER_TEMP/$mdtt" ./cmd/client )
             gzip -n -c "$RUNNER_TEMP/$mdtt" > "$assets/$mdtt.gz"
           done
+          ( cd mrtt-source/go_client && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -checklinkname=0" -o "$RUNNER_TEMP/mrtt-client-linux-arm64" . )
+          gzip -n -c "$RUNNER_TEMP/mrtt-client-linux-arm64" > "$assets/mrtt-client-linux-arm64.gz"
+          ( cd mrtt-source/mdtt && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/mdtt-client-linux-arm64" ./cmd/client )
+          gzip -n -c "$RUNNER_TEMP/mdtt-client-linux-arm64" > "$assets/mdtt-client-linux-arm64.gz"
+          git -C mrtt-source rev-parse HEAD | gzip -n > "$assets/mrtt-revision.gz"
 
       - name: Test and build MAX TURN helper
         working-directory: Core/MaxTurn
@@ -1138,12 +1179,14 @@ jobs:
             GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath               -ldflags "-s -w" -o "$RUNNER_TEMP/$name" .
             gzip -n -c "$RUNNER_TEMP/$name" > "$assets/$name.gz"
           done
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/max-turn-linux-arm64" .
+          gzip -n -c "$RUNNER_TEMP/max-turn-linux-arm64" > "$assets/max-turn-linux-arm64.gz"
 
       - name: Verify MRTT assets
         shell: bash
         run: |
           set -euo pipefail
-          for asset in             Backend/Desktop/assets/mrtt-client-linux-amd64.gz             Backend/Desktop/assets/mrtt-client-windows-amd64.exe.gz             Backend/Desktop/assets/mdtt-client-linux-amd64.gz             Backend/Desktop/assets/mdtt-client-windows-amd64.exe.gz             Backend/Desktop/assets/max-turn-linux-amd64.gz             Backend/Desktop/assets/max-turn-windows-amd64.exe.gz; do
+          for asset in Backend/Desktop/assets/mrtt-client-linux-arm64.gz Backend/Desktop/assets/mdtt-client-linux-arm64.gz Backend/Desktop/assets/max-turn-linux-arm64.gz Backend/Desktop/assets/mrtt-revision.gz             Backend/Desktop/assets/mrtt-client-linux-amd64.gz             Backend/Desktop/assets/mrtt-client-windows-amd64.exe.gz             Backend/Desktop/assets/mdtt-client-linux-amd64.gz             Backend/Desktop/assets/mdtt-client-windows-amd64.exe.gz             Backend/Desktop/assets/max-turn-linux-amd64.gz             Backend/Desktop/assets/max-turn-windows-amd64.exe.gz; do
             [ -s "$asset" ] || { echo "::error::$asset missing"; exit 1; }
             ls -la "$asset"
           done
@@ -1192,6 +1235,11 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: Output-Linux-arm64
+          path: release/linux-arm64
+
+      - uses: actions/download-artifact@v4
+        with:
           name: Output-Android
           path: release/android
 
@@ -1231,6 +1279,14 @@ jobs:
           cp release/windows/Installer-Windows.zip release/assets/
           cp release/linux/LaLune-Linux.zip release/assets/
           cp release/linux/Backend-Linux.zip release/assets/
+          cp release/linux-arm64/LaLune-Linux.zip release/assets/LaLune-Linux-arm64.zip
+          cp release/linux-arm64/Backend-Linux.zip release/assets/Backend-Linux-arm64.zip
+          cp release/linux-arm64/tots-client-aarch64-unknown-linux-gnu.tar.gz release/assets/
+          for directory in release/linux release/linux-arm64; do
+            cp "$directory"/*.deb "$directory"/*.rpm release/assets/
+          done
+          test "$(find release/assets -maxdepth 1 -name '*.deb' | wc -l)" -eq 2
+          test "$(find release/assets -maxdepth 1 -name '*.rpm' | wc -l)" -eq 2
           cp release/linux/tots-client-x86_64-unknown-linux-gnu.tar.gz release/assets/
           cp release/windows/tots-client-x86_64-pc-windows-msvc.zip release/assets/
           cp release/android/tots-android-multiabi.zip release/assets/
@@ -1319,6 +1375,11 @@ jobs:
             release/assets/Installer-Windows.zip
             release/assets/LaLune-Linux.zip
             release/assets/Backend-Linux.zip
+            release/assets/LaLune-Linux-arm64.zip
+            release/assets/Backend-Linux-arm64.zip
+            release/assets/tots-client-aarch64-unknown-linux-gnu.tar.gz
+            release/assets/*.deb
+            release/assets/*.rpm
             release/assets/tots-client-x86_64-unknown-linux-gnu.tar.gz
             release/assets/tots-client-x86_64-pc-windows-msvc.zip
             release/assets/tots-android-multiabi.zip

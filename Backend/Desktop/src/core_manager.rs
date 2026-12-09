@@ -26,7 +26,10 @@ pub const ROVS_RELEASE: &str = "2026.12.09.06.50";
 pub const CSQTT_219_RELEASE: &str = "2026.09.17.17.36";
 const TOTS_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/{FILE}";
-pub const TOTS_CORE_VERSION: &str = "196e24432d3e60f4b54ad2204964199386ab0e99";
+pub const TOTS_CORE_VERSION: &str = match option_env!("TOTS_REVISION") {
+    Some(revision) => revision,
+    None => "53a729273106c5869d2a83c605c8bbc122e5a6ae",
+};
 
 pub const PROXY_URL: &str = "http://31.77.148.203:8855/?url=";
 pub const USER_AGENT_BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -39,7 +42,9 @@ pub const USER_AGENT_CURL: &str = "curl/7.68.0";
 pub fn csqtt_asset_name() -> &'static str {
     #[cfg(target_os = "windows")]
     { "client-windows-x86_64.exe" }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    { "client-linux-arm64" }
+    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
     { "client-linux-x86_64" }
     // Apple Silicon запускает x86_64-сборку через Rosetta 2.
     #[cfg(target_os = "macos")]
@@ -128,11 +133,13 @@ pub fn tots_asset_name() -> &'static str {
     { "tots-client-x86_64-pc-windows-msvc.zip" }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     { "tots-client-x86_64-unknown-linux-gnu.tar.gz" }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    { "tots-client-aarch64-unknown-linux-gnu.tar.gz" }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     { "tots-client-aarch64-apple-darwin.tar.gz" }
     #[cfg(any(
         all(target_os = "windows", not(target_arch = "x86_64")),
-        all(target_os = "linux", not(target_arch = "x86_64")),
+        all(target_os = "linux", not(any(target_arch = "x86_64", target_arch = "aarch64"))),
         all(target_os = "macos", not(target_arch = "aarch64")),
         not(any(target_os = "windows", target_os = "linux", target_os = "macos"))
     ))]

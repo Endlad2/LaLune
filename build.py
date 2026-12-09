@@ -293,7 +293,8 @@ def build_frontend(target_os: str) -> Path:
     elif target_os == "linux":
         run(["flutter", "build", "linux", "--release", release_define], cwd=FRONTEND,
             label="flutter build linux --release")
-        result_dir = FRONTEND / "build" / "linux" / "x64" / "release" / "bundle"
+        linux_arch = "arm64" if platform.machine() in {"aarch64", "arm64"} else "x64"
+        result_dir = FRONTEND / "build" / "linux" / linux_arch / "release" / "bundle"
     elif target_os == "macos":
         run(["flutter", "build", "macos", "--release", release_define], cwd=FRONTEND,
             label="flutter build macos --release")
@@ -312,11 +313,15 @@ def build_frontend(target_os: str) -> Path:
     bundle_mrtt_core(result_dir, target_os)
     return result_dir
 
+def linux_asset_arch(target_os: str) -> str:
+    return "arm64" if target_os == "linux" and platform.machine() in {"aarch64", "arm64"} else "amd64"
+
+
 def bundle_wb_chat_login(result_dir: Path, target_os: str) -> None:
     suffix = ".exe" if target_os == "windows" else ""
     directory = result_dir / "Contents" / "Resources" if target_os == "macos" else result_dir
     destination = directory / f"lalune-wb-chat-login{suffix}"
-    asset = BACKEND_DESKTOP / "assets" / f"wb-chat-login-{target_os}-amd64{suffix}.gz"
+    asset = BACKEND_DESKTOP / "assets" / f"wb-chat-login-{target_os}-{linux_asset_arch(target_os)}{suffix}.gz"
     if os.environ.get("GITHUB_ACTIONS") == "true" and target_os in {"linux", "windows"}:
         if not asset.is_file():
             die(f"missing prebuilt WB Chat login helper: {asset}")
@@ -343,7 +348,7 @@ def bundle_max_turn(result_dir: Path, target_os: str) -> None:
     if not source_dir.exists():
         status("WARN", f"MAX helper sources not found: {source_dir}")
         return
-    asset = BACKEND_DESKTOP / "assets" / f"max-turn-{target_os}-amd64{suffix}.gz"
+    asset = BACKEND_DESKTOP / "assets" / f"max-turn-{target_os}-{linux_asset_arch(target_os)}{suffix}.gz"
     if os.environ.get("GITHUB_ACTIONS") == "true" and target_os in {"linux", "windows"}:
         if not asset.is_file():
             die(f"missing prebuilt MAX helper: {asset}")
@@ -368,7 +373,7 @@ def bundle_mrtt_core(result_dir: Path, target_os: str) -> None:
     directory = result_dir / "Contents" / "Resources" if target_os == "macos" else result_dir
     for name in ("mrtt-client", "mdtt-client"):
         destination = directory / f"{name}{suffix}"
-        asset = BACKEND_DESKTOP / "assets" / f"{name}-{target_os}-amd64{suffix}.gz"
+        asset = BACKEND_DESKTOP / "assets" / f"{name}-{target_os}-{linux_asset_arch(target_os)}{suffix}.gz"
         if not asset.is_file():
             status("WARN", f"{name} asset not bundled: {asset}")
             continue

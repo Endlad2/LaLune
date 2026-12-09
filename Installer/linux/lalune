@@ -1,0 +1,46 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# No network or root privileges are needed to seed a user's bundled cores.
+set -euo pipefail
+prefix="$(dirname "$(dirname "$(readlink -f "$0")")")/lib/lalune"
+data="$HOME/.la-lune"
+install -d -m 700 "$data"
+exec 9>"$data/.package-install.lock"
+flock 9
+build="$(cat "$prefix/PACKAGE_BUILD")"
+previous="$(cat "$data/.package-build" 2>/dev/null || true)"
+tmp=""
+trap 'if [ -n "$tmp" ]; then rm -f -- "$tmp"; fi' EXIT
+copy_atomic() {
+    local source="$1" destination="$2" mode="$3"
+    tmp="$(mktemp "$data/.package-XXXXXX")"
+    install -m "$mode" "$source" "$tmp"
+    mv -fT -- "$tmp" "$destination"
+    tmp=""
+}
+for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client mrtt-client mdtt-client; do
+    source="$prefix/cores/$core"
+    if [ "$core" = mrtt-client ] || [ "$core" = mdtt-client ]; then source="$prefix/app/$core"; fi
+    if [ "$build" != "$previous" ] || [ ! -x "$data/$core" ]; then
+        copy_atomic "$source" "$data/$core" 755
+        case "$core" in
+            csqtt-core) marker=LATEST.Csqtt ;;
+            csqtt-219) marker=LATEST.CSQTT-2.1.9 ;;
+            csqttr-core) marker=LATEST.CSQTTR ;;
+            rovs-core) marker=LATEST.RoVS ;;
+            wdtt-core) marker=LATEST.WDTToR ;;
+            tots-client) marker=LATEST.ToTS ;;
+            mrtt-client) marker=LATEST.MRTT ;;
+            mdtt-client) marker= ;;
+        esac
+        if [ -n "$marker" ]; then copy_atomic "$prefix/cores/$marker" "$data/$marker" 644; fi
+    fi
+done
+for marker in "$prefix"/cores/LATEST.*; do
+    [ -s "$data/$(basename "$marker")" ] || copy_atomic "$marker" "$data/$(basename "$marker")" 644
+done
+copy_atomic "$prefix/PACKAGE_BUILD" "$data/.package-build" 644
+flock -u 9
+exec 9>&-
+if [ "${1:-}" = --prepare-only ]; then exit 0; fi
+exec "$prefix/app/LaLune" "$@"
