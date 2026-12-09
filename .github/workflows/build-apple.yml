@@ -275,7 +275,14 @@ jobs:
         run: |
           python3 scripts/fetch-rovs-asset.py librovs_ios_core.a Frontend/ios/Core/librovs_ios_core.a
           lipo Frontend/ios/Core/librovs_ios_core.a -verify_arch x86_64 arm64
-          nm -arch arm64 -gU Frontend/ios/Core/librovs_ios_core.a > "$RUNNER_TEMP/rovs-ios-symbols.txt"
+          # Inspect Rust-produced bitcode with the producer's LLVM, not Apple's older nm.
+          rustup toolchain install 1.100.1 --profile minimal --component llvm-tools
+          SYSROOT="$(rustup run 1.100.1 rustc --print sysroot)"
+          HOST="$(rustup run 1.100.1 rustc -vV | sed -n 's/^host: //p')"
+          LLVM_NM="$SYSROOT/lib/rustlib/$HOST/bin/llvm-nm"
+          test -x "$LLVM_NM"
+          lipo Frontend/ios/Core/librovs_ios_core.a -thin arm64 -output "$RUNNER_TEMP/rovs-ios-arm64.a"
+          "$LLVM_NM" --defined-only --extern-only "$RUNNER_TEMP/rovs-ios-arm64.a" > "$RUNNER_TEMP/rovs-ios-symbols.txt"
           for symbol in rovs_prepare_session rovs_run_extended rovs_stop rovs_status rovs_set_log_callback; do
             grep -Eq "[[:space:]]_${symbol}$" "$RUNNER_TEMP/rovs-ios-symbols.txt" || { echo "Missing iOS ABI symbol: $symbol"; exit 1; }
           done
