@@ -18,6 +18,7 @@ pub const CORE_LISTEN_PORT: u16 = 52230;
 pub enum ProtocolKind {
     Csqtt,
     Csqttr,
+    Rovs,
     Tots,
     /// WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS).
     Wdtt,
@@ -30,6 +31,7 @@ impl ProtocolKind {
         match s.trim().to_ascii_uppercase().as_str() {
             "CSQTT" | "CSQTT 2.1.9" | "CSQTT 2.5.1" => Some(Self::Csqtt),
             "CSQTTR" | "CSQTTR 2.5.2" => Some(Self::Csqttr),
+            "ROVS" => Some(Self::Rovs),
             "TOTS" => Some(Self::Tots),
             // Сравнение идёт по upper-case строке: "WDTToR" → "WDTTOR".
             "WDTTOR" | "WDTTOR (WDTT)" | "WDTTO" | "WDTT" => Some(Self::Wdtt),
@@ -43,13 +45,14 @@ impl ProtocolKind {
     /// Только CSQTT и CSQTTR: остальные ядра авторизуются иначе — ToTS и WDTToR
     /// получают хеши звонков от LaLune, MRTT работает через TURN VK/MAX.
     pub fn supports_auto_vk(self) -> bool {
-        matches!(self, Self::Csqtt | Self::Csqttr)
+        matches!(self, Self::Csqtt | Self::Csqttr | Self::Rovs)
     }
 
     pub fn id(&self) -> &'static str {
         match self {
             Self::Csqtt => "CSQTT",
             Self::Csqttr => "CSQTTR",
+            Self::Rovs => "RoVS",
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR",
             Self::Mrtt => "MRTT",
@@ -60,6 +63,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => "CSQTT (VK Calls)",
             Self::Csqttr => "CSQTTR",
+            Self::Rovs => "RoVS",
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR (WDTT)",
             Self::Mrtt => "MRTT (TURN VK/MAX)",
@@ -70,6 +74,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => "Endlad2/csqtt-core",
             Self::Csqttr => "Endlad2/csqttr-core",
+            Self::Rovs => "Endlad2/RoVS",
             Self::Tots => "Endlad2/ToTS",
             Self::Wdtt => "Endlad2/wdtt-rslib",
             Self::Mrtt => "Endlad2/MRTT",
@@ -80,6 +85,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => "Оригинальный протокол на базе VK Calls, TURN и WRAP.",
             Self::Csqttr => "CSQTTR 2.5.2.",
+            Self::Rovs => "RoVS",
             Self::Tots => "ToTS: multi-provider transport (VK, Jazz, Ya Docs, Mail Docs, Cups).",
             Self::Wdtt => "WDTToR: WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
             Self::Mrtt => "MRTT: туннель через TURN-серверы звонков VK и MAX.",
@@ -90,6 +96,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => crate::core_manager::csqtt_asset_name(),
             Self::Csqttr => crate::core_manager::csqttr_asset_name(),
+            Self::Rovs => crate::core_manager::rovs_asset_name(),
             Self::Tots => crate::core_manager::tots_asset_name(),
             Self::Wdtt => crate::core_manager::wdtt_asset_name(),
             Self::Mrtt => crate::core_manager::mrtt_asset_name(),
@@ -100,6 +107,7 @@ impl ProtocolKind {
         match self {
             Self::Csqtt => crate::core_manager::csqtt_local_filename(),
             Self::Csqttr => crate::core_manager::csqttr_local_filename(),
+            Self::Rovs => crate::core_manager::rovs_local_filename(),
             Self::Tots => crate::core_manager::tots_local_filename(),
             Self::Wdtt => crate::core_manager::wdtt_local_filename(),
             Self::Mrtt => crate::core_manager::mrtt_local_filename(),
@@ -132,6 +140,14 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             "realtime": true,
             "description": "CSQTTR 2.5.2.",
             "coreAsset": crate::core_manager::csqttr_asset_name(),
+        }),
+        serde_json::json!({
+            "id": "RoVS",
+            "displayName": "RoVS",
+            "repo": "Endlad2/RoVS",
+            "realtime": true,
+            "description": "RoVS",
+            "coreAsset": crate::core_manager::rovs_asset_name(),
         }),
         serde_json::json!({
             "id": "ToTS",
@@ -178,6 +194,7 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
             "shareVpn", "desktopSocks5Mode", "showCoreLogs",
             "ipRoutingMode", "ipRoutingIps",
         ],
+        ProtocolKind::Rovs => vec!["rovsSettings"],
         ProtocolKind::Tots => vec![
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
@@ -215,6 +232,7 @@ pub fn build_args(
 
     Ok(match kind {
         ProtocolKind::Csqtt | ProtocolKind::Csqttr => build_csqtt_args(config, settings, listen_port),
+        ProtocolKind::Rovs => build_rovs_args(config, settings, listen_port),
         ProtocolKind::Tots => build_tots_args(config, settings)?,
         ProtocolKind::Wdtt => build_wdtt_args(config, settings)?,
         ProtocolKind::Mrtt => build_mrtt_args(config, settings, listen_port, &crate::state::app_dir()?)?,
@@ -963,6 +981,51 @@ fn build_csqtt_args(
     args
 }
 
+/// RoVS shares the common raw-IP CLI but has its own provider/password.
+fn build_rovs_args(config: &ConfigItem, settings: &Settings, listen_port: u16) -> Vec<String> {
+    let workspace = settings.auth_mode == "vkWorkspace";
+    let args = build_csqtt_args(config, settings, listen_port);
+    let mut input = args.into_iter();
+    let mut result = Vec::new();
+    while let Some(arg) = input.next() {
+        match arg.as_str() {
+            "--password" => { input.next(); }
+            "--allow-hash-redistribution" | "--validate-vk-hashes" => {}
+            "--vk" if workspace => { input.next(); }
+            _ => result.push(arg),
+        }
+    }
+    result.push(if workspace { "--provider=vk_workspace" } else { "--provider=vk_calls" }.into());
+    result
+}
+
+#[cfg(test)]
+mod rovs_tests {
+    use super::*;
+    #[test]
+    fn workspace_uses_distinct_provider_without_vk_or_password_args() {
+        let config = ConfigItem { protocol: "RoVS".into(), peer: "127.0.0.1:46000".into(),
+            password: "fixture-password".into(), hashes: "fixture-hash".into(), ..Default::default() };
+        let mut settings = Settings::default();
+        settings.rovs_settings.insert("authMode".into(), serde_json::json!("vkWorkspace"));
+        settings.rovs_settings.insert("workers".into(), serde_json::json!(50));
+        let effective = settings.for_rovs().unwrap();
+        let args = build_args(&config, &effective, 52230).unwrap();
+        assert!(args.contains(&"--provider=vk_workspace".into()));
+        assert!(!args.iter().any(|a| ["--vk","--password","fixture-password","fixture-hash","--validate-vk-hashes","--allow-hash-redistribution"].contains(&a.as_str())));
+        assert_eq!(settings.auth_mode, "manual");
+        assert_eq!(effective.workers, 50);
+        assert_ne!(settings.workers, effective.workers);
+    }
+    #[test]
+    fn calls_preserves_manual_hashes() {
+        let config = ConfigItem { protocol: "RoVS".into(), hashes: "fixture-hash".into(), ..Default::default() };
+        let args = build_args(&config, &Settings::default().for_rovs().unwrap(), 52230).unwrap();
+        assert!(args.contains(&"--provider=vk_calls".into()));
+        assert!(args.windows(2).any(|p| p[0] == "--vk" && p[1] == "fixture-hash"));
+    }
+}
+
 /// Кадр авторизации ВК для ядра: одна JSON-запись в base64 на stdin.
 ///
 /// Токен уходит именно так, а не аргументом командной строки: аргументы видны
@@ -1031,7 +1094,7 @@ mod auto_vk_tests {
 
 pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
     match kind {
-        ProtocolKind::Csqtt | ProtocolKind::Csqttr => {
+        ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Rovs => {
             "csqtt://connect?v=2&host=...&peer=...&password=...&hashes=h1+h2"
         }
         ProtocolKind::Tots => "tots://<base64url-json>",

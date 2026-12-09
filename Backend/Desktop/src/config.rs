@@ -189,6 +189,16 @@ pub fn parse_link_for_protocol(link: &str, protocol: &str) -> Result<ConfigItem>
     }
     let lower = link.to_ascii_lowercase();
 
+    if lower.starts_with("rovs://") || (protocol.trim().eq_ignore_ascii_case("RoVS") && lower.starts_with("csqtt://")) {
+        let canonical = if lower.starts_with("rovs://") {
+            format!("csqtt://{}", &link["rovs://".len()..])
+        } else { link.to_owned() };
+        let mut config = parse_csqtt(&canonical)?;
+        config.protocol = "RoVS".into();
+        config.raw_link = link.to_owned();
+        return Ok(config);
+    }
+
     if lower.starts_with("tots://") || lower.starts_with(r"tots\://") {
         return parse_tots(link);
     }

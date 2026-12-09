@@ -22,6 +22,7 @@ pub const CSQTTR_URL_TEMPLATE: &str =
 
 pub const CSQTT_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/csqtt-core/releases/download/{VER}/{FILE}";
+pub const ROVS_RELEASE: &str = "2026.12.09.05.16";
 pub const CSQTT_219_RELEASE: &str = "2026.09.17.17.36";
 const TOTS_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/{FILE}";
@@ -63,6 +64,52 @@ pub fn csqttr_asset_name() -> &'static str {
     { "client-macos-x86_64" }
     #[cfg(not(target_os = "macos"))]
     { csqtt_asset_name() }
+}
+
+pub fn rovs_asset_name() -> &'static str {
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    { return "client-linux-arm64"; }
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    { return "client-linux-armv7"; }
+    #[cfg(all(target_os = "linux", target_arch = "x86"))]
+    { return "client-linux-i686"; }
+    #[allow(unreachable_code)]
+    csqttr_asset_name()
+}
+
+pub fn rovs_local_filename() -> &'static str {
+    if cfg!(target_os = "windows") { "rovs-core.exe" } else { "rovs-core" }
+}
+
+pub async fn fetch_latest_rovs(_client: &reqwest::Client, _events: &EventBus) -> Option<String> {
+    Some(ROVS_RELEASE.to_owned())
+}
+
+pub async fn download_rovs(
+    client: &reqwest::Client, version: &str, dest: &Path, events: &EventBus,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../Core/RoVS/release.json"))?;
+    if manifest["tag"].as_str() != Some(version) { return Err(anyhow!("unsupported RoVS version")); }
+    let asset = rovs_asset_name();
+    let info = &manifest["assets"][asset];
+    let expected = info["sha256"].as_str().ok_or_else(|| anyhow!("RoVS asset unsupported"))?;
+    let size = info["size"].as_u64().ok_or_else(|| anyhow!("RoVS asset size missing"))?;
+    let url = format!("https://github.com/Endlad2/RoVS/releases/download/{version}/{asset}");
+    let staging = dest.with_file_name(format!(".rovs-{}.download", uuid::Uuid::new_v4()));
+    let result: Result<()> = async {
+        download_binary(client, &url, &staging, events).await?;
+        let bytes = tokio::fs::read(&staging).await?;
+        if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != expected {
+            return Err(anyhow!("RoVS SHA-256 or size mismatch"));
+        }
+        #[cfg(target_os = "windows")]
+        if dest.exists() { tokio::fs::remove_file(dest).await?; }
+        tokio::fs::rename(&staging, dest).await?;
+        Ok(())
+    }.await;
+    if result.is_err() { let _ = tokio::fs::remove_file(&staging).await; }
+    result
 }
 
 pub fn csqttr_local_filename() -> &'static str {

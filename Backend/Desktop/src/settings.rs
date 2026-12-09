@@ -24,6 +24,7 @@ pub struct Settings {
     pub fingerprint: String,
     pub client_ids: String,
     pub auth_mode: String,
+    pub rovs_settings: serde_json::Map<String, serde_json::Value>,
     pub external_hashes_url: String,
     pub turn_transport: String,
     pub turn_host: String,
@@ -130,6 +131,7 @@ impl Default for Settings {
             fingerprint: "firefox".into(),
             client_ids: "8202606,6287487".into(),
             auth_mode: "manual".into(),
+            rovs_settings: serde_json::Map::new(),
             external_hashes_url: String::new(),
             turn_transport: "udp".into(),
             turn_host: String::new(),
@@ -198,6 +200,29 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Disposable connection settings: never mutate another protocol.
+    pub fn for_rovs(&self) -> anyhow::Result<Self> {
+        let mut values = serde_json::to_value(self)?;
+        let defaults = serde_json::to_value(Self::default())?;
+        let obj = values.as_object_mut().ok_or_else(|| anyhow::anyhow!("invalid settings"))?;
+        for key in ["peer", "password", "vkHashes", "workers", "autoWorkers", "autoApiWorkers", "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds", "captchaMode", "vkAuthMode", "turnTransport", "turnHost", "turnPort", "validateVkHashes", "allowHashRedistribution", "enableSmartTunnel", "showCoreLogs", "shareVpn", "desktopSocks5Mode", "ipRoutingMode", "ipRoutingIps", "androidAppRoutingMode", "androidVpnApps", "androidAutoSleepTunnel"] {
+            if let Some(value) = self.rovs_settings.get(key).or_else(|| defaults.get(key)) {
+                obj.insert(key.to_string(), value.clone());
+            }
+        }
+        for key in ["workers", "autoApiWorkers"] {
+            if !self.rovs_settings.contains_key(key) { obj.insert(key.to_string(), serde_json::json!(10)); }
+        }
+        let workspace = obj.get("authMode").and_then(|v| v.as_str()) == Some("vkWorkspace");
+        let mut result: Self = serde_json::from_value(values)?;
+        result.normalize();
+        result.workers = result.workers.clamp(5, 100);
+        result.allow_hash_redistribution = false;
+        result.validate_vk_hashes = false; // RoVS uses the flag for validation-only invocations.
+        if workspace { result.auth_mode = "vkWorkspace".into(); }
+        Ok(result)
+    }
+
     pub fn normalize(&mut self) {
         if self.workers < MIN_WORKERS { self.workers = MIN_WORKERS; }
         if self.workers > MAX_WORKERS { self.workers = MAX_WORKERS; }
