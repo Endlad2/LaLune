@@ -53,4 +53,25 @@ int csqttr_run_extended(
 int csqttr_stop(void);
 int csqttr_status(void);
 
+void rovs_set_log_callback(csqtt_log_callback callback);
+const char* rovs_get_logs(void);
+void rovs_free_logs(char* ptr);
+void rovs_clear_logs(void);
+
+int rovs_run_extended(
+    const char* peer, const char* vk, const char* password, const char* listen,
+    int workers, const char* vk_hash_mode, const char* vk_auth_mode,
+    const char* captcha_mode, const char* fingerprint, const char* client_ids,
+    const char* obfs, const char* turn_transport, const char* srtp_mode,
+    uint64_t generation, const char* salt, const char* turn,
+    const char* custom_turn_ips, const char* port, bool validate_vk_hashes,
+    const char* tun_uds, bool domain_routing, bool exclude_ru_zones,
+    bool template_domains, bool domain_whitelist, const char* direct_domains,
+    bool ip_routing, bool ip_whitelist, const char* direct_ips, bool exact_workers
+);
+int rovs_stop(void);
+int rovs_status(void);
+
+int rovs_prepare_session(const char* token);
+
 #endif

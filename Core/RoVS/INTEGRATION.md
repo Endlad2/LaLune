@@ -1,14 +1,5 @@
-# RoVS integration (WIP)
-Pinned upstream: 2026.12.09.05.16 / 8b0e5f579df21e485495f81c9ca26693420addd1.
+# RoVS integration
 
-Staged verified Windows, Linux, Android, macOS and iOS assets and OpenWrt
-source builds. Desktop protocol registry, core management, URI parsing,
-isolated settings, and Flutter desktop VK Workspace selection are implemented
-in source. Desktop and Flutter tests are added but not yet verified.
+RoVS has its own protocol identifier, core, settings, and import handling. Desktop, Android and OpenWrt use the pinned 2026.12.09.05.16 release or exact source commit for OpenWrt. iOS requires the corrected upstream commit 23fbe0d8a1befe025c8844336a0864817be81e0e; CI verifies the release digest and the new lifecycle ABI. An older archive must not be used.
 
-Do not merge until builds and runtime tests pass. Android/OpenWrt runtime
-registration and iOS FFI integration remain incomplete. iOS upstream
-rovs_stop() does not cancel the running core and rovs_status() returns a
-constant; the current static library also rejects Auto-JS. Those issues must
-be resolved before iOS is enabled. RoVS is currently selectable in the
-desktop UI only; router support still needs validation.
+Implemented in source: desktop, Android and bundled OpenWrt runtime; iOS bridge and lifecycle; VK Workspace, Auto VK and Auto API; platform settings and packaging. iOS external-hash ZIP mode is not exposed yet. Lean OpenWrt devices may require the separate RoVS core due to flash limits. Builds and actual VPN connections remain to be verified before merge.

@@ -44,7 +44,9 @@ manifest.write_text(
 lock = client / "Cargo.lock"
 text = lock.read_text(encoding="utf-8")
 package = "\n[[package]]\n"
-client_package = package + 'name = "csqtt-client"\n'
+import tomllib
+name = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["name"]
+client_package = package + f'name = "{name}"\n'
 before, client_and_rest = text.split(client_package, 1)
 upstream_client, after = client_and_rest.split(package, 1)
 assert '\n "primp",\n' in upstream_client

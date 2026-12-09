@@ -78,6 +78,7 @@ public final class Backend {
     private var smarttunnelRunning = false
     private var coreDownloading = false
     private var activeCallIds: [String] = []
+    private var rovsCallIds: [String] = []
 
     private var vkWebVC: VkWebViewController?
     private var vkLoginInProgress = false
@@ -259,7 +260,7 @@ public final class Backend {
                 return (200, json(["path": CoreManager.shared.corePath() ?? ""]))
             case ("GET", "/core/protocols"):
                 return (200, """
-                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"}]
+                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"}]
                 """)
             case ("DELETE", "/core"):
                 if let p = CoreManager.shared.corePath() {
@@ -668,14 +669,17 @@ public final class Backend {
     }
 
     private func parseLink(_ link: String, protocol protocolName: String = "CSQTT") -> [String: Any] {
+        let lower = link.lowercased()
+        let canonicalProtocol = lower.hasPrefix("rovs://") || protocolName.uppercased() == "ROVS" ? "RoVS" : (lower.hasPrefix("csqttr://") ? "CSQTTR" : protocolName)
         var out: [String: Any] = [
-            "protocol": protocolName, "peer": "", "password": "", "hashes": "", "name": ""
+            "protocol": canonicalProtocol, "peer": "", "password": "", "hashes": "", "name": ""
         ]
-        guard link.lowercased().hasPrefix("csqtt://") else {
+        let scheme = ["rovs://", "csqttr://", "csqtt://"].first { lower.hasPrefix($0) }
+        guard let scheme = scheme else {
             out["peer"] = link
             return out
         }
-        let rest = String(link.dropFirst("csqtt://".count))
+        let rest = String(link.dropFirst(scheme.count))
         if rest.hasPrefix("connect?") {
             let query = String(rest.dropFirst("connect?".count))
             var host = "", port = "", password = "", hashes = ""
@@ -784,11 +788,8 @@ public final class Backend {
     /// The iOS core only understands plaintext `csqtt://`/`csqttr://` links.
     private func parseLinkForTunnel(_ link: String, protocol name: String?) -> [String: Any]? {
         let lower = link.lowercased()
-        let isCsqttr = lower.hasPrefix("csqttr://connect?")
-        guard isCsqttr || lower.hasPrefix("csqtt://connect?") else { return nil }
-        let prefix = isCsqttr ? "csqttr://connect?" : "csqtt://connect?"
-        let parsed = parseLink("csqtt://connect?" + link.dropFirst(prefix.count),
-                               protocol: name ?? (isCsqttr ? "CSQTTR" : "CSQTT"))
+        guard ["rovs://connect?", "csqttr://connect?", "csqtt://connect?"].contains(where: { lower.hasPrefix($0) }) else { return nil }
+        let parsed = parseLink(link, protocol: name ?? "CSQTT")
         guard let peer = parsed["peer"] as? String,
               let separator = peer.lastIndex(of: ":"), separator != peer.startIndex,
               let port = UInt16(peer[peer.index(after: separator)...]), port > 0 else {
@@ -818,16 +819,57 @@ public final class Backend {
     private func startTunnel(config: [String: Any], configId: Int64,
                              temporary: Bool) -> (Int, String) {
         let session = makeTunnel()
-        let settings = loadSettings()
+        var settings = loadSettings()
+        var runtimeConfig = config
+        let isRovs = (config["protocol"] as? String ?? "").uppercased() == "ROVS"
+        if isRovs {
+            finishRovsCalls()
+            let defaults = defaultSettings()
+            let nested = settings["rovsSettings"] as? [String: Any] ?? [:]
+            for key in ["peer", "password", "vkHashes", "workers", "autoApiWorkers", "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds", "captchaMode", "vkAuthMode", "turnTransport", "turnHost", "turnPort", "validateVkHashes", "allowHashRedistribution", "enableSmartTunnel", "showCoreLogs", "shareVpn", "desktopSocks5Mode", "ipRoutingMode", "ipRoutingIps"] {
+                settings[key] = nested[key] ?? defaults[key]
+            }
+            settings["workers"] = min(100, max(5, nested["workers"] as? Int ?? 10))
+            settings["autoApiWorkers"] = min(27, max(9, nested["autoApiWorkers"] as? Int ?? 10))
+            settings["validateVkHashes"] = false
+            let mode = settings["authMode"] as? String ?? "manual"
+            switch mode {
+            case "autoVk":
+                guard let token = readVkToken() else { return (400, err("Авторизуйтесь в ВК")) }
+                settings["rovsRuntimeToken"] = token
+            case "autoApi":
+                guard let token = readVkToken() else { return (400, err("Авторизуйтесь в ВК")) }
+                let count = callCountForWorkers(workers: settings["workers"] as? Int ?? 10, aw: settings["autoApiWorkers"] as? Int ?? 10)
+                var hashes: [String] = []
+                for slot in 0..<count {
+                    if slot > 0 { Thread.sleep(forTimeInterval: 0.202) }
+                    let (id, hash, code) = startVkCall(token: token)
+                    if !hash.isEmpty {
+                        hashes.append(hash)
+                        if !id.isEmpty { rovsCallIds.append(id) }
+                    } else if [4, 5, 27, 28].contains(code) {
+                        finishRovsCalls()
+                        return (401, err("VK token invalid"))
+                    }
+                }
+                guard !hashes.isEmpty else { return (502, err("АвтоAPI не смог создать звонки")) }
+                runtimeConfig["hashes"] = hashes.joined(separator: ",")
+            case "vkWorkspace", "manual":
+                break
+            default:
+                return (400, err("Этот режим RoVS пока не поддерживается на iOS"))
+            }
+        }
         let sem = DispatchSemaphore(value: 0)
         var result: Result<TunnelSession.StartResult, Error>?
-        session.start(config: config, settings: settings, configId: configId,
+        session.start(config: runtimeConfig, settings: settings, configId: configId,
                       temporary: temporary) { outcome in
             result = outcome
             sem.signal()
         }
         guard sem.wait(timeout: .now() + 90) == .success, let outcome = result else {
             session.stop()
+            if isRovs { finishRovsCalls() }
             return (504, err("tunnel start timed out"))
         }
         switch outcome {
@@ -844,6 +886,7 @@ public final class Backend {
                 "incyUrl": started.incyURL,
             ]))
         case .failure(let error):
+            if isRovs { finishRovsCalls() }
             let snapshot = session.snapshot()
             return (500, err(snapshot.message.isEmpty ? error.localizedDescription : snapshot.message))
         }
@@ -863,6 +906,7 @@ public final class Backend {
             return (504, err("VPN did not disconnect"))
         }
         activeConfigId = 0
+        finishRovsCalls()
         log("[VPN] disconnect")
         return (200, json(["ok": true]))
     }
@@ -1061,6 +1105,27 @@ public final class Backend {
         let w2 = workers <= 0 ? DEFAULT_WORKERS : workers
         let count = Int(ceil(Double(w2) / Double(aw2)))
         return min(max(count, 1), 6)
+    }
+
+    private func finishRovsCalls() {
+        let ids = rovsCallIds
+        rovsCallIds.removeAll()
+        guard let token = readVkToken(), !ids.isEmpty else { return }
+        for id in ids {
+            guard let url = URL(string: VK_API_BASE + "calls.forceFinish") else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 5
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            var query = URLComponents()
+            query.queryItems = [URLQueryItem(name: "call_id", value: id), URLQueryItem(name: "v", value: VK_API_VERSION)]
+            req.httpBody = query.percentEncodedQuery?.data(using: .utf8)
+            let sem = DispatchSemaphore(value: 0)
+            let task = URLSession.shared.dataTask(with: req) { _, _, _ in sem.signal() }
+            task.resume()
+            if sem.wait(timeout: .now() + 6) != .success { task.cancel() }
+        }
     }
 
     private func startVkCall(token: String) -> (String, String, Int) {

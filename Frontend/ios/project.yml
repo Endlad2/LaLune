@@ -109,6 +109,7 @@ targets:
           - "AudioToolbox"
           - "-lcsqtt_ios_core"
           - "-lcsqttr_ios_core"
+          - "-lrovs_ios_core"
 
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"

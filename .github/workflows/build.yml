@@ -363,7 +363,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "aarch64"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])'
       - uses: actions/upload-artifact@v4
         with:
           name: Output-OpenWRT
@@ -411,7 +411,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "mips"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])'
           test "$(curl -fsS -o "$test_home/panel.html" -w '%{http_code}' http://127.0.0.1:1062/panel)" = 200
           grep -F 'href="/panel/panel.css"' "$test_home/panel.html"
           grep -F 'src="/panel/panel.js"' "$test_home/panel.html"

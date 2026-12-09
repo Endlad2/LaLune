@@ -284,7 +284,7 @@ protocols = json.load(open(home + "/protocols.json"))
 ids = sorted(p["id"] for p in protocols)
 assert all(p.get("bundled") for p in protocols), protocols
 # Все пять ядер собираются из исходников для каждого ABI.
-expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "ToTS", "WDTToR"])
+expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])
 assert ids == expected, (ids, expected)
 print("smoke OK:", ping.get("arch"), ids)
 PY

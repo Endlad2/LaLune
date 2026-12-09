@@ -1511,6 +1511,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 _authOption('vkWorkspace', 'VK Workspace',
                     'Гостевой режим VK Workspace — хеши и токен ВК не нужны',
                     enabled: true, vk: vk),
+              if (!_isRovs || defaultTargetPlatform != TargetPlatform.iOS)
               _authOption('externalHashes', 'Внешние хеши',
                   'Скачивать hashes.txt из публичного ZIP на Яндекс Диске при каждом запуске VPN',
                   enabled: true, vk: vk),

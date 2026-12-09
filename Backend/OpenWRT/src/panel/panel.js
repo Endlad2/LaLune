@@ -19,6 +19,8 @@ let profiles = [];
 let selectedId = null;
 let editedId = null;
 let settings = {};
+let persistedSettings = {};
+const isRovs = () => currentProfile()?.protocol?.toUpperCase() === 'ROVS';
 let hasToken = false;
 let vpnState = "unknown";
 let ready = false;
@@ -33,7 +35,7 @@ const usesToken = (mode) => mode === "autoApi" || mode === "autoVk";
 function supportedId(protocol) {
   const normalized = protocol.trim().toUpperCase();
   const id = protocolAliases[normalized] ?? normalized;
-  return protocols.find((candidate) => candidate.id === id)?.id;
+  return protocols.find((candidate) => candidate.id.toUpperCase() === id.toUpperCase())?.id;
 }
 
 async function request(path, method = "GET", payload) {
@@ -165,9 +167,21 @@ function settingValue(control) {
 }
 
 function showSettings(values) {
+  settings = {};
+  const rovs = isRovs();
+  const workspace = authMode.querySelector('option[value="vkWorkspace"]');
+  workspace.hidden = !rovs;
+  workspace.disabled = !rovs;
+  settingsForm.elements.workers.min = rovs ? '5' : '1';
+  settingsForm.elements.workers.max = rovs ? '100' : '127';
+  const defaults = {workers:10,autoApiWorkers:10,autoWorkers:false,authMode:'manual',vkHashes:'',externalHashesUrl:'',obfs:'video',fingerprint:'firefox',captchaMode:'auto',vkAuthMode:'vkcalls',clientIds:'8202606,6287487',turnTransport:'udp',turnHost:'',turnPort:'',allowHashRedistribution:false,validateVkHashes:false,shareVpn:false,showCoreLogs:false,enableSmartTunnel:false};
+  if (rovs) values = {...defaults, ...values.rovsSettings};
   for (const control of settingsControls) {
     const value = values[control.name];
-    if (value !== undefined) {
+    if (value === undefined) {
+      if (control.type === 'checkbox') control.checked = false;
+      else if (control.tagName !== 'SELECT') control.value = '';
+    } else {
       if (control.type === "checkbox") {
         control.checked = value;
       } else {
@@ -231,6 +245,7 @@ async function selectProfile(id) {
   try {
     await request("/configs/selected", "PUT", { id });
     selectedId = id;
+    showSettings(persistedSettings);
   } finally {
     showProfiles();
   }
@@ -302,6 +317,7 @@ byId("delete-profile").addEventListener("click", () => {
     await request(`/configs/${editedId}`, "DELETE");
     profiles = profiles.filter((profile) => profile.id !== editedId);
     selectedId = null;
+    showSettings(persistedSettings);
     showProfiles();
     profileDialog.close();
     message("vpn-message", "Профиль удалён");
@@ -336,7 +352,9 @@ settingsForm.addEventListener("submit", (event) => {
   }
   run("settings-message", "Не удалось сохранить настройки.", async () => {
     if (Object.keys(patch).length) {
-      await request("/settings", "PATCH", patch);
+      const payload = isRovs() ? {rovsSettings: {...persistedSettings.rovsSettings, ...patch}} : patch;
+      await request("/settings", "PATCH", payload);
+      Object.assign(persistedSettings, payload);
       Object.assign(settings, patch);
     }
     message("settings-message", "Настройки сохранены");
@@ -401,6 +419,7 @@ async function start() {
     protocols = available;
     profiles = saved;
     selectedId = selected.id ?? null;
+    persistedSettings = values;
     showSettings(values);
     ready = true;
     showProfiles();

@@ -13,6 +13,7 @@ final class CoreManager {
     private let APP_GROUP = "group.com.lalune"
     private let EMBEDDED_CSQTT_VERSION = "2.5.1"
     private let EMBEDDED_CSQTTR_VERSION = "2.5.2"
+    private let EMBEDDED_ROVS_VERSION = "23fbe0d8a1be"
 
     private let LATEST_CSQTT_URL =
         "https://raw.githubusercontent.com/Endlad2/csqtt-core/refs/heads/main/LATEST"
@@ -52,6 +53,7 @@ final class CoreManager {
 
     func readLatest(protocol proto: String = "CSQTT") -> String {
         let upper = proto.uppercased()
+        if upper == "ROVS" { return EMBEDDED_ROVS_VERSION }
         if upper.hasPrefix("CSQTTR") { return EMBEDDED_CSQTTR_VERSION }
         if upper.hasPrefix("CSQTT") { return EMBEDDED_CSQTT_VERSION }
 
@@ -67,6 +69,7 @@ final class CoreManager {
 
     func corePath(protocol proto: String = "CSQTT") -> String? {
         let upper = proto.uppercased()
+        if upper == "ROVS" { return "embedded://rovs/\(EMBEDDED_ROVS_VERSION)" }
         if upper.hasPrefix("CSQTTR") {
             return "embedded://csqttr/\(EMBEDDED_CSQTTR_VERSION)"
         }
@@ -79,6 +82,7 @@ final class CoreManager {
     // MARK: - LATEST
 
     func fetchLatestVersion(protocol proto: String = "CSQTT") -> String? {
+        if proto.uppercased() == "ROVS" { return EMBEDDED_ROVS_VERSION }
         let baseURL = proto.uppercased().hasPrefix("CSQTTR") ? LATEST_CSQTTR_URL : LATEST_CSQTT_URL
         for level in 1...3 {
             let urlStr = level == 1
@@ -114,7 +118,7 @@ final class CoreManager {
         let upper = proto.uppercased()
         // CSQTT and CSQTTR are embedded into LaLuneTunnel.appex at build time.
         // iOS must not download/execute replacement core binaries at runtime.
-        return upper.hasPrefix("CSQTT") || upper.hasPrefix("CSQTTR")
+        return upper.hasPrefix("CSQTT") || upper == "ROVS"
     }
 
     private func downloadCsqtt() -> Bool {
