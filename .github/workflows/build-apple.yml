@@ -1,6 +1,8 @@
 name: Build Apple
 
 on:
+  push:
+    branches: [rovs-integration-apple]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -9,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: apple-release-${{ github.repository }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'release' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: apple-release-${{ github.repository }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref_name || 'release') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   # Keep a single Flutter version across all workflows: the app code and
@@ -37,6 +39,8 @@ jobs:
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             TAG="pr-${{ github.event.pull_request.number }}"
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            TAG="apple-ci-${GITHUB_SHA:0:7}"
           else
             TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
           fi
