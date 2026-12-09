@@ -13,6 +13,7 @@ const MAX_CORE_SIZE: u64 = 64 * 1024 * 1024;
 pub enum Core {
     Csqtt,
     Csqttr,
+    Rovs,
     Legacy,
     /// ToTS — multi-provider транспорт (VK, Jazz, Ya Docs, Mail Docs, Cups).
     Tots,
@@ -21,13 +22,14 @@ pub enum Core {
 }
 
 impl Core {
-    pub const ALL: [Self; 5] =
-        [Self::Csqtt, Self::Csqttr, Self::Legacy, Self::Tots, Self::Wdtt];
+    pub const ALL: [Self; 6] =
+        [Self::Csqtt, Self::Csqttr, Self::Rovs, Self::Legacy, Self::Tots, Self::Wdtt];
 
     pub fn parse(id: &str) -> Option<Self> {
         match id.trim().to_ascii_uppercase().as_str() {
             "CSQTT" | "CSQTT 2.5.1" => Some(Self::Csqtt),
             "CSQTTR" | "CSQTTR 2.5.2" => Some(Self::Csqttr),
+            "ROVS" => Some(Self::Rovs),
             "CSQTT 2.1.9" => Some(Self::Legacy),
             "TOTS" => Some(Self::Tots),
             "WDTTOR" | "WDTT" | "WDTTO" => Some(Self::Wdtt),
@@ -45,6 +47,7 @@ impl Core {
         match self {
             Self::Csqtt => "CSQTT",
             Self::Csqttr => "CSQTTR",
+            Self::Rovs => "RoVS",
             Self::Legacy => "CSQTT 2.1.9",
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR",
@@ -55,6 +58,7 @@ impl Core {
         match self {
             Self::Csqtt => "csqtt-client",
             Self::Csqttr => "csqttr-client",
+            Self::Rovs => "rovs-client",
             Self::Legacy => "csqtt-219",
             Self::Tots => "tots-openwrt",
             Self::Wdtt => "wdtt-core",
@@ -63,7 +67,7 @@ impl Core {
 
     pub fn password_env(self) -> bool {
         // ToTS и WDTToR получают пароль флагом --password, а не через окружение.
-        self == Self::Csqttr || (self == Self::Csqtt && available())
+        matches!(self, Self::Csqttr | Self::Rovs) || (self == Self::Csqtt && available())
     }
 }
 
@@ -232,7 +236,7 @@ mod bundled_tests {
     /// Тест осмысленен только в сборке с LALUNE_OPENWRT_CORES: без архива
     /// BUNDLE пуст, и проверять нечего.
     #[test]
-    fn all_five_cores_are_bundled() {
+    fn all_six_cores_are_bundled() {
         if BUNDLE.is_none() {
             return;
         }
@@ -249,7 +253,7 @@ mod bundled_tests {
                 core.id()
             );
         }
-        assert_eq!(Core::ALL.len(), 5);
+        assert_eq!(Core::ALL.len(), 6);
         assert_eq!(Core::parse("ToTS"), Some(Core::Tots));
         assert_eq!(Core::parse("WDTToR"), Some(Core::Wdtt));
     }

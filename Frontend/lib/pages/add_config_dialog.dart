@@ -36,7 +36,7 @@ const _protocols = <String>[
 /// системный VPN-провайдер.
 List<String> protocolsForCurrentPlatform() => _protocols.where((p) =>
     !(Platform.isIOS && p == 'WDTToR') &&
-    !(p == 'RoVS' && (Platform.isIOS || Platform.isAndroid))).toList();
+    !(p == 'RoVS' && Platform.isIOS)).toList();
 
 String _placeholderFor(String protocol) {
   switch (protocol) {

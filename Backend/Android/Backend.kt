@@ -735,6 +735,14 @@ class Backend(private val context: Context) {
             put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_CSQTTR) ?: "")
         })
         put(JSONObject().apply {
+            put("id", CoreManager.PROTO_ROVS)
+            put("displayName", "RoVS")
+            put("repo", "Endlad2/RoVS")
+            put("realtime", true)
+            put("description", "RoVS")
+            put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_ROVS) ?: "")
+        })
+        put(JSONObject().apply {
             put("id", PROTO_TOTS)
             put("displayName", "ToTS")
             put("repo", "Endlad2/ToTS")
@@ -839,6 +847,9 @@ class Backend(private val context: Context) {
 
     private fun settingsForProto(proto: String): JSONObject {
         val upper = proto.uppercase()
+        if (upper == "ROVS") return JSONObject().put("protocol", CoreManager.PROTO_ROVS)
+            .put("keys", JSONArray(listOf("rovsSettings")))
+            .put("linkPlaceholder", "rovs://connect?v=2&host=...&peer=...&password=...")
         return if (
             upper == PROTO_CSQTT.uppercase() ||
             upper == PROTO_CSQTT_219.uppercase() ||
@@ -1343,7 +1354,7 @@ class Backend(private val context: Context) {
             .replaceFirst("tots\\://", "tots://", ignoreCase = true)
             .replaceFirst("mrtt\\://", "mrtt://", ignoreCase = true)
             .replaceFirst("mrttsub\\://", "mrttsub://", ignoreCase = true)
-        val schemes = listOf("csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
+        val schemes = listOf("rovs://", "csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
         val match = schemes.mapNotNull { scheme ->
             val index = trimmed.indexOf(scheme, ignoreCase = true)
             if (index >= 0) index to scheme else null
@@ -1355,6 +1366,7 @@ class Backend(private val context: Context) {
         val explicitProtocol = when (label) {
             "csqtt 2.1.9" -> PROTO_CSQTT_219
             "csqtt 2.5.1" -> PROTO_CSQTT_251
+            "rovs" -> CoreManager.PROTO_ROVS
             "csqttr" -> CoreManager.PROTO_CSQTTR
             "tots" -> PROTO_TOTS
             // Подпись «WDTToR (WDTT)» в нижнем регистре — «wdttor (wdtt)».
@@ -1368,6 +1380,7 @@ class Backend(private val context: Context) {
         val isOpaqueCsqtt = normalizedScheme == "csqtt://" &&
             !uri.substringAfter("://").startsWith("connect?", ignoreCase = true)
         val effectiveProtocol = explicitProtocol ?: when {
+            normalizedScheme == "rovs://" -> CoreManager.PROTO_ROVS
             normalizedScheme == "csqttr://" -> CoreManager.PROTO_CSQTTR
             normalizedScheme == "tots://" -> PROTO_TOTS
             normalizedScheme == "wdtt://" -> CoreManager.PROTO_WDTT
@@ -1375,7 +1388,7 @@ class Backend(private val context: Context) {
             isOpaqueCsqtt && selectedProtocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> PROTO_CSQTT_251
             else -> selectedProtocol
         }
-        val canonicalUri = if (normalizedScheme == "csqttr://") {
+        val canonicalUri = if (normalizedScheme == "csqttr://" || normalizedScheme == "rovs://") {
             "csqtt://" + uri.substringAfter("://")
         } else {
             uri
@@ -1399,6 +1412,8 @@ class Backend(private val context: Context) {
             when {
                 effectiveProtocol.equals(PROTO_CSQTT_251, ignoreCase = true) ->
                     put("protocol", PROTO_CSQTT_251)
+                effectiveProtocol.equals(CoreManager.PROTO_ROVS, ignoreCase = true) ->
+                    put("protocol", CoreManager.PROTO_ROVS)
                 effectiveProtocol.equals(CoreManager.PROTO_CSQTTR, ignoreCase = true) ->
                     put("protocol", CoreManager.PROTO_CSQTTR)
             }
@@ -1926,7 +1941,7 @@ class Backend(private val context: Context) {
         // A new connection attempt starts with an empty log (the file itself is
         // truncated when the core starts).
         logs.clear()
-        val settings = loadSettings()
+        val persistedSettings = loadSettings()
         val requestedId = try { JSONObject(body).optLong("configId", 0) } catch (_: Exception) { 0 }
         val sel = temporaryProfile ?: tileProfile ?: (if (requestedId != 0L) {
             findConfig(requestedId)?.also { writeSelectedConfig(it) }
@@ -1937,6 +1952,7 @@ class Backend(private val context: Context) {
         val selectedId = sel.optLong("id", 0)
         if (selectedId == 0L) return 400 to jsonErr("no config selected")
         val protocol = sel.optString("protocol", PROTO_CSQTT)
+        val settings = CoreManager.effectiveSettings(persistedSettings, protocol)
         addLog("[VPN] connect requested: configId=$selectedId protocol=$protocol")
         val cm = coreManager ?: return 500 to jsonErr("coreManager not ready")
 
@@ -2032,14 +2048,15 @@ class Backend(private val context: Context) {
         val isWdtt = protocol.equals(CoreManager.PROTO_WDTT, ignoreCase = true)
         val wdttAutoApi = isWdtt &&
             settings.optString("wdttVkAuthMode", "manual").equals("autoApi", ignoreCase = true)
-        val finalHashes = if (wdttAutoApi) {
+        val rovsAutoApi = protocol.equals(CoreManager.PROTO_ROVS, ignoreCase = true) && authMode == "autoApi"
+        val finalHashes = if (wdttAutoApi || rovsAutoApi) {
             val token = readVkToken()
             if (token.isNullOrEmpty()) return 400 to jsonErr("Для АвтоAPI требуется авторизация ВК")
-            val workers = settings.optInt("wdttWorkers", DEFAULT_WORKERS)
+            val workers = settings.optInt(if (rovsAutoApi) "workers" else "wdttWorkers", DEFAULT_WORKERS)
             val aw = settings.optInt("autoApiWorkers", DEFAULT_AUTO_API_WORKERS)
             val count = callCountForWorkers(workers, aw)
             val created = mutableListOf<String>()
-            addLog("[VK] WDTToR АвтоAPI: запрашиваю $count звонк(ов)")
+            addLog("[VK] $protocol АвтоAPI: запрашиваю $count звонк(ов)")
             for (slot in 0 until count) {
                 if (slot > 0) Thread.sleep(if (count <= 4) 80L else 202L)
                 val (callId, hash, errCode) = startVkCall(token)
@@ -2051,7 +2068,7 @@ class Backend(private val context: Context) {
                 }
             }
             if (created.isEmpty()) return 500 to jsonErr("АвтоAPI не смог создать ни одного звонка")
-            addLog("[VK] WDTToR АвтоAPI: получено ${created.size} хеш(ей)")
+            addLog("[VK] $protocol АвтоAPI: получено ${created.size} хеш(ей)")
             created.joinToString(",")
         } else {
             hashes
@@ -2072,7 +2089,7 @@ class Backend(private val context: Context) {
         // Действует на все CSQTT-ядра: раньше авто-режим жил лишь внутри
         // ветки CSQTTR, и на CSQTT/2.1.9/2.5.1 кнопка «Авто ВК» не работала.
         val autoVkToken = if (
-            listOf(PROTO_CSQTT, PROTO_CSQTT_219, PROTO_CSQTT_251, CoreManager.PROTO_CSQTTR)
+            listOf(PROTO_CSQTT, PROTO_CSQTT_219, PROTO_CSQTT_251, CoreManager.PROTO_CSQTTR, CoreManager.PROTO_ROVS)
                 .any { protocol.equals(it, ignoreCase = true) } &&
             settings.optString("authMode", "manual").equals("autoVk", ignoreCase = true)
         ) {
@@ -2096,7 +2113,7 @@ class Backend(private val context: Context) {
         if (temporaryProfile == null && settings.optBoolean("shareVpn", false)) startSocks5()
 
         return beginVpnService(
-            selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null,
+            selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null, protocolOverride = protocol,
         )
     }
 
@@ -2104,9 +2121,10 @@ class Backend(private val context: Context) {
         selectedId: Long,
         temporary: Boolean,
         fromTile: Boolean = false,
+        protocolOverride: String? = null,
     ): Pair<Int, String> {
         LaLuneVpnService.snapshotConfigId = selectedId
-        LaLuneVpnService.snapshotProtocol = runCatching {
+        LaLuneVpnService.snapshotProtocol = protocolOverride ?: runCatching {
             findConfig(selectedId)?.optString("protocol").orEmpty()
         }.getOrDefault("")
         markVpnConnecting()

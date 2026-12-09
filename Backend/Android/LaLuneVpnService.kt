@@ -370,7 +370,7 @@ class LaLuneVpnService : VpnService() {
     private fun readRoutingSettings(): JSONObject {
         return try {
             val file = File(filesDir, "la-lune/settings.json")
-            if (file.exists()) JSONObject(file.readText()) else JSONObject()
+            CoreManager.effectiveSettings(if (file.exists()) JSONObject(file.readText()) else JSONObject(), snapshotProtocol)
         } catch (e: Exception) {
             Log.w(TAG, "Unable to read routing settings: ${e.message}")
             JSONObject()

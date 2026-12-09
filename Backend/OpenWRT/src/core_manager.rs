@@ -52,6 +52,7 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             },
             "repo": match core {
                 Core::Csqttr => "Endlad2/csqttr-core",
+                Core::Rovs => "Endlad2/RoVS",
                 Core::Wdtt => "Endlad2/wdtt-rslib",
                 _ => "Endlad2/csqtt-core",
             },
@@ -343,7 +344,8 @@ impl CoreProcess {
             cmd.env("TOTS_WB_CHAT_SESSION_FILE", user.stage_wb_session(path)?);
         }
         if let Some(password) = password_env {
-            cmd.env("CSQTT_PASSWORD", password);
+            let key = if args.iter().any(|arg| arg.starts_with("--provider=vk_")) { "ROVS_PASSWORD" } else { "CSQTT_PASSWORD" };
+            cmd.env(key, password);
         }
         let stdin = match (&bootstrap, tun_fd) {
             (Some(_), _) => Stdio::piped(),
@@ -483,6 +485,7 @@ pub fn build_args(
         settings.auth_mode.clone()
     };
     let is_auto_vk = auth_mode == "autoVk";
+    let workspace = kind == Core::Rovs && auth_mode == "vkWorkspace";
 
     let hash_mode = if is_auto_vk { "auto_js" } else { "manual" };
     let vk_auth_mode = if is_auto_vk {
@@ -498,7 +501,7 @@ pub fn build_args(
         "--vk-hash-mode".into(), hash_mode.into(),
         "--vk-auth-mode".into(), vk_auth_mode.into(),
         "--listen".into(), format!("127.0.0.1:{}", listen_port),
-        "-n".into(), workers.to_string(),
+        "-n".into(), if kind == Core::Rovs { workers.clamp(5, 100).to_string() } else { workers.to_string() },
         "--obfs".into(), settings.obfs.clone(),
         "--fingerprint".into(), settings.fingerprint.clone(),
         "--client-ids".into(), settings.client_ids.clone(),
@@ -511,7 +514,10 @@ pub fn build_args(
         args.push(config.password.clone());
     }
 
-    if !is_auto_vk {
+    if kind == Core::Rovs {
+        args.push(if workspace { "--provider=vk_workspace" } else { "--provider=vk_calls" }.into());
+    }
+    if !is_auto_vk && !workspace {
         args.push("--vk".into());
         args.push(hashes);
     }
@@ -934,5 +940,20 @@ mod tests {
             assert_eq!(device.map(|pair| pair[1].as_str()),
                 (protocol == "CSQTT 2.1.9").then_some("fixture-device"));
         }
+    }
+}
+
+#[cfg(test)]
+mod rovs_args_tests {
+    use super::*;
+    #[test]
+    fn workspace_arguments_use_rovs_provider() {
+        let config = crate::config::ConfigItem { protocol: "RoVS".into(), peer: "127.0.0.1:46000".into(), password: "fixture".into(), hashes: "fixture".into(), ..Default::default() };
+        let mut settings = crate::settings::Settings::default();
+        settings.rovs_settings.insert("authMode".into(), serde_json::json!("vkWorkspace"));
+        let effective = settings.for_rovs().unwrap();
+        let args = build_args(&config, &effective, 52230, 10);
+        assert!(args.contains(&"--provider=vk_workspace".into()));
+        assert!(!args.iter().any(|arg| arg == "--vk" || arg == "--password"));
     }
 }

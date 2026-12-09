@@ -53,6 +53,25 @@ class CoreManager(private val context: Context) {
         const val PROTO_CSQTT_219 = "CSQTT 2.1.9"
         const val PROTO_CSQTT_251 = "CSQTT 2.5.1"
         const val PROTO_CSQTTR = "CSQTTR"
+        const val PROTO_ROVS = "RoVS"
+        const val ROVS_RELEASE = "2026.12.09.05.16"
+
+        fun effectiveSettings(settings: org.json.JSONObject, protocol: String): org.json.JSONObject {
+            if (!protocol.equals(PROTO_ROVS, ignoreCase = true)) return settings
+            val result = org.json.JSONObject(settings.toString())
+            val nested = settings.optJSONObject("rovsSettings") ?: org.json.JSONObject()
+            val defaults = org.json.JSONObject("""{"workers":10,"autoApiWorkers":10,"authMode":"manual","vkHashes":"","externalHashesUrl":"","obfs":"video","fingerprint":"firefox","clientIds":"8202606,6287487","captchaMode":"auto","vkAuthMode":"vkcalls","turnTransport":"udp","turnHost":"","turnPort":"","showCoreLogs":false,"shareVpn":false,"enableSmartTunnel":false,"ipRoutingMode":"blacklist","ipRoutingIps":"","androidAppRoutingMode":"blacklist","androidVpnApps":[],"androidAutoSleepTunnel":true}""")
+            for (key in listOf("peer", "password", "vkHashes", "workers", "autoWorkers", "autoApiWorkers", "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds", "captchaMode", "vkAuthMode", "turnTransport", "turnHost", "turnPort", "validateVkHashes", "allowHashRedistribution", "enableSmartTunnel", "showCoreLogs", "shareVpn", "desktopSocks5Mode", "ipRoutingMode", "ipRoutingIps", "androidAppRoutingMode", "androidVpnApps", "androidAutoSleepTunnel")) {
+                result.remove(key)
+                if (nested.has(key)) result.put(key, nested.get(key))
+                else if (defaults.has(key)) result.put(key, defaults.get(key))
+            }
+            result.put("workers", result.optInt("workers", 10).coerceIn(5, 100))
+            result.put("autoApiWorkers", result.optInt("autoApiWorkers", 10).coerceIn(9, 27))
+            if (result.optString("authMode") !in setOf("manual", "autoApi", "autoVk", "externalHashes", "vkWorkspace")) result.put("authMode", "manual")
+            result.put("validateVkHashes", false).put("allowHashRedistribution", false)
+            return result
+        }
         const val PROTO_TOTS = "ToTS"
 
         /** WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS). */
@@ -98,6 +117,7 @@ class CoreManager(private val context: Context) {
     private val latestCsqtt = File(appDir, "LATEST.Csqtt")
     private val latestCsqtt219 = File(appDir, "LATEST.CSQTT-2.1.9")
     private val latestCsqttr = File(appDir, "LATEST.CSQTTR")
+    private val latestRovs = File(appDir, "LATEST.RoVS")
     private val latestTots = File(appDir, "LATEST.ToTS")
     private val latestWdtt = File(appDir, "LATEST.WDTToR")
     private val latestMrtt = File(appDir, "LATEST.MRTT")
@@ -124,6 +144,12 @@ class CoreManager(private val context: Context) {
                 abi.contains("x86_64") -> "libcsqtt219.so"
                 else -> null
             }
+            PROTO_ROVS.uppercase() -> when {
+                abi.contains("arm64") -> "librovs-android-arm64-v8a.so"
+                abi.contains("arm") -> "librovs-android-armeabi-v7a.so"
+                abi.contains("x86_64") -> "librovs-android-x86_64.so"
+                else -> null
+            }
             PROTO_CSQTTR.uppercase() -> when {
                 abi.contains("arm64") -> "libcsqttr-android-arm64-v8a.so"
                 abi.contains("armeabi-v7a") || abi.contains("arm") -> "libcsqttr-android-armeabi-v7a.so"
@@ -148,7 +174,7 @@ class CoreManager(private val context: Context) {
 
     private fun getRemoteAssetName(protocol: String): String? {
         return when (protocol.uppercase()) {
-            PROTO_CSQTTR.uppercase() -> {
+            PROTO_ROVS.uppercase(), PROTO_CSQTTR.uppercase() -> {
                 // CSQTTR releases reuse the upstream client asset names, but are
                 // stored under a protocol-specific filename inside LaLune.
                 val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: return null
@@ -199,6 +225,10 @@ class CoreManager(private val context: Context) {
         val native = File(context.applicationInfo.nativeLibraryDir, name)
         val cached = File(coreDir, name)
         val cachedReady = cached.exists() && cached.length() > 1024
+        if (protocol.equals(PROTO_ROVS, ignoreCase = true)) {
+            if (native.isFile) return native.absolutePath
+            return if (cachedReady && readLatest(PROTO_ROVS) == ROVS_RELEASE) cached.absolutePath else null
+        }
         if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
             // Ядро ToTS обновляется отдельно от APK. Скачанное ядро новее
             // встроенного, если его ревизия отличается от той, что лежит в
@@ -259,11 +289,14 @@ class CoreManager(private val context: Context) {
     }
 
     fun readLatest(protocol: String = PROTO_CSQTT): String = try {
+        if (protocol.equals(PROTO_ROVS, ignoreCase = true) && getCoreName(protocol)?.let { File(context.applicationInfo.nativeLibraryDir, it).isFile } == true) ROVS_RELEASE else {
         val f = latestFileFor(protocol)
         if (f.exists()) f.readText().trim() else ""
+        }
     } catch (_: Exception) { "" }
 
     private fun latestFileFor(protocol: String): File = when {
+        protocol.equals(PROTO_ROVS, ignoreCase = true) -> latestRovs
         protocol.equals(PROTO_CSQTTR, ignoreCase = true) -> latestCsqttr
         protocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> latestCsqtt219
         protocol.equals(PROTO_TOTS, ignoreCase = true) -> latestTots
@@ -273,6 +306,7 @@ class CoreManager(private val context: Context) {
     }
 
     fun fetchLatestVersion(protocol: String = PROTO_CSQTT): String? {
+        if (protocol.equals(PROTO_ROVS, ignoreCase = true)) return ROVS_RELEASE
         if (protocol.equals(PROTO_CSQTT_219, ignoreCase = true)) return CSQTT_219_RELEASE
         if (protocol.equals(PROTO_TOTS, ignoreCase = true)) return "latest"
         if (protocol.equals(PROTO_WDTT, ignoreCase = true)) return "latest"
@@ -311,6 +345,7 @@ class CoreManager(private val context: Context) {
     fun downloadCore(protocol: String = PROTO_CSQTT): Boolean {
         return when {
             protocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> downloadCsqtt219()
+            protocol.equals(PROTO_ROVS, ignoreCase = true) -> downloadRovs()
             protocol.equals(PROTO_CSQTTR, ignoreCase = true) -> downloadCsqttr()
             protocol.equals(PROTO_TOTS, ignoreCase = true) -> downloadTots()
             protocol.equals(PROTO_WDTT, ignoreCase = true) -> downloadWdtt()
@@ -328,6 +363,21 @@ class CoreManager(private val context: Context) {
         return downloadFrom(url, File(coreDir, getCoreName(PROTO_CSQTT)!!)).also { ok ->
             if (ok) try { latestCsqtt.writeText(version) } catch (_: Exception) {}
         }
+    }
+
+    private fun downloadRovs(): Boolean {
+        val asset = getRemoteAssetName(PROTO_ROVS) ?: return false
+        val local = getCoreName(PROTO_ROVS) ?: return false
+        val sha = when (asset) {
+            "libclient-android-arm64-v8a.so" -> "bc820183910d4417745e60210fe4a74c0284b158f95d237db4e16dab506cd839"
+            "libclient-android-armeabi-v7a.so" -> "91cffecd2f33d2bfb6b3a4aa0d57fae3abd26ce426461a258ebca7a8a3cef5a8"
+            "libclient-android-x86_64.so" -> "a4b9df601e5cac180038c11b7a32aab48e51505edc8a52e78b31fc56a0d20a18"
+            else -> return false
+        }
+        if (File(context.applicationInfo.nativeLibraryDir, local).isFile) return true
+        val ok = downloadFrom("https://github.com/Endlad2/RoVS/releases/download/$ROVS_RELEASE/$asset", File(coreDir, local), sha)
+        if (ok) latestRovs.writeText(ROVS_RELEASE)
+        return ok
     }
 
     private fun downloadCsqttr(): Boolean {
@@ -487,7 +537,7 @@ class CoreManager(private val context: Context) {
         ""
     }
 
-    private fun downloadFrom(baseUrl: String, dest: File): Boolean {
+    private fun downloadFrom(baseUrl: String, dest: File, expectedSha: String? = null): Boolean {
         for (level in 1..3) {
             try {
                 val useUrl = when (level) {
@@ -503,7 +553,19 @@ class CoreManager(private val context: Context) {
                     conn.inputStream.use { input ->
                         FileOutputStream(tmp).use { output -> input.copyTo(output) }
                     }
-                    if (tmp.length() > 1024) {
+                    val verified = expectedSha == null || run {
+                        val md = java.security.MessageDigest.getInstance("SHA-256")
+                        tmp.inputStream().use { input ->
+                            val buf = ByteArray(65536)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                md.update(buf, 0, n)
+                            }
+                        }
+                        md.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expectedSha
+                    }
+                    if (tmp.length() > 1024 && verified) {
                         if (dest.exists()) dest.delete()
                         tmp.renameTo(dest)
                         dest.setExecutable(true, false)
@@ -556,7 +618,9 @@ class CoreManager(private val context: Context) {
             onLog("[CORE] starting: ${redactCoreArgs(finalArgs).joinToString(" ")}")
 
             val pb = ProcessBuilder(finalArgs)
-            if (protocol.equals(PROTO_CSQTTR, ignoreCase = true)) {
+            if (protocol.equals(PROTO_ROVS, ignoreCase = true)) {
+                pb.environment()["ROVS_PASSWORD"] = password
+            } else if (protocol.equals(PROTO_CSQTTR, ignoreCase = true)) {
                 pb.environment()["CSQTT_PASSWORD"] = password
             }
             if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
@@ -916,7 +980,9 @@ class CoreManager(private val context: Context) {
         hashes: String,
         autoVk: Boolean = false,
     ): List<String> {
-        val settings = readSettings()
+        val settings = effectiveSettings(readSettings(), protocol)
+        val isRovs = protocol.equals(PROTO_ROVS, ignoreCase = true)
+        val workspace = isRovs && settings.optString("authMode") == "vkWorkspace"
 
         var workers = settings.optInt("workers", 9)
         if (workers < 1) workers = 9
@@ -937,7 +1003,7 @@ class CoreManager(private val context: Context) {
             .take(6)
 
         val isCsqttr = protocol.equals(PROTO_CSQTTR, ignoreCase = true)
-        if (isCsqttr || autoVk) {
+        if (isCsqttr || isRovs || autoVk) {
             val hashMode = if (autoVk) "auto_js" else "manual"
             val vkAuthMode = if (autoVk) "auto_js"
                 else settings.optString("vkAuthMode", "vkcalls").ifBlank { "vkcalls" }
@@ -954,7 +1020,11 @@ class CoreManager(private val context: Context) {
                 "--captcha-mode", captchaMode,
                 "--turn-transport", turnTransport,
             )
-            if (!isCsqttr) {
+            if (isRovs) {
+                args.add("--provider")
+                args.add(if (workspace) "vk_workspace" else "vk_calls")
+            }
+            if (!isCsqttr && !isRovs) {
                 args.add("--password")
                 args.add(password)
                 if (protocol.equals(PROTO_CSQTT_219, ignoreCase = true) && deviceId.isNotEmpty()) {
@@ -962,7 +1032,7 @@ class CoreManager(private val context: Context) {
                     args.add(deviceId)
                 }
             }
-            if (!autoVk && clean.isNotEmpty()) {
+            if (!workspace && !autoVk && clean.isNotEmpty()) {
                 args.add("--vk")
                 args.add(clean.joinToString(","))
             }

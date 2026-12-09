@@ -307,6 +307,9 @@ async fn settings_for_proto(Path(proto): Path<String>) -> impl IntoResponse {
     let Some(core) = Core::supported(&proto) else {
         return err(404, "Протокол не поддерживается этой сборкой");
     };
+    if core == Core::Rovs {
+        return Json(json!({"protocol": core.id(), "keys": ["rovsSettings"], "linkPlaceholder": "rovs://connect?v=2&host=...&peer=...&password=..."})).into_response();
+    }
     Json(json!({
         "protocol": core.id(),
         "keys": [
@@ -562,7 +565,13 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
         }
         None
     };
-    let settings = state.settings.read().clone();
+    let persisted = state.settings.read().clone();
+    let settings = if kind == Core::Rovs {
+        match persisted.for_rovs() {
+            Ok(value) => value,
+            Err(error) => return err(400, format!("invalid RoVS settings: {error}")),
+        }
+    } else { persisted };
     let wb_session = if settings.tots_wb_chat_enabled && tots_config.as_ref()
         .is_some_and(|parsed| parsed.provider_data.contains_key("wb-chat"))
     {
@@ -586,7 +595,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
         _ => settings.auth_mode == "autoApi",
     };
     let mut token = if wants_auto_api
-        || (matches!(kind, Core::Csqtt | Core::Csqttr | Core::Legacy) && settings.auth_mode == "autoVk")
+        || (matches!(kind, Core::Csqtt | Core::Csqttr | Core::Rovs | Core::Legacy) && settings.auth_mode == "autoVk")
     {
         match vk::read_token(&state.app_dir) {
             Some(token) => Some(token),
@@ -617,7 +626,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     }
 
     let mut runtime_config = config.clone();
-    if matches!(kind, Core::Csqtt | Core::Csqttr | Core::Legacy) && settings.auth_mode == "externalHashes" {
+    if matches!(kind, Core::Csqtt | Core::Csqttr | Core::Rovs | Core::Legacy) && settings.auth_mode == "externalHashes" {
         if settings.external_hashes_url.trim().is_empty() {
             return err(400, "external hashes URL is empty");
         }
@@ -639,6 +648,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     let workers = match kind {
         Core::Tots => settings.tots_workers.clamp(1, 256),
         Core::Wdtt => settings.wdtt_workers.clamp(9, 108),
+        Core::Rovs => core_manager::effective_workers(&settings).clamp(5, 100),
         _ => core_manager::effective_workers(&settings),
     };
     if settings.auto_workers && !matches!(kind, Core::Tots | Core::Wdtt) {

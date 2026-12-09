@@ -170,7 +170,7 @@ pub fn normalize_for_core(
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
     let mut best: Option<(usize, &str)> = None;
-    for scheme in ["csqttr://", "csqtt://", "olcrtc://", "tots://", r"tots\://"] {
+    for scheme in ["rovs://", "csqttr://", "csqtt://", "olcrtc://", "tots://", r"tots\://"] {
         if let Some(i) = lower.find(scheme) {
             if best.map_or(true, |(b, _)| i < b) {
                 best = Some((i, scheme));
@@ -192,12 +192,15 @@ pub fn normalize_for_core(
     let explicit = match label.as_str() {
         "csqtt 2.1.9" => Some(Core::Legacy),
         "csqtt 2.5.1" => Some(Core::Csqtt),
+        "rovs" => Some(Core::Rovs),
         "csqttr" => Some(Core::Csqttr),
         _ => None,
     };
     let opaque_csqtt = scheme == "csqtt://" && !after_scheme.to_ascii_lowercase().starts_with("connect?");
     let effective = explicit.unwrap_or(if scheme == "tots://" || scheme == r"tots\://" {
         Core::Tots
+    } else if scheme == "rovs://" {
+        Core::Rovs
     } else if scheme == "csqttr://" {
         Core::Csqttr
     } else if opaque_csqtt && selected == Core::Legacy {
@@ -207,7 +210,7 @@ pub fn normalize_for_core(
     } else {
         selected
     });
-    let canonical = if scheme == "csqttr://" {
+    let canonical = if scheme == "csqttr://" || scheme == "rovs://" {
         format!("csqtt://{after_scheme}")
     } else {
         uri.to_string()
