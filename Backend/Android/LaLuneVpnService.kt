@@ -78,7 +78,7 @@ class LaLuneVpnService : VpnService() {
         private const val DEFAULT_DNS_1 = "8.8.8.8"
         private const val DEFAULT_DNS_2 = "8.8.4.4"
         private const val MTU = 1300
-        private const val ROVS_MTU = 1280
+        private const val ROVS_MTU = 1040
         private const val REQUIRED_ACTIVE_TICKS = 3
         private const val LOG_POLL_MS = 500L
         private const val TUN_RETRY_DELAY_MS = 1_000L
