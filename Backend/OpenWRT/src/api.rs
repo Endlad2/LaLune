@@ -740,8 +740,9 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
                     vpn::start_tots_routing(&state2.vpn, conf.clone(), state2.events.clone())
                 } else {
                     let (ip, dns) = legacy_params.expect("legacy TUN is ready");
-                    state2.log(format!("[VPN] TUN params: ip={} dns={}", ip, dns));
-                    vpn::start_tun(state2.vpn.clone(), ip, dns, state2.events.clone())
+                    let mtu = vpn::mtu_for_core(kind == Core::Rovs);
+                    state2.log(format!("[VPN] TUN params: ip={} dns={} mtu={}", ip, dns, mtu));
+                    vpn::start_tun(state2.vpn.clone(), ip, dns, mtu, state2.events.clone())
                 };
                 if let Err(e) = result {
                     state2.log(format!("[VPN] tun start failed: {e:#}"));

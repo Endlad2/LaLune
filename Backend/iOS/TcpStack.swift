@@ -52,9 +52,11 @@ final class TcpStack: TunnelTcpStack {
     private var shutDown = false
 
     /// Production initializer used by `TunnelStackFactory`.
-    convenience init(localAddress: UInt32, send: @escaping ([UInt8]) -> Void) {
+    convenience init(localAddress: UInt32, maxSegmentSize: UInt16 = 1300, send: @escaping ([UInt8]) -> Void) {
+        var configuration = Configuration()
+        configuration.maxSegmentSize = maxSegmentSize
         self.init(localAddress: localAddress, send: send,
-                  configuration: Configuration(),
+                  configuration: configuration,
                   clock: { ProcessInfo.processInfo.systemUptime })
     }
 

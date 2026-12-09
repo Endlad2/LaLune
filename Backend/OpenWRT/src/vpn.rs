@@ -25,6 +25,21 @@ pub const CORE_LISTEN_PORT: u16 = 52230;
 pub const WDTT_TUN_NAME: &str = "wdtt0";
 pub const TUN_NAME: &str = "lalune0";
 pub const TUN_MTU: u16 = 1300;
+pub const ROVS_MAX_MTU: u16 = 1280;
+
+pub fn mtu_for_core(rovs: bool) -> u16 {
+    if rovs { TUN_MTU.min(ROVS_MAX_MTU) } else { TUN_MTU }
+}
+
+#[cfg(test)]
+mod rovs_mtu_tests {
+    use super::*;
+    #[test]
+    fn only_rovs_uses_the_lower_mtu() {
+        assert_eq!(mtu_for_core(true), 1280);
+        assert_eq!(mtu_for_core(false), 1300);
+    }
+}
 pub const DEFAULT_TUN_IP: &str = "10.66.67.12";
 pub const DEFAULT_DNS: &str = "8.8.8.8,8.8.4.4";
 
@@ -195,7 +210,7 @@ pub fn latency_socket(_runtime: &VpnRuntime, source: std::net::Ipv4Addr) -> Resu
     Ok(socket)
 }
 
-pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, events: EventBus) -> Result<()> {
+pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, mtu: u16, events: EventBus) -> Result<()> {
     let uid = runtime.core_uid.load(Ordering::Acquire);
     if uid == 0 {
         bail!("Не определён UID ядра; безопасная маршрутизация OpenWRT невозможна");
@@ -208,7 +223,7 @@ pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, even
         TUN_NAME,
         &tun_ip,
         &tun_dns,
-        TUN_MTU,
+        mtu,
         CORE_LISTEN_PORT,
         uid,
         runtime.running.clone(),
@@ -219,7 +234,7 @@ pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, even
         Vec::new(),
     )?;
 
-    let routing = match OpenWrtRouting::install(TUN_NAME, &tun_dns, uid, events.clone()) {
+    let routing = match OpenWrtRouting::install(TUN_NAME, &tun_dns, uid, mtu, events.clone()) {
         Ok(routing) => routing,
         Err(error) => {
             drop(session);
@@ -232,11 +247,11 @@ pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, even
     *runtime.handle.lock() = Some(session);
     *runtime.started_at.lock() = Some(Instant::now());
     *runtime.session_id.lock() = uuid::Uuid::new_v4().to_string();
-    *runtime.tun_conf.lock() = Some(TunConf { ip: tun_ip.clone(), dns: tun_dns.clone(), mtu: TUN_MTU });
+    *runtime.tun_conf.lock() = Some(TunConf { ip: tun_ip.clone(), dns: tun_dns.clone(), mtu });
     events.emit(Event::named("tun_ready", serde_json::json!({
         "ip": tun_ip,
         "dns": tun_dns,
-        "mtu": TUN_MTU,
+        "mtu": mtu,
         "interface": TUN_NAME,
         "routing": "iptables-fwmark",
         "mark": VPN_MARK,
@@ -251,7 +266,7 @@ pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, even
 
 pub fn start_tots_routing(runtime: &VpnRuntime, config: TunConf, events: EventBus) -> Result<()> {
     let uid = runtime.core_uid.load(Ordering::Acquire);
-    let routing = OpenWrtRouting::install(TUN_NAME, &config.dns, uid, events)?;
+    let routing = OpenWrtRouting::install(TUN_NAME, &config.dns, uid, config.mtu, events)?;
     *runtime.tun_conf.lock() = Some(config);
     *runtime.routing.lock() = Some(routing);
     *runtime.started_at.lock() = Some(Instant::now());
@@ -389,7 +404,7 @@ fn tun_ipv4(name: &str) -> Option<String> {
 }
 
 impl OpenWrtRouting {
-    fn install(name: &str, dns: &str, uid: u32, events: EventBus) -> Result<Self> {
+    fn install(name: &str, dns: &str, uid: u32, mtu: u16, events: EventBus) -> Result<Self> {
         if unsafe { libc::geteuid() } != 0 {
             bail!("OpenWRT VPN требует root/CAP_NET_ADMIN");
         }
@@ -420,7 +435,7 @@ impl OpenWrtRouting {
             events,
         };
         if use_nft {
-            routing.install_nft(name, &wan, uid, dns)?;
+            routing.install_nft(name, &wan, uid, dns, mtu)?;
             return Ok(routing);
         }
 
@@ -513,12 +528,12 @@ impl OpenWrtRouting {
     }
 
     /// Вариант без iptables: mark + policy routing + NAT целиком на nftables.
-    fn install_nft(&mut self, name: &str, wan: &str, uid: u32, dns: &str) -> Result<()> {
+    fn install_nft(&mut self, name: &str, wan: &str, uid: u32, dns: &str, mtu: u16) -> Result<()> {
         let local = LOCAL_DESTINATIONS.join(", ");
         let set_mark = "meta mark set meta mark & 0xffff0000 | 0x1062";
         // MSS = MTU туннеля - 40 (IPv4 + TCP): иначе большие пакеты клиентов LAN теряются в туннеле
         // и соединения очень медленные.
-        let mss = TUN_MTU - 40;
+        let mss = mtu.saturating_sub(40);
         let script = format!(
             "table ip {NFT_MANGLE_TABLE} {{\n\
              \tchain output {{\n\

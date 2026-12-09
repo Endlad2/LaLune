@@ -32,17 +32,15 @@ pub const TOTS_TUN_NAME: &str = "utun106";
 pub const WDTT_TUN_NAME: &str = "wdtt0";
 pub const TUN_MTU: u16 = 1400;
  
-/// Conservative Linux TUN MTU for RoVS's encapsulated transport.
+/// Conservative TUN MTU for RoVS's encapsulated transport.
 /// Never increase a smaller MTU negotiated with the server.
-#[cfg(target_os = "linux")]
-pub const ROVS_LINUX_MAX_MTU: u16 = 1280;
+pub const ROVS_MAX_MTU: u16 = 1280;
 
-#[cfg(target_os = "linux")]
 pub fn rovs_safe_mtu(requested: u16) -> u16 {
-    requested.min(ROVS_LINUX_MAX_MTU)
+    requested.min(ROVS_MAX_MTU)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod rovs_mtu_tests {
     use super::*;
 
