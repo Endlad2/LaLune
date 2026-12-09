@@ -78,7 +78,6 @@ class LaLuneVpnService : VpnService() {
         private const val DEFAULT_DNS_1 = "8.8.8.8"
         private const val DEFAULT_DNS_2 = "8.8.4.4"
         private const val MTU = 1300
-        private const val ROVS_MTU = 1280
         private const val REQUIRED_ACTIVE_TICKS = 3
         private const val LOG_POLL_MS = 500L
         private const val TUN_RETRY_DELAY_MS = 1_000L
@@ -453,13 +452,7 @@ class LaLuneVpnService : VpnService() {
             val isTots = runtime != null
             val tunIP = if (isTots) runtime!!.optString("virtualIp", DEFAULT_TUN_IP) else detectedTunIP ?: DEFAULT_TUN_IP
             val transport = if (isTots) checkNotNull(totsTransport) else null
-            val isRovs = snapshotProtocol.equals(CoreManager.PROTO_ROVS, ignoreCase = true)
-            val tunMtu = when {
-                isTots -> runtime!!.optInt("mtu", MTU).coerceIn(576, 1400)
-                isRovs -> minOf(MTU, ROVS_MTU)
-                else -> MTU
-            }
-            if (isRovs) notifyLog(this, "[VPN] RoVS TUN MTU=$tunMtu")
+            val tunMtu = if (isTots) runtime!!.optInt("mtu", MTU).coerceIn(576, 1400) else MTU
             val dnsList = (detectedDNS ?: "$DEFAULT_DNS_1,$DEFAULT_DNS_2")
                 .split(",").map { it.trim() }.filter { it.isNotEmpty() }
 

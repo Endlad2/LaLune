@@ -15,7 +15,7 @@ final class TcpStack: TunnelTcpStack {
     let localAddress: UInt32
     let send: ([UInt8]) -> Void
 
-    init(localAddress: UInt32, maxSegmentSize: UInt16 = 1300, send: @escaping ([UInt8]) -> Void) {
+    init(localAddress: UInt32, send: @escaping ([UInt8]) -> Void) {
         self.localAddress = localAddress
         self.send = send
     }

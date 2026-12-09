@@ -113,8 +113,8 @@ protocol TunnelUdpNat: AnyObject {
 }
 
 enum TunnelStackFactory {
-    static func makeTcpStack(localAddress: UInt32, maxSegmentSize: UInt16 = 1300, send: @escaping ([UInt8]) -> Void) -> TunnelTcpStack {
-        TcpStack(localAddress: localAddress, maxSegmentSize: maxSegmentSize, send: send)
+    static func makeTcpStack(localAddress: UInt32, send: @escaping ([UInt8]) -> Void) -> TunnelTcpStack {
+        TcpStack(localAddress: localAddress, send: send)
     }
 
     static func makeUdpNat(localAddress: UInt32, send: @escaping ([UInt8]) -> Void) -> TunnelUdpNat {
