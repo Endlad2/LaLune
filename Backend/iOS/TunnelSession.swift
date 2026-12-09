@@ -445,9 +445,9 @@ final class TunnelSession {
         let generation = runGeneration
         let pump = PacketPump(host: "127.0.0.1", port: coreListenPort)
         // INCY owns the OS TUN; LaLune can cap its own IPv4/TCP segments.
-        // 1280 minus the 20-byte IPv4 and 20-byte TCP headers.
-        let tcpMss: UInt16 = protocolName.uppercased() == "ROVS" ? 1240 : 1300
-        if tcpMss == 1240 { log("[VPN] RoVS userspace TCP MSS=1240 (IPv4 MTU target 1280)") }
+        // 1040 minus the 20-byte IPv4 and 20-byte TCP headers.
+        let tcpMss: UInt16 = protocolName.uppercased() == "ROVS" ? 1000 : 1300
+        if tcpMss == 1000 { log("[VPN] RoVS userspace TCP MSS=1000 (IPv4 MTU target 1040)") }
         let tcp = TunnelStackFactory.makeTcpStack(localAddress: localAddress, maxSegmentSize: tcpMss) { packet in
             pump.send(packet)
         }
