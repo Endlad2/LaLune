@@ -25,21 +25,6 @@ pub const CORE_LISTEN_PORT: u16 = 52230;
 pub const WDTT_TUN_NAME: &str = "wdtt0";
 pub const TUN_NAME: &str = "lalune0";
 pub const TUN_MTU: u16 = 1300;
-pub const ROVS_MAX_MTU: u16 = 1280;
-
-pub fn mtu_for_core(rovs: bool) -> u16 {
-    if rovs { TUN_MTU.min(ROVS_MAX_MTU) } else { TUN_MTU }
-}
-
-#[cfg(test)]
-mod rovs_mtu_tests {
-    use super::*;
-    #[test]
-    fn only_rovs_uses_the_lower_mtu() {
-        assert_eq!(mtu_for_core(true), 1280);
-        assert_eq!(mtu_for_core(false), 1300);
-    }
-}
 pub const DEFAULT_TUN_IP: &str = "10.66.67.12";
 pub const DEFAULT_DNS: &str = "8.8.8.8,8.8.4.4";
 
@@ -210,7 +195,8 @@ pub fn latency_socket(_runtime: &VpnRuntime, source: std::net::Ipv4Addr) -> Resu
     Ok(socket)
 }
 
-pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, mtu: u16, events: EventBus) -> Result<()> {
+pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, events: EventBus) -> Result<()> {
+    let mtu = TUN_MTU;
     let uid = runtime.core_uid.load(Ordering::Acquire);
     if uid == 0 {
         bail!("Не определён UID ядра; безопасная маршрутизация OpenWRT невозможна");
