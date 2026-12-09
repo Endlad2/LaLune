@@ -34,7 +34,7 @@ pub const TUN_MTU: u16 = 1400;
  
 /// Conservative TUN MTU for RoVS's encapsulated transport.
 /// Never increase a smaller MTU negotiated with the server.
-pub const ROVS_MAX_MTU: u16 = 1280;
+pub const ROVS_MAX_MTU: u16 = 1040;
 
 pub fn rovs_safe_mtu(requested: u16) -> u16 {
     requested.min(ROVS_MAX_MTU)
@@ -46,10 +46,10 @@ mod rovs_mtu_tests {
 
     #[test]
     fn caps_large_mtu_without_increasing_smaller_values() {
-        assert_eq!(rovs_safe_mtu(TUN_MTU), 1280);
-        assert_eq!(rovs_safe_mtu(1500), 1280);
-        assert_eq!(rovs_safe_mtu(1280), 1280);
-        assert_eq!(rovs_safe_mtu(1200), 1200);
+        assert_eq!(rovs_safe_mtu(TUN_MTU), 1040);
+        assert_eq!(rovs_safe_mtu(1500), 1040);
+        assert_eq!(rovs_safe_mtu(1280), 1040);
+        assert_eq!(rovs_safe_mtu(1000), 1000);
     }
 }
 
