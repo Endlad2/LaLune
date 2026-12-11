@@ -20,7 +20,7 @@ env:
   PYTHONUTF8: "1"
   FLUTTER_VERSION: "3.47.5"
   RUST_VERSION: "stable"
-  TOTS_REVISION: 53a729273106c5869d2a83c605c8bbc122e5a6ae
+  TOTS_REVISION: f818d3052312e6fb84917fd14c302697b611934e
   MRTT_REPOSITORY: Endlad2/MRTT
   MRTT_REVISION: stable
   LALUNE_VERSION: ${{ inputs.stable_version }}
@@ -112,8 +112,13 @@ jobs:
             BUILD_REF="$(git rev-parse HEAD)"
           else
             STABLE_VERSION="$(tr -d '\r\n' < STABLE)"
-            VERSION="${STABLE_VERSION}-$(git rev-parse --short=7 HEAD)"
             BUILD_REF="$(git rev-parse HEAD)"
+            VERSION="${STABLE_VERSION}-$(git rev-parse --short=7 HEAD)"
+            if [[ "$GITHUB_REF" == refs/heads/main &&
+                  "$STABLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
+                  "$(git rev-parse -q --verify "refs/tags/${STABLE_VERSION}^{commit}" || true)" == "$BUILD_REF" ]]; then
+              VERSION="$STABLE_VERSION"
+            fi
           fi
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -1340,25 +1345,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            VERSION="${{ inputs.stable_version }}"
-            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Stable version must look like 0.9.4 (X.Y.Z), without v or a commit hash." >&2
-              exit 1
-            fi
-            PRERELEASE=false
-          else
-            STABLE="$(tr -d '\r\n' < STABLE)"
-            if [[ ! "$STABLE" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
-              echo "STABLE must contain a version such as 0.9." >&2
-              exit 1
-            fi
-            SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-            VERSION="${STABLE}-${SHORT_SHA}"
-            # РќРµ prerelease: СѓСЃС‚Р°РЅРѕРІС‰РёРєРё Р±РµСЂСѓС‚ С„Р°Р№Р»С‹ РїРѕ /releases/latest/download/,
-            # Р° GitHub РЅРµ СЃС‡РёС‚Р°РµС‚ prerelease "latest" вЂ” Р°РІС‚РѕСѓСЃС‚Р°РЅРѕРІРєР° С‚РѕРіРґР° РїРѕР»СѓС‡Р°Р»Р° Р±С‹ 404.
-            PRERELEASE=false
+          VERSION="${{ needs.prepare-version.outputs.version }}"
+          if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)+(-[0-9a-f]{7})?$ ]]; then
+            echo "Invalid LaLune release version: $VERSION" >&2
+            exit 1
           fi
+          PRERELEASE=false
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "Publishing version: $VERSION (prerelease=$PRERELEASE)"

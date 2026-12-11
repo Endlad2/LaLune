@@ -19,7 +19,7 @@ env:
   # pubspec are shared, and a mismatch produces different Dart SDKs for the
   # same source tree.
   RUST_VERSION: stable
-  TOTS_REVISION: 53a729273106c5869d2a83c605c8bbc122e5a6ae
+  TOTS_REVISION: f818d3052312e6fb84917fd14c302697b611934e
   FLUTTER_VERSION: "3.47.5"
   XCODE_APP: /Applications/Xcode_15.4.app
   CSQTT_IOS_CORE_URL: https://github.com/Endlad2/csqtt-core/releases/latest/download/libcsqtt_ios_core.a
@@ -48,6 +48,10 @@ jobs:
             STABLE="$(tr -d '\r\n' < STABLE)"
             [[ "$STABLE" =~ ^[0-9]+(\.[0-9]+)+$ ]]
             TAG="${STABLE}-$(git rev-parse --short=7 HEAD)"
+            if [[ "$STABLE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
+                  "$(git rev-parse -q --verify "refs/tags/${STABLE}^{commit}" || true)" == "$GITHUB_SHA" ]]; then
+              TAG="$STABLE"
+            fi
           elif [ "$GITHUB_EVENT_NAME" = push ]; then
             TAG="apple-ci-${GITHUB_SHA:0:7}"
           else

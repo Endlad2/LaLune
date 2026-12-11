@@ -28,7 +28,7 @@ const TOTS_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/{FILE}";
 pub const TOTS_CORE_VERSION: &str = match option_env!("TOTS_REVISION") {
     Some(revision) => revision,
-    None => "53a729273106c5869d2a83c605c8bbc122e5a6ae",
+    None => "f818d3052312e6fb84917fd14c302697b611934e",
 };
 
 pub const PROXY_URL: &str = "http://31.77.148.203:8855/?url=";

@@ -285,7 +285,7 @@ def main() -> int:
 
     # Canonical release marker and Flutter/UI metadata.
     write("STABLE", version + "\n")
-    set_pubspec_version("Frontend/pubspec.yaml", version)
+    set_pubspec_version("Frontend/pubspec.yaml", f"{version}+{build_number}")
     set_pubspec_version("Site/pubspec.yaml", version)
     for manifest in (
         "Frontend/android/app/src/main/AndroidManifest.xml",
