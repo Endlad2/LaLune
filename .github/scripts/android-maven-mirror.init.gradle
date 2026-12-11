@@ -1,0 +1,16 @@
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def mirror = System.getenv('LALUNE_MAVEN_CENTRAL_URL')
+if (mirror) {
+    // Flutter plugins can declare their own buildscript repositories.
+    // These are resolved before the root project's repository rules apply.
+    gradle.beforeProject { project ->
+        project.buildscript.repositories.withType(MavenArtifactRepository).all { repository ->
+            def url = repository.url
+            if (url?.host in ['repo.maven.apache.org', 'repo1.maven.org'] &&
+                url.path.startsWith('/maven2')) {
+                repository.setUrl(mirror)
+            }
+        }
+    }
+}

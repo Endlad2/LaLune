@@ -685,6 +685,8 @@ jobs:
           python .github/scripts/patch_flutter_gradle_repositories.py \
             --github-env "$GITHUB_ENV" \
             "$FLUTTER_ROOT"
+          install -D -m 644 .github/scripts/android-maven-mirror.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/lalune-maven-mirror.gradle"
 
       - uses: dtolnay/rust-toolchain@stable
         with:

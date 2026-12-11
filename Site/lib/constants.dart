@@ -41,7 +41,7 @@ class Links {
       'https://yoomoney.ru/to/4100119505530465/100';
 
   // ---------- Скачать ----------
-  static const String latestVersion    = '1.1.5';
+  static const String latestVersion    = '1.1.6';
   static const String yandexDisk       = 'https://disk.yandex.ru/d/e3_zJQfHn7xI_Q';
 
   // ---------- Счётчик ----------
