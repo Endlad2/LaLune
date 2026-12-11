@@ -479,7 +479,9 @@ class _LogLineState extends State<_LogLine> {
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-              for (final tag in visibleTags) _TagPill(tag: tag),
+              for (final tag in visibleTags)
+                if (tag != 'INFO' && tag != 'WARN' && tag != 'ERROR')
+                  _TagPill(tag: tag),
               if (hiddenTagCount > 0) _TagPill(tag: '+$hiddenTagCount'),
             ],
           ),
@@ -537,7 +539,15 @@ class _ParsedLogLine {
   const _ParsedLogLine(this.tags, this.time, this.message);
 
   static _ParsedLogLine parse(String line) {
-    var remaining = line.trimLeft();
+    var remaining = cleanLogLine(line);
+    final trace = totsTracingPrefix(remaining);
+    if (trace != null) {
+      return _ParsedLogLine(
+        ['ToTS', trace.group(2)!],
+        trace.group(1) ?? '',
+        trace.input.substring(trace.end).trim(),
+      );
+    }
     var time = '';
     final timestamp = RegExp(
       r'^\[?(\d{2}:\d{2}:\d{2}(?:[.,]\d{3})?|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d{3})?)\]?\s+',

@@ -72,7 +72,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _totsWbChatPercentCtl = TextEditingController();
   final _totsMaxPercentCtl = TextEditingController();
   final _totsVkLinksCtl = TextEditingController();
-  final _totsVkWorkspaceLinkCtl = TextEditingController();
+  final _totsVkWorkspacePercentCtl = TextEditingController();
   final _totsJazzRoomCtl = TextEditingController();
   final _totsJazzDataCtl = TextEditingController();
   final _totsYaDocsDataCtl = TextEditingController();
@@ -146,7 +146,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsMaxPercentCtl.dispose();
     maxBinding.removeListener(_onMaxBindingChanged);
     _totsVkLinksCtl.dispose();
-    _totsVkWorkspaceLinkCtl.dispose();
+    _totsVkWorkspacePercentCtl.dispose();
     _totsJazzRoomCtl.dispose();
     _totsJazzDataCtl.dispose();
     _totsYaDocsDataCtl.dispose();
@@ -208,7 +208,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _androidVpnApps = s.androidVpnApps.toSet();
 
     _totsWorkersCtl.text = s.totsWorkers.toString();
-    _totsMtuCtl.text = s.totsMtu.toString();
+    _totsMtuCtl.text = (_totsConfigMtu ?? s.totsMtu).toString();
     _totsVkPercentCtl.text = s.totsVkPercent.toString();
     _totsJazzPercentCtl.text = s.totsJazzPercent.toString();
     _totsYaDocsPercentCtl.text = s.totsYaDocsPercent.toString();
@@ -217,7 +217,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _totsWbChatPercentCtl.text = s.totsWbChatPercent.toString();
     _totsMaxPercentCtl.text = s.totsMaxPercent.toString();
     _totsVkLinksCtl.text = s.totsVkCallLinks;
-    _totsVkWorkspaceLinkCtl.text = s.totsVkWorkspaceCallLink;
+    _totsVkWorkspacePercentCtl.text = s.totsVkWorkspacePercent.toString();
     _totsJazzRoomCtl.text = s.totsJazzRoomName;
     _totsJazzDataCtl.text = s.totsJazzData;
     _totsYaDocsDataCtl.text = s.totsYaDocsData;
@@ -231,19 +231,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _mrttWorkersCtl.text = s.mrttWorkers.toString();
     _mrttDeviceIdCtl.text = s.mrttDeviceId;
     _mrttTurnHostsCtl.text = s.mrttTurnHosts;
-    if (_isTots) {
-      // A provider cannot be visually enabled when there is no data to put into
-      // ToTS provider_data. This also makes the switch state match launch behavior.
-      _s = _s.copyWith(
-        totsVkEnabled: s.totsVkEnabled && _totsHasData('vk'),
-        totsJazzEnabled: s.totsJazzEnabled && _totsHasData('jazz'),
-        totsYaDocsEnabled: s.totsYaDocsEnabled && _totsHasData('ya-docs'),
-        totsMailDocsEnabled: s.totsMailDocsEnabled && _totsHasData('mail-docs'),
-        totsCupsEnabled: s.totsCupsEnabled && _totsHasData('cups'),
-      );
-    }
-
-
     setState(() => _loading = false);
   }
 
@@ -264,6 +251,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         // happened to be selected when SettingsPage was first constructed.
         _peerCtl.text = cfg?.peer ?? settings.peer;
         _passwordCtl.text = cfg?.password ?? settings.password;
+        _totsMtuCtl.text = (_totsConfigMtu ?? settings.totsMtu).toString();
         // Preserve an unsaved manual hash edit; otherwise resolve the current
         // profile's hashes with the global settings fallback.
         if (!_hashesDirty) {
@@ -297,14 +285,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     FocusManager.instance.primaryFocus?.unfocus();
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || _loading || api.baseUrl != baseUrl) return;
-
-    final workspaceLink = _totsVkWorkspaceLinkCtl.text.trim();
-    if (workspaceLink.isNotEmpty &&
-        !RegExp(r'^https://calls\.myteam\.mail\.ru/join/[a-zA-Z0-9_-]{1,128}/*$')
-            .hasMatch(workspaceLink)) {
-      Toast.show(context, 'Укажите гостевую ссылку на звонок VK Workspace', isError: true);
-      return;
-    }
 
     final workersText = _workersCtl.text.trim();
     final autoApiWorkersText = _autoApiWorkersCtl.text.trim();
@@ -346,9 +326,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       androidAppRoutingMode: _androidAppRoutingMode,
       androidVpnApps: _androidVpnApps.toList()..sort(),
       totsWorkers: (int.tryParse(_totsWorkersCtl.text.trim()) ?? 1).clamp(1, 256).toInt(),
-      totsMtu: (int.tryParse(_totsMtuCtl.text.trim()) ?? 1200).clamp(576, 1400).toInt(),
+      totsMtu: _totsConfigMtu != null ? _s.totsMtu :
+          (int.tryParse(_totsMtuCtl.text.trim()) ?? 1200).clamp(576, 1400).toInt(),
       totsVkCallLinks: _totsVkLinksCtl.text.trim(),
-      totsVkWorkspaceCallLink: workspaceLink,
       totsJazzRoomName: _totsJazzRoomCtl.text.trim(),
       totsJazzData: _totsJazzDataCtl.text.trim(),
       totsYaDocsData: _totsYaDocsDataCtl.text.trim(),
@@ -808,25 +788,40 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
 
-  Map<String, dynamic> _decodedTotsProviderData() {
+  Map<String, dynamic> _decodeTotsConfig() {
     final raw = _selectedConfig?.rawLink.trim() ?? '';
     if (!raw.toLowerCase().startsWith('tots://')) return const {};
     try {
-      var payload = raw.substring(raw.indexOf('://') + 3).trim();
-      payload = payload.replaceAll('-', '+').replaceAll('_', '/');
-      while (payload.length % 4 != 0) { payload += '='; }
-      final decoded = jsonDecode(utf8.decode(base64Decode(payload)));
-      if (decoded is Map && decoded['provider_data'] is Map) {
-        final data = Map<String, dynamic>.from(decoded['provider_data'] as Map);
-        const providerKeys = {
-          'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost', 'wb-chat', 'max', 'vk-workspace', 'mine-turns',
-        };
-        if (data.keys.any(providerKeys.contains)) return data;
-        final primary = (decoded['provider'] ?? 'vk').toString();
-        return <String, dynamic>{primary: data};
-      }
-    } catch (_) {}
-    return const {};
+      final payload = base64Url.normalize(raw.substring(7).trim());
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(payload)));
+      return decoded is Map<String, dynamic> ? decoded : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  int? get _totsConfigMtu {
+    final mtu = _decodeTotsConfig()['mtu'];
+    return mtu is num && mtu >= 576 && mtu <= 1400 ? mtu.toInt() : null;
+  }
+
+  Map<String, dynamic> _decodedTotsProviderData() {
+    final decoded = _decodeTotsConfig();
+    if (decoded.isEmpty) return const {};
+    final data = decoded['provider_data'];
+    final fields = data is Map<String, dynamic> ? data : <String, dynamic>{};
+    const providerKeys = {
+      'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost',
+      'wb-chat', 'max', 'vk-workspace', 'mine-turns',
+    };
+    if (fields.keys.any(providerKeys.contains)) return fields;
+    final primary = (decoded['provider'] ?? 'vk').toString();
+    return {
+      if (const {'workspace', 'vk-teams', 'myteam'}.contains(primary))
+        'vk-workspace': fields
+      else
+        primary: fields,
+    };
   }
 
   bool _totsHasData(String provider) {
@@ -854,6 +849,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
     setState(() {
       switch (provider) {
+        case 'vk-workspace': _s = _s.copyWith(totsVkWorkspaceEnabled: value); break;
         case 'vk': _s = _s.copyWith(totsVkEnabled: value); break;
         case 'jazz': _s = _s.copyWith(totsJazzEnabled: value); break;
         case 'ya-docs': _s = _s.copyWith(totsYaDocsEnabled: value); break;
@@ -987,6 +983,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  String _totsProviderHint(String provider, String fallback) {
+    final data = _decodedTotsProviderData()[provider];
+    return data is Map && data.isNotEmpty
+        ? const JsonEncoder.withIndent('  ').convert(data)
+        : fallback;
+  }
+
   Widget _totsJsonField(String label, TextEditingController controller, String hint) {
     return Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -1020,7 +1023,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         const _ProtocolSettingsLabel('Подключение'),
         const SizedBox(height: 8),
         _fieldRow('Workers', _totsWorkersCtl),
-        _fieldRow('MTU', _totsMtuCtl),
+        InputRow(label: 'MTU', controller: _totsMtuCtl,
+            readOnly: _totsConfigMtu != null, onChanged: (_) => _markDirty()),
         _toggleRow('Relay only', _s.totsRelayOnly, (v) {
           setState(() => _s = _s.copyWith(totsRelayOnly: v)); _markDirty();
         }),
@@ -1031,7 +1035,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55))),
         const SizedBox(height: 10),
         _totsProviderFrame(
-          provider: 'vk', title: 'VK', enabled: _s.totsVkEnabled,
+          provider: 'vk', title: 'VK', enabled: _s.totsVkEnabled && _totsHasData('vk'),
           percent: _s.totsVkPercent, percentController: _totsVkPercentCtl,
           onPercent: (v) => setState(() => _s = _s.copyWith(totsVkPercent: v)),
           children: [
@@ -1075,13 +1079,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ],
         ),
         const SizedBox(height: 12),
-        InputRow(
-          label: 'VK Workspace · ссылка на звонок',
-          controller: _totsVkWorkspaceLinkCtl,
-          onChanged: (_) => _markDirty(),
+        _totsProviderFrame(
+          provider: 'vk-workspace',
+          title: 'VK Workspace',
+          enabled: _s.totsVkWorkspaceEnabled && _totsHasData('vk-workspace'),
+          percent: _s.totsVkWorkspacePercent,
+          percentController: _totsVkWorkspacePercentCtl,
+          onPercent: (value) => setState(
+            () => _s = _s.copyWith(totsVkWorkspacePercent: value),
+          ),
+          children: const [],
         ),
         _totsProviderFrame(
-          provider: 'jazz', title: 'Jazz', info: jazzInfo, enabled: _s.totsJazzEnabled,
+          provider: 'jazz', title: 'Jazz', info: jazzInfo, enabled: _s.totsJazzEnabled && _totsHasData('jazz'),
           percent: _s.totsJazzPercent, percentController: _totsJazzPercentCtl,
           onPercent: (v) => setState(() => _s = _s.copyWith(totsJazzPercent: v)),
           children: [
@@ -1091,22 +1101,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             InputRow(label: 'Название комнаты', controller: _totsJazzRoomCtl,
               readOnly: _s.totsJazzRandomName, onChanged: (_) => _markDirty()),
             _totsJsonField('Jazz provider data', _totsJazzDataCtl,
-                '{"join_link":"https://salutejazz.ru/...","connector_url":"wss://..."}'),
+                _totsProviderHint('jazz', '{"join_link":"https://salutejazz.ru/...","connector_url":"wss://..."}')),
           ],
         ),
         _totsProviderFrame(
-          provider: 'ya-docs', title: 'Ya Docs', enabled: _s.totsYaDocsEnabled,
+          provider: 'ya-docs', title: 'Ya Docs', enabled: _s.totsYaDocsEnabled && _totsHasData('ya-docs'),
           percent: _s.totsYaDocsPercent, percentController: _totsYaDocsPercentCtl,
           onPercent: (v) => setState(() => _s = _s.copyWith(totsYaDocsPercent: v)),
           children: [_totsJsonField('Ya Docs provider data', _totsYaDocsDataCtl,
-              '{"url":"https://...","cookies":{"name":"value"}}')],
+              _totsProviderHint('ya-docs', '{"url":"https://...","cookies":{"name":"value"}}'))],
         ),
         _totsProviderFrame(
-          provider: 'mail-docs', title: 'Mail Docs', enabled: _s.totsMailDocsEnabled,
+          provider: 'mail-docs', title: 'Mail Docs', enabled: _s.totsMailDocsEnabled && _totsHasData('mail-docs'),
           percent: _s.totsMailDocsPercent, percentController: _totsMailDocsPercentCtl,
           onPercent: (v) => setState(() => _s = _s.copyWith(totsMailDocsPercent: v)),
           children: [_totsJsonField('Mail Docs provider data', _totsMailDocsDataCtl,
-              '{"url":"https://...","cookies":{"name":"value"}}')],
+              _totsProviderHint('mail-docs', '{"url":"https://...","cookies":{"name":"value"}}'))],
         ),
         _totsProviderFrame(
           provider: 'wb-chat',
@@ -1150,11 +1160,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ],
         ),
         _totsProviderFrame(
-          provider: 'cups', title: 'Cups', enabled: _s.totsCupsEnabled,
+          provider: 'cups', title: 'Cups', enabled: _s.totsCupsEnabled && _totsHasData('cups'),
           percent: _s.totsCupsPercent, percentController: _totsCupsPercentCtl,
           onPercent: (v) => setState(() => _s = _s.copyWith(totsCupsPercent: v)),
           children: [_totsJsonField('Cups provider data', _totsCupsDataCtl,
-              '{"room_id":"..."}')],
+              _totsProviderHint('cups', '{"room_id":"..."}'))],
         ),
       ],
     );

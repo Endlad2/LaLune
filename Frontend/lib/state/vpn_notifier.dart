@@ -195,6 +195,12 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
     try {
       final j = await api.getJson('/vpn/status');
       final next = VpnStatus.fromJson(j);
+      if (Platform.isAndroid &&
+          api.isLocalhost &&
+          (next.connected || _isConnectTransition(next.state))) {
+        // A VPN started before the first SSE subscription still needs its WebView.
+        _syncMaxBridge(true);
+      }
 
       if (next.connected) {
         _connectingSince = null;

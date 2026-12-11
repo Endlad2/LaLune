@@ -125,6 +125,9 @@ class Backend(private val context: Context) {
     @Volatile private var lastStatsAt = 0L
     @Volatile private var lastRx = 0L
     @Volatile private var lastTx = 0L
+    private var lastRxRate = 0L
+    private var lastTxRate = 0L
+    private var lastStatsSession = ""
 
     @Volatile private var running = false
     private val vpnLifecycle = java.util.concurrent.locks.ReentrantLock()
@@ -400,6 +403,44 @@ class Backend(private val context: Context) {
     //  Router
     // ============================================================
 
+    @Synchronized
+    private fun vpnStats(): JSONObject {
+        val session = LaLuneVpnService.snapshotSessionId
+        val rx = LaLuneVpnService.tunRxBytes.get()
+        val tx = LaLuneVpnService.tunTxBytes.get()
+        val now = android.os.SystemClock.elapsedRealtime()
+        val elapsed = now - lastStatsAt
+        val stable = session.isNotEmpty() && session == LaLuneVpnService.snapshotSessionId
+        if (!stable || session != lastStatsSession || rx < lastRx || tx < lastTx) {
+            lastRxRate = 0L
+            lastTxRate = 0L
+            lastStatsAt = now
+            lastRx = rx
+            lastTx = tx
+            lastStatsSession = if (stable) session else ""
+        } else if (elapsed >= 500) {
+            lastRxRate = (rx - lastRx) * 1000 / elapsed
+            lastTxRate = (tx - lastTx) * 1000 / elapsed
+            lastStatsAt = now
+            lastRx = rx
+            lastTx = tx
+        }
+        val workers = LaLuneVpnService.snapshotTotsWorkers
+        return JSONObject().apply {
+            put("rxBytes", if (stable) rx else 0L)
+            put("txBytes", if (stable) tx else 0L)
+            put("sessionId", if (stable) session else "")
+            put("rxRate", lastRxRate)
+            put("txRate", lastTxRate)
+            put("activeSessions", if (vpnConnected) LaLuneVpnService.snapshotActiveSessions else 0)
+            put("workers", workers.active)
+            put("workersTarget", workers.target)
+            put("workersVkWorkspace", workers.workspace)
+            put("workersMax", workers.max)
+            put("socks5Port", socks5Port)
+        }
+    }
+
     private fun route(method: String, rawPath: String, body: String): Pair<Int, String> {
         val qIdx = rawPath.indexOf('?')
         val path = if (qIdx >= 0) rawPath.substring(0, qIdx) else rawPath
@@ -525,35 +566,21 @@ class Backend(private val context: Context) {
                 path == "/vpn/connect" && method == "POST" -> withVpnLifecycle { vpnConnect(body) }
                 path == "/vpn/disconnect" && method == "POST" -> withVpnLifecycle(allowCleanup = true) { vpnDisconnect() }
                 path == "/vpn/measure" && method == "POST" -> withVpnLifecycle { vpnMeasure(body) }
-                path == "/vpn/status" && method == "GET" -> 200 to jsonOk(
-                    "state" to vpnState,
-                    "connected" to vpnConnected, "uptimeSec" to 0,
-                    "configId" to LaLuneVpnService.snapshotConfigId, "message" to vpnMessage, "since" to "",
-                    "socks5Port" to socks5Port
-                )
+                path == "/vpn/status" && method == "GET" -> {
+                    val status = vpnStats().apply {
+                        put("state", vpnState)
+                        put("connected", vpnConnected)
+                        put("uptimeSec", 0)
+                        put("configId", LaLuneVpnService.snapshotConfigId)
+                        put("message", vpnMessage)
+                        put("since", "")
+                    }
+                    200 to status.toString()
+                }
                 path == "/vpn/reconnect" && method == "POST" -> withVpnLifecycle {
                     vpnDisconnect(); Thread.sleep(300); vpnConnect("{}")
                 }
-                path == "/vpn/stats" && method == "GET" -> {
-                    // Real counters from the TUN bridge, rates from the delta
-                    // between two consecutive calls.
-                    val sessionBefore = LaLuneVpnService.snapshotSessionId
-                    val rx = LaLuneVpnService.tunRxBytes.get()
-                    val tx = LaLuneVpnService.tunTxBytes.get()
-                    val sessionAfter = LaLuneVpnService.snapshotSessionId
-                    val now = System.currentTimeMillis()
-                    val dt = (now - lastStatsAt).coerceAtLeast(1)
-                    val rxRate = if (lastStatsAt > 0 && rx >= lastRx) (rx - lastRx) * 1000 / dt else 0L
-                    val txRate = if (lastStatsAt > 0 && tx >= lastTx) (tx - lastTx) * 1000 / dt else 0L
-                    lastStatsAt = now; lastRx = rx; lastTx = tx
-                    200 to jsonOk(
-                        "rxBytes" to rx, "txBytes" to tx,
-                        "sessionId" to if (sessionBefore == sessionAfter) sessionBefore else "",
-                        "rxRate" to rxRate, "txRate" to txRate,
-                        "activeSessions" to if (vpnConnected) LaLuneVpnService.snapshotActiveSessions else 0,
-                        "socks5Port" to socks5Port
-                    )
-                }
+                path == "/vpn/stats" && method == "GET" -> 200 to vpnStats().toString()
                 path == "/vpn/tunconf" && method == "GET" -> 200 to "{}"
 
                 path == "/logs" && method == "GET" ->
@@ -882,11 +909,11 @@ class Backend(private val context: Context) {
                     "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
                     "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
                     "totsMailDocsEnabled", "totsCupsEnabled", "totsWbChatEnabled",
-                    "totsMaxEnabled",
+                    "totsMaxEnabled", "totsVkWorkspaceEnabled", "totsVkWorkspacePercent",
                     "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
                     "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
                     "totsMaxPercent",
-                    "totsVkAuthMode", "totsVkCallLinks", "totsVkWorkspaceCallLink",
+                    "totsVkAuthMode", "totsVkCallLinks",
                     "totsJazzRoomName", "totsJazzRandomName",
                     "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
                     "shareVpn", "showCoreLogs"
@@ -1104,7 +1131,7 @@ class Backend(private val context: Context) {
         put("totsMailDocsEnabled", true)
         put("totsCupsEnabled", true)
         put("totsWbChatEnabled", true)
-        put("totsMaxEnabled", false)
+        put("totsMaxEnabled", true)
         put("totsVkPercent", 100)
         put("totsJazzPercent", 0)
         put("totsYaDocsPercent", 0)
@@ -1114,7 +1141,8 @@ class Backend(private val context: Context) {
         put("totsMaxPercent", 100)
         put("totsVkAuthMode", "manual")
         put("totsVkCallLinks", "")
-        put("totsVkWorkspaceCallLink", "")
+        put("totsVkWorkspaceEnabled", true)
+        put("totsVkWorkspacePercent", 100)
         put("totsJazzRoomName", "")
         put("totsJazzRandomName", true)
         put("totsJazzData", "")
@@ -1145,8 +1173,8 @@ class Backend(private val context: Context) {
         s.put("autoApiWorkers", aw)
         s.put("totsWorkers", s.optInt("totsWorkers", 1).coerceIn(1, 256))
         s.put("totsMtu", s.optInt("totsMtu", 1200).coerceIn(576, 1400))
-        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent", "totsMaxPercent").forEach { key ->
-            s.put(key, s.optInt(key, if (key == "totsVkPercent" || key == "totsWbChatPercent" || key == "totsMaxPercent") 100 else 0).coerceIn(0, 100))
+        listOf("totsVkWorkspacePercent", "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent", "totsMaxPercent").forEach { key ->
+            s.put(key, s.optInt(key, if (key == "totsVkWorkspacePercent" || key == "totsVkPercent" || key == "totsWbChatPercent" || key == "totsMaxPercent") 100 else 0).coerceIn(0, 100))
         }
         if (s.optString("totsVkAuthMode", "manual") != "autoApi") s.put("totsVkAuthMode", "manual")
         // WDTToR: воркеры кратны 9 (одна группа), обфускация audio/video,
@@ -2232,7 +2260,8 @@ class Backend(private val context: Context) {
             val defaultPercent: Int,
         )
         val providers = listOf(
-            ProviderSetting("vk-workspace", null, null, 0),
+            ProviderSetting("vk-workspace", "totsVkWorkspaceEnabled", "totsVkWorkspacePercent", 100),
+            ProviderSetting("mine-turns", null, null, if (primaryFromConfig == "mine-turns") 100 else 0),
             ProviderSetting("telemost", null, null, if (primaryFromConfig == "telemost") 100 else 0),
             ProviderSetting("vk", "totsVkEnabled", "totsVkPercent", 100),
             ProviderSetting("jazz", "totsJazzEnabled", "totsJazzPercent", 0),
@@ -2252,11 +2281,8 @@ class Backend(private val context: Context) {
             JSONObject().apply { put(primaryFromConfig, rawProviderData) }
         }
 
-        val workspaceLink = settings.optString("totsVkWorkspaceCallLink", "").trim()
-        if (workspaceLink.isNotEmpty()) {
-            val workspace = providerData.optJSONObject("vk-workspace") ?: JSONObject()
-            workspace.put("call_links", JSONArray(listOf(workspaceLink)))
-            providerData.put("vk-workspace", workspace)
+        if (providerData.has("vk-workspace")) {
+            providerData.put("vk-workspace", JSONObject())
         }
 
         fun overrideProvider(name: String, key: String) {
@@ -2275,7 +2301,7 @@ class Backend(private val context: Context) {
 
         // MAX: аккаунт и группа привязываются один раз (WebView), затем сессия
         // переиспользуется. Без привязки провайдер просто не включается.
-        if (settings.optBoolean("totsMaxEnabled", false)) {
+        if (providerData.has("max") && settings.optBoolean("totsMaxEnabled", true)) {
             // Группа приходит из привязки, сделанной кнопкой в настройках.
             // Токен MAX остаётся в WebView и ядру не передаётся.
             val group = readMaxBinding()
@@ -2349,32 +2375,25 @@ class Backend(private val context: Context) {
         if (providerData.has("wb-chat")) {
             require(File(appDir, "session.wb-session").isFile) { "Войдите в ВБ Чат или импортируйте сессию в настройках ToTS" }
         }
-        var primary = if (workspaceLink.isNotEmpty()) "vk-workspace" else primaryFromConfig
+        var primary = primaryFromConfig
         if (available.none { it.name == primary }) primary = available.first().name
 
-        val rawWeights = available.associate {
-            val percent = it.percentKey?.let { key -> settings.optInt(key, it.defaultPercent) }
-                ?: it.defaultPercent
-            val weight = if (primary == "vk-workspace") {
-                if (it.name == primary) 100 else 0
-            } else percent.coerceIn(0, 100)
-            it.name to weight
+        val rawWeights = available.map { provider ->
+            (provider.percentKey?.let { settings.optInt(it, provider.defaultPercent) }
+                ?: provider.defaultPercent).coerceIn(0, 100)
         }
-        val positiveSum = rawWeights.values.sum()
-        val weights = linkedMapOf<String, Int>()
-        if (positiveSum <= 0) {
-            available.forEachIndexed { index, p -> weights[p.name] = if (index == 0) 100 else 0 }
-        } else {
-            var used = 0
-            available.forEachIndexed { index, p ->
-                val value = if (index == available.lastIndex) {
-                    100 - used
-                } else {
-                    ((rawWeights[p.name] ?: 0) * 100 / positiveSum).coerceIn(0, 100 - used)
-                }
-                weights[p.name] = value
-                used += value
+        val sum = rawWeights.sum()
+        val weights = JSONObject()
+        var cumulative = 0
+        available.forEachIndexed { index, provider ->
+            val previous = cumulative
+            cumulative += rawWeights[index]
+            val percent = if (sum == 0) {
+                if (provider.name == primary) 100 else 0
+            } else {
+                cumulative * 100 / sum - previous * 100 / sum
             }
+            weights.put(provider.name, percent)
         }
 
         val peer = cfg.optString("peer", "").trim()
@@ -2389,7 +2408,7 @@ class Backend(private val context: Context) {
             throw IllegalArgumentException("ToTS config has invalid device_id")
         }
 
-        val mtu = settings.optInt("totsMtu", cfg.optInt("mtu", 1200)).coerceIn(576, 1400)
+        val mtu = cfg.optInt("mtu", settings.optInt("totsMtu", 1200)).coerceIn(576, 1400)
         val virtualIp = totsVirtualIpFromConfig(cfg) ?: totsVirtualIp(deviceId)
         cfg.put("provider", primary)
         cfg.put("provider_data", providerData)
@@ -2403,7 +2422,7 @@ class Backend(private val context: Context) {
             put("--config"); put(effectiveLink)
             put("--n"); put(settings.optInt("totsWorkers", 1).coerceIn(1, 256).toString())
             put("--workers_percent")
-            put(JSONObject().apply { weights.forEach { (k, v) -> put(k, v) } }.toString())
+            put(weights.toString())
             if (settings.optBoolean("totsRelayOnly", false)) put("--relay-only")
         }
 

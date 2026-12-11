@@ -116,6 +116,12 @@ class LaLuneVpnService : VpnService() {
         val tunTxBytes = java.util.concurrent.atomic.AtomicLong(0)
         val tunRxBytes = java.util.concurrent.atomic.AtomicLong(0)
 
+        data class TotsWorkers(val active: Int = 0, val target: Int = 0,
+            val workspace: Int = 0, val max: Int = 0)
+        @Volatile var snapshotTotsWorkers = TotsWorkers()
+            private set
+        private val totsWorkersPattern = Regex("""\b(workers(?:_target|_max|_vk_workspace)?)=(\d+)\b""")
+
         @Volatile var snapshotConnected: Boolean = false
         @Volatile var snapshotTunnelSleeping: Boolean = false
         @Volatile var snapshotActiveSessions: Int = 0
@@ -645,6 +651,17 @@ class LaLuneVpnService : VpnService() {
                         notifyLog(this, line, core = true)
                         when {
                             line.contains("ToTS Android TUN connected") -> coreTunReady.complete(true)
+                            line.contains("ToTS status") -> {
+                                val fields = totsWorkersPattern.findAll(line)
+                                    .associate { it.groupValues[1] to it.groupValues[2].toInt() }
+                                snapshotTotsWorkers = TotsWorkers(
+                                    fields["workers"] ?: 0,
+                                    fields["workers_target"] ?: 0,
+                                    fields["workers_vk_workspace"] ?: 0,
+                                    fields["workers_max"] ?: 0,
+                                )
+                                snapshotActiveSessions = snapshotTotsWorkers.active
+                            }
                             line.contains("[CORE] process exited") || line.contains("Error:") ->
                                 coreTunReady.complete(false)
                         }
@@ -859,6 +876,7 @@ class LaLuneVpnService : VpnService() {
         coreReady = false
         snapshotTunnelSleeping = false
         snapshotActiveSessions = 0
+        snapshotTotsWorkers = TotsWorkers()
     }
 
     override fun onDestroy() {

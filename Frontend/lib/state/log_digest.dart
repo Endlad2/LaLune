@@ -127,6 +127,32 @@ final RegExp _tag = RegExp(r'^\s*(\[[^\]]*\]\s*)+');
 final RegExp _errorWord =
     RegExp(r'error|exception|ошибк|не удалось|failed', caseSensitive: false);
 
+final _terminalEscape = RegExp(r'[\x1b]\[[0-?]*[ -/]*[@-~]');
+final _totsTracing = RegExp(
+  r'^(?:\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})(?:\.\d+)?Z\s+)?'
+  r'(TRACE|DEBUG|INFO|WARN|ERROR)\s+(tots_[\w:]+):\s*',
+);
+
+String cleanLogLine(String line) => line.replaceAll(_terminalEscape, '').trim();
+
+RegExpMatch? totsTracingPrefix(String line) =>
+    _totsTracing.firstMatch(line.replaceFirst(RegExp(r'^\[CORE\]\s*'), ''));
+
+String? summarizeTotsStatus(String message) {
+  if (!message.startsWith('ToTS status ')) return null;
+  final workers = RegExp(r'\bworkers=(\d+) workers_target=(\d+)').firstMatch(message);
+  if (workers == null) return null;
+  final max = RegExp(r'\bworkers_max=(\d+)').firstMatch(message)?.group(1);
+  final workspace =
+      RegExp(r'\bworkers_vk_workspace=(\d+)').firstMatch(message)?.group(1);
+  final providers = <String>[
+    if (workspace != null && workspace != '0') 'VK Workspace $workspace',
+    if (max != null && max != '0') 'MAX $max',
+  ];
+  final detail = providers.isEmpty ? '' : ' · ${providers.join(' · ')}';
+  return 'Воркеры ToTS ${workers.group(1)}/${workers.group(2)}$detail';
+}
+
 /// Сворачивает сырые строки в короткий список (старые → новые).
 List<DigestEntry> digestLogs(List<String> raw,
     {int maxEntries = 40, List<String>? times}) {
@@ -159,9 +185,32 @@ List<DigestEntry> digestLogs(List<String> raw,
 
   outer:
   for (var index = 0; index < raw.length; index++) {
-    final s = raw[index].trim();
+    final s = cleanLogLine(raw[index]);
     if (s.isEmpty) continue;
     currentTime = (times != null && index < times.length) ? times[index] : '';
+
+    final trace = totsTracingPrefix(s);
+    if (trace != null) {
+      final message = trace.input.substring(trace.end);
+      final summary = summarizeTotsStatus(message);
+      if (summary != null) {
+        stats = DigestEntry(
+          key: 'stats',
+          level: DigestLevel.info,
+          template: summary,
+          time: currentTime,
+        );
+        continue;
+      }
+      final level = switch (trace.group(2)) {
+        'WARN' => DigestLevel.warn,
+        'ERROR' => DigestLevel.error,
+        _ => DigestLevel.info,
+      };
+      final text = message.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (text.isNotEmpty) emit('tots:$text', level, text);
+      continue;
+    }
 
     final st = _stats.firstMatch(s);
     if (st != null) {

@@ -5,6 +5,17 @@ List<String> _texts(List<String> raw) =>
     digestLogs(raw).map((e) => e.text).toList();
 
 void main() {
+  test('ToTS short logs strip tracing metadata and summarize worker counts', () {
+    final entries = digestLogs([
+      '[CORE] 2026-12-11T13:00:00Z \x1b[33mWARN\x1b[0m tots_android::workers: TURN candidate failed',
+      '[CORE] 2026-12-11T13:00:05Z INFO tots_android::workers: ToTS status '
+          'workers=50 workers_target=50 workers_max=25 workers_vk_workspace=25',
+    ]);
+    expect(entries.first.level, DigestLevel.warn);
+    expect(entries.first.text, 'TURN candidate failed');
+    expect(entries.last.text, 'Воркеры ToTS 50/50 · VK Workspace 25 · MAX 25');
+  });
+
   test('core noise is dropped and a healthy connect becomes a few lines', () {
     final raw = <String>[
       '[VPN] connecting using CSQTT 2.1.9',

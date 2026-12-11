@@ -84,7 +84,8 @@ class Settings {
   final int totsMaxPercent;
   final String totsVkAuthMode;
   final String totsVkCallLinks;
-  final String totsVkWorkspaceCallLink;
+  final bool totsVkWorkspaceEnabled;
+  final int totsVkWorkspacePercent;
   final String totsJazzRoomName;
   final bool totsJazzRandomName;
   final String totsJazzData;
@@ -157,7 +158,7 @@ class Settings {
     this.totsMailDocsEnabled = true,
     this.totsCupsEnabled = true,
     this.totsWbChatEnabled = true,
-    this.totsMaxEnabled = false,
+    this.totsMaxEnabled = true,
     this.totsVkPercent = 100,
     this.totsJazzPercent = 0,
     this.totsYaDocsPercent = 0,
@@ -167,7 +168,8 @@ class Settings {
     this.totsMaxPercent = 100,
     this.totsVkAuthMode = 'manual',
     this.totsVkCallLinks = '',
-    this.totsVkWorkspaceCallLink = '',
+    this.totsVkWorkspaceEnabled = true,
+    this.totsVkWorkspacePercent = 100,
     this.totsJazzRoomName = '',
     this.totsJazzRandomName = true,
     this.totsJazzData = '',
@@ -243,7 +245,7 @@ class Settings {
       totsMailDocsEnabled: (j['totsMailDocsEnabled'] ?? true) as bool,
       totsCupsEnabled: (j['totsCupsEnabled'] ?? true) as bool,
       totsWbChatEnabled: (j['totsWbChatEnabled'] ?? true) as bool,
-      totsMaxEnabled: (j['totsMaxEnabled'] ?? false) as bool,
+      totsMaxEnabled: (j['totsMaxEnabled'] ?? true) as bool,
       totsVkPercent: ((j['totsVkPercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
       totsJazzPercent: ((j['totsJazzPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
       totsYaDocsPercent: ((j['totsYaDocsPercent'] ?? 0) as num).toInt().clamp(0, 100).toInt(),
@@ -253,7 +255,8 @@ class Settings {
       totsMaxPercent: ((j['totsMaxPercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
       totsVkAuthMode: (j['totsVkAuthMode'] ?? 'manual') as String,
       totsVkCallLinks: (j['totsVkCallLinks'] ?? '') as String,
-      totsVkWorkspaceCallLink: (j['totsVkWorkspaceCallLink'] ?? '') as String,
+      totsVkWorkspaceEnabled: (j['totsVkWorkspaceEnabled'] ?? true) as bool,
+      totsVkWorkspacePercent: ((j['totsVkWorkspacePercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
       totsJazzRoomName: (j['totsJazzRoomName'] ?? '') as String,
       totsJazzRandomName: (j['totsJazzRandomName'] ?? true) as bool,
       totsJazzData: (j['totsJazzData'] ?? '') as String,
@@ -330,7 +333,8 @@ class Settings {
         'totsMaxPercent': totsMaxPercent,
         'totsVkAuthMode': totsVkAuthMode,
         'totsVkCallLinks': totsVkCallLinks,
-        'totsVkWorkspaceCallLink': totsVkWorkspaceCallLink,
+        'totsVkWorkspaceEnabled': totsVkWorkspaceEnabled,
+        'totsVkWorkspacePercent': totsVkWorkspacePercent,
         'totsJazzRoomName': totsJazzRoomName,
         'totsJazzRandomName': totsJazzRandomName,
         'totsJazzData': totsJazzData,
@@ -405,7 +409,8 @@ class Settings {
     int? totsMaxPercent,
     String? totsVkAuthMode,
     String? totsVkCallLinks,
-    String? totsVkWorkspaceCallLink,
+    bool? totsVkWorkspaceEnabled,
+    int? totsVkWorkspacePercent,
     String? totsJazzRoomName,
     bool? totsJazzRandomName,
     String? totsJazzData,
@@ -480,7 +485,8 @@ class Settings {
         totsMaxPercent: totsMaxPercent ?? this.totsMaxPercent,
         totsVkAuthMode: totsVkAuthMode ?? this.totsVkAuthMode,
         totsVkCallLinks: totsVkCallLinks ?? this.totsVkCallLinks,
-        totsVkWorkspaceCallLink: totsVkWorkspaceCallLink ?? this.totsVkWorkspaceCallLink,
+        totsVkWorkspaceEnabled: totsVkWorkspaceEnabled ?? this.totsVkWorkspaceEnabled,
+        totsVkWorkspacePercent: totsVkWorkspacePercent ?? this.totsVkWorkspacePercent,
         totsJazzRoomName: totsJazzRoomName ?? this.totsJazzRoomName,
         totsJazzRandomName: totsJazzRandomName ?? this.totsJazzRandomName,
         totsJazzData: totsJazzData ?? this.totsJazzData,

@@ -13,13 +13,18 @@ import 'package:lalune/state/providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('ToTS saves a VK Workspace guest call link', (tester) async {
+  testWidgets('ToTS reads the Workspace profile and saves its worker share', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(800, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
+    final config = base64Url.encode(utf8.encode(jsonEncode({
+      'provider': 'vk-workspace',
+      'provider_data': {'vk-workspace': <String, dynamic>{}, 'max': <String, dynamic>{}},
+      'mtu': 1320,
+    })));
     Map<String, dynamic>? saved;
     final client = MockClient((request) async {
       if (request.url.path == '/settings' && request.method != 'GET') {
@@ -29,7 +34,7 @@ void main() {
         '/settings' when request.method == 'GET' => jsonEncode(
           Settings().toJson(),
         ),
-        '/configs' => '[{"id":7,"protocol":"ToTS"}]',
+        '/configs' => jsonEncode([{'id': 7, 'protocol': 'ToTS', 'rawLink': 'tots://$config'}]),
         '/configs/selected' => '{"id":7}',
         '/vk/token/state' => '{"hasToken":false}',
         _ => '{"ok":true}',
@@ -47,19 +52,23 @@ void main() {
     await tester.pumpAndSettle();
 
     final scroll = find.byType(Scrollable).first;
-    final label = find.text('VK Workspace · ссылка на звонок');
+    expect(find.text('1320'), findsOneWidget);
+    final label = find.text('VK Workspace');
     await tester.scrollUntilVisible(label, 240, scrollable: scroll);
+    expect(find.text('VK Workspace · ссылка на звонок'), findsNothing);
+    final frame = tester.element(label).findAncestorWidgetOfExactType<Column>()!;
     final field = find.descendant(
-      of: find.ancestor(of: label, matching: find.byType(Row)).first,
+      of: find.byWidget(frame),
       matching: find.byType(TextField),
     );
-    const link = 'https://calls.myteam.mail.ru/join/test-invite';
-    await tester.enterText(field, link);
+    await tester.ensureVisible(field);
+    await tester.enterText(field, '50');
     final save = find.text('Сохранить настройки');
     await tester.scrollUntilVisible(save, 280, scrollable: scroll);
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(saved?['totsVkWorkspaceCallLink'], link);
+    expect(saved?['totsVkWorkspacePercent'], 50);
+    expect(saved?.containsKey('totsVkWorkspaceCallLink'), isFalse);
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());

@@ -12,6 +12,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -77,13 +79,14 @@ class MaxTurnBridge(private val context: Context) {
         null
     }
 
-    /** Запускает невидимый WebView. Повторный вызов перезапускает его. */
+    /** Keeps the current page running when the VPN reports another status update. */
     fun start(host: ViewGroup) {
         val group = boundGroup()
         if (group == null) {
             noteOnce("unbound", "MAX не привязан: max-binding.json без группы — туннель пойдёт без TURN MAX")
             return
         }
+        if (running && groupId == group) return
         stop()
         groupId = group
         startedAt = System.currentTimeMillis()
@@ -106,17 +109,19 @@ class MaxTurnBridge(private val context: Context) {
         browser.layoutParams = ViewGroup.LayoutParams(1, 1)
         browser.alpha = 0f
         browser.isFocusable = false
-        browser.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView,
-                request: WebResourceRequest,
-            ): WebResourceResponse? {
-                // Шим обязан выполниться раньше бандла MAX, поэтому главный
-                // документ отдаётся со вставленным <script> в самом начале.
-                if (!request.isForMainFrame) return null
-                val url = request.url.toString()
-                if (!url.startsWith("https://web.max.ru")) return null
-                return injectShim(url)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val shim = context.assets.open("max_shim.js").bufferedReader().use { it.readText() }
+            WebViewCompat.addDocumentStartJavaScript(browser, shim, setOf("https://web.max.ru"))
+        } else {
+            browser.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): WebResourceResponse? {
+                    if (!request.isForMainFrame || request.url.scheme != "https" ||
+                        request.url.host != "web.max.ru") return null
+                    return injectShim(request.url.toString())
+                }
             }
         }
         webView = browser
@@ -248,8 +253,24 @@ class MaxTurnBridge(private val context: Context) {
 
     /** Просит у страницы TURN и сохраняет его для ядра. */
     private fun takeTurn(browser: WebView, pageUrl: String) {
-        browser.evaluateJavascript(turnScript(pageUrl.removePrefix(GROUP_URL))) value@{ raw ->
-            if (!running) return@value
+        val script = """
+            (() => {
+              if (!window.__laluneTurnAttempt) {
+                const attempt = { done: false, result: null };
+                window.__laluneTurnAttempt = attempt;
+                ${turnScript(pageUrl.removePrefix(GROUP_URL))}
+                  .then(result => { attempt.result = result; })
+                  .catch(() => { attempt.result = JSON.stringify({ ok: false, stage: 'script' }); })
+                  .finally(() => { attempt.done = true; });
+              }
+              const attempt = window.__laluneTurnAttempt;
+              if (!attempt.done) return null;
+              delete window.__laluneTurnAttempt;
+              return attempt.result;
+            })()
+        """.trimIndent()
+        browser.evaluateJavascript(script) value@{ raw ->
+            if (!running || webView !== browser) return@value
             if (writeAssignment(unquote(raw), pageUrl)) {
                 lastReason = null
                 note("TURN MAX получен и записан в max-turn.json")
@@ -265,24 +286,34 @@ class MaxTurnBridge(private val context: Context) {
         return try {
             val value = JSONObject(raw)
             if (!value.optBoolean("ok")) {
-                Log.w(TAG, "MAX assignment failed at ${value.optString("stage")}")
+                val stage = value.optString("stage")
+                noteOnce("turn:$stage", "MAX не выдал TURN на этапе $stage")
                 return false
             }
-            val username = value.optString("username")
-            val password = value.optString("password")
-            val urls = value.optJSONArray("urls") ?: return false
-            if (username.isEmpty() || password.isEmpty() || urls.length() == 0) return false
-            val stamp = username.substringBefore(':').toLongOrNull() ?: 0L
-            if (stamp <= System.currentTimeMillis() / 1000) return false
-            val out = JSONObject()
-                .put("ok", true)
-                .put("group_id", groupUrl.removePrefix(GROUP_URL).let { "-$it" })
-                .put("conversation_id", value.optString("conversation_id"))
-                .put("username", username)
-                .put("password", password)
-                .put("urls", urls)
-                .put("stun", value.optJSONArray("stun") ?: org.json.JSONArray())
-                .put("expires_at", stamp)
+            val candidates = value.optJSONArray("assignments") ?: return false
+            val grants = linkedMapOf<Pair<String, String>, JSONObject>()
+            for (index in 0 until candidates.length()) {
+                val entry = candidates.optJSONObject(index) ?: continue
+                val username = entry.optString("username")
+                val password = entry.optString("password")
+                val urls = entry.optJSONArray("urls") ?: continue
+                val stamp = username.substringBefore(':').toLongOrNull() ?: 0L
+                if (username.isEmpty() || password.isEmpty() || urls.length() == 0 ||
+                    stamp <= System.currentTimeMillis() / 1000) continue
+                val grant = grants.getOrPut(username to password) {
+                    entry.put("expires_at", stamp)
+                }
+                val existing = grant.getJSONArray("urls")
+                val combined = (0 until existing.length()).map(existing::getString) +
+                    (0 until urls.length()).map(urls::getString)
+                grant.put("urls", org.json.JSONArray(combined.distinct()))
+            }
+            if (grants.isEmpty()) return false
+            // Keep the first grant at the root for MRTT and older cores.
+            val out = JSONObject(grants.values.first().toString())
+                .put("group_id", "-${groupUrl.removePrefix(GROUP_URL)}")
+                .put("assignments", org.json.JSONArray(grants.values.toList()))
+            note("Наборов TURN ${grants.size}, реле ${grants.values.sumOf { it.getJSONArray("urls").length() }}")
             val target = outputFile
             target.parentFile?.mkdirs()
             val staging = File(target.parentFile, ".max-turn.${System.nanoTime()}.json")
@@ -313,7 +344,8 @@ class MaxTurnBridge(private val context: Context) {
         (async () => {
           const group = "-$group";
           const apiKey = 'CNHIJPLGDIHBABABA';
-          const fail = stage => JSON.stringify({ ok: false, stage });
+          const fail = stage => ({ ok: false, stage });
+          const assignment = async existingId => {
           for (let i = 0; i < 40 && !window.__totsMax.ready(); i++) {
             await new Promise(done => setTimeout(done, 500));
           }
@@ -347,18 +379,21 @@ class MaxTurnBridge(private val context: Context) {
           } catch (e) { return fail('calls-login'); }
           const sessionKey = login && login.session_key;
           if (!sessionKey) return fail('calls-login');
-          const conversationId = crypto.randomUUID();
-          let started;
-          try {
-            started = await post({
-              method: 'vchat.startConversation',
-              conversationId, isVideo: 'false', protocolVersion: '5', session_key: sessionKey,
-              payload: JSON.stringify({ is_video: false, chat_id: group }),
-            });
-          } catch (e) { return fail('call'); }
-          let id = conversationId;
-          if (started && typeof started.id === 'string' && started.id.length === 36) id = started.id;
-          else if (started && typeof started.conversationId === 'string' && started.conversationId.length === 36) id = started.conversationId;
+          let id = existingId;
+          if (!id) {
+            const conversationId = crypto.randomUUID();
+            let started;
+            try {
+              started = await post({
+                method: 'vchat.startConversation',
+                conversationId, isVideo: 'false', protocolVersion: '5', session_key: sessionKey,
+                payload: JSON.stringify({ is_video: false, chat_id: group }),
+              });
+            } catch (e) { return fail('call'); }
+            id = conversationId;
+            if (started && typeof started.id === 'string' && started.id.length === 36) id = started.id;
+            else if (started && typeof started.conversationId === 'string' && started.conversationId.length === 36) id = started.conversationId;
+          }
           try {
             await post({
               method: 'vchat.joinConversation', conversationId: id, isVideo: 'false',
@@ -373,13 +408,21 @@ class MaxTurnBridge(private val context: Context) {
           const stun = ice && (ice.stun_server || (ice.stun_servers || [])[0] || null);
           if (!turn) return fail('turn');
           const urls = Array.isArray(turn.urls) ? turn.urls : (typeof turn.urls === 'string' ? turn.urls.split(',') : []);
-          return JSON.stringify({
+          return {
             ok: true,
             conversation_id: id,
             username: turn.username || turn.user || '',
             password: turn.credential || turn.password || '',
             urls: urls.map(url => String(url).trim()).filter(url => url.indexOf('turn:') === 0),
             stun: stun ? (Array.isArray(stun.urls) ? stun.urls : [stun.urls]).filter(url => String(url).indexOf('stun:') === 0) : [],
+          };
+          };
+          const first = await assignment(null);
+          if (!first.ok) return JSON.stringify(first);
+          const second = await assignment(first.conversation_id);
+          return JSON.stringify({
+            ok: true,
+            assignments: second.ok ? [first, second] : [first],
           });
         })()
     """.trimIndent()

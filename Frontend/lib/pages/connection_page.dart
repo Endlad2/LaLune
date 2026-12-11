@@ -599,6 +599,8 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                             runSpacing: 3,
                             children: [
                               _ProviderWorkers(label: 'VK', count: vpn.workersVk),
+                              _ProviderWorkers(label: 'VK Workspace', count: vpn.workersVkWorkspace),
+                              _ProviderWorkers(label: 'MAX', count: vpn.workersMax),
                               _ProviderWorkers(label: 'Jazz', count: vpn.workersJazz),
                               _ProviderWorkers(label: 'Ya Docs', count: vpn.workersYaDocs),
                               _ProviderWorkers(label: 'Mail', count: vpn.workersMailDocs),

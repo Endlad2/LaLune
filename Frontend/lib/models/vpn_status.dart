@@ -13,6 +13,8 @@ class VpnStatus {
   final int workers;
   final int workersTarget;
   final int workersVk;
+  final int workersVkWorkspace;
+  final int workersMax;
   final int workersJazz;
   final int workersYaDocs;
   final int workersMailDocs;
@@ -32,6 +34,8 @@ class VpnStatus {
     this.workers = 0,
     this.workersTarget = 0,
     this.workersVk = 0,
+    this.workersVkWorkspace = 0,
+    this.workersMax = 0,
     this.workersJazz = 0,
     this.workersYaDocs = 0,
     this.workersMailDocs = 0,
@@ -52,6 +56,8 @@ class VpnStatus {
         workers: ((j['workers'] ?? 0) as num).toInt(),
         workersTarget: ((j['workersTarget'] ?? 0) as num).toInt(),
         workersVk: ((j['workersVk'] ?? 0) as num).toInt(),
+        workersVkWorkspace: ((j['workersVkWorkspace'] ?? 0) as num).toInt(),
+        workersMax: ((j['workersMax'] ?? 0) as num).toInt(),
         workersJazz: ((j['workersJazz'] ?? 0) as num).toInt(),
         workersYaDocs: ((j['workersYaDocs'] ?? 0) as num).toInt(),
         workersMailDocs: ((j['workersMailDocs'] ?? 0) as num).toInt(),
@@ -72,6 +78,8 @@ class VpnStatus {
     int? workers,
     int? workersTarget,
     int? workersVk,
+    int? workersVkWorkspace,
+    int? workersMax,
     int? workersJazz,
     int? workersYaDocs,
     int? workersMailDocs,
@@ -91,6 +99,8 @@ class VpnStatus {
         workers: workers ?? this.workers,
         workersTarget: workersTarget ?? this.workersTarget,
         workersVk: workersVk ?? this.workersVk,
+        workersVkWorkspace: workersVkWorkspace ?? this.workersVkWorkspace,
+        workersMax: workersMax ?? this.workersMax,
         workersJazz: workersJazz ?? this.workersJazz,
         workersYaDocs: workersYaDocs ?? this.workersYaDocs,
         workersMailDocs: workersMailDocs ?? this.workersMailDocs,
