@@ -59,7 +59,8 @@ pub struct Settings {
     pub tots_max_percent: i32,
     pub tots_vk_auth_mode: String,
     pub tots_vk_call_links: String,
-    pub tots_vk_workspace_call_link: String,
+    pub tots_vk_workspace_enabled: bool,
+    pub tots_vk_workspace_percent: i32,
     pub tots_jazz_room_name: String,
     pub tots_jazz_random_name: bool,
     pub tots_jazz_data: String,
@@ -153,7 +154,7 @@ impl Default for Settings {
             tots_mail_docs_enabled: true,
             tots_cups_enabled: true,
             tots_wb_chat_enabled: true,
-            tots_max_enabled: false,
+            tots_max_enabled: true,
             tots_vk_percent: 100,
             tots_jazz_percent: 0,
             tots_ya_docs_percent: 0,
@@ -163,7 +164,8 @@ impl Default for Settings {
             tots_max_percent: 100,
             tots_vk_auth_mode: "manual".into(),
             tots_vk_call_links: String::new(),
-            tots_vk_workspace_call_link: String::new(),
+            tots_vk_workspace_enabled: true,
+            tots_vk_workspace_percent: 100,
             tots_jazz_room_name: String::new(),
             tots_jazz_random_name: true,
             tots_jazz_data: String::new(),
@@ -238,6 +240,7 @@ impl Settings {
         self.tots_cups_percent = self.tots_cups_percent.clamp(0, 100);
         self.tots_wb_chat_percent = self.tots_wb_chat_percent.clamp(0, 100);
         self.tots_max_percent = self.tots_max_percent.clamp(0, 100);
+        self.tots_vk_workspace_percent = self.tots_vk_workspace_percent.clamp(0, 100);
         if self.tots_vk_auth_mode != "autoApi" { self.tots_vk_auth_mode = "manual".into(); }
 
         // WDTToR: воркеры кратны 9 (одна группа), обфускация — audio/video,
