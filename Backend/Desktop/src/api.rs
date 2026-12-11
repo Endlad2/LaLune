@@ -727,6 +727,8 @@ fn update_tots_metrics_from_line(state: &AppState, line: &str) {
                 "workersYaDocs": metrics.workers_ya_docs,
                 "workersMailDocs": metrics.workers_mail_docs,
                 "workersCups": metrics.workers_cups,
+                "workersVkWorkspace": metrics.workers_vk_workspace,
+                "workersMax": metrics.workers_max,
             }),
         ));
     }
@@ -1174,6 +1176,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // Бэкенд запущен от root с чужим HOME, поэтому профиль и привязку передаём
     // явно: иначе ядро открыло бы пустой профиль и не нашло вход.
     if kind == ProtocolKind::Tots {
+        env.push(("NO_COLOR", "1".into()));
         let profile = state.app_dir.join("max-browser");
         if profile.is_dir() {
             env.push(("TOTS_MAX_PROFILE", profile.to_string_lossy().into_owned()));
@@ -1845,6 +1848,8 @@ async fn vpn_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "workersYaDocs": stats.workers_ya_docs,
         "workersMailDocs": stats.workers_mail_docs,
         "workersCups": stats.workers_cups,
+        "workersVkWorkspace": stats.workers_vk_workspace,
+        "workersMax": stats.workers_max,
         "activeSessions": stats.active_sessions,
         "socks5Port": socks5_port,
         "socks5Host": socks5_host,
@@ -1878,6 +1883,8 @@ async fn vpn_stats(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "workersYaDocs": s.workers_ya_docs,
         "workersMailDocs": s.workers_mail_docs,
         "workersCups": s.workers_cups,
+        "workersVkWorkspace": s.workers_vk_workspace,
+        "workersMax": s.workers_max,
         "socks5Port": socks5_port,
     }))
 }

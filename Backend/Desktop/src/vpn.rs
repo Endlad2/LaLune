@@ -10,11 +10,12 @@ use anyhow::Result;
 #[cfg(target_os = "windows")]
 use anyhow::anyhow;
 use parking_lot::{Mutex, RwLock};
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::AtomicU32;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 #[cfg(target_os = "windows")]
 use std::time::Duration;
@@ -95,6 +96,8 @@ pub struct VpnStats {
     pub workers_ya_docs: u64,
     pub workers_mail_docs: u64,
     pub workers_cups: u64,
+    pub workers_vk_workspace: u64,
+    pub workers_max: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -108,6 +111,8 @@ pub struct TotsMetrics {
     pub workers_ya_docs: u64,
     pub workers_mail_docs: u64,
     pub workers_cups: u64,
+    pub workers_vk_workspace: u64,
+    pub workers_max: u64,
 }
 
 struct RateSample {
@@ -137,6 +142,8 @@ pub struct VpnRuntime {
     pub workers_ya_docs: Arc<AtomicU64>,
     pub workers_mail_docs: Arc<AtomicU64>,
     pub workers_cups: Arc<AtomicU64>,
+    pub workers_vk_workspace: Arc<AtomicU64>,
+    pub workers_max: Arc<AtomicU64>,
     rate_sample: Mutex<RateSample>,
     pub session_id: Mutex<String>,
     pub active_config_id: Mutex<i64>,
@@ -188,6 +195,8 @@ impl VpnRuntime {
             workers_ya_docs: Arc::new(AtomicU64::new(0)),
             workers_mail_docs: Arc::new(AtomicU64::new(0)),
             workers_cups: Arc::new(AtomicU64::new(0)),
+            workers_vk_workspace: Arc::new(AtomicU64::new(0)),
+            workers_max: Arc::new(AtomicU64::new(0)),
             rate_sample: Mutex::new(RateSample {
                 sampled_at: Instant::now(),
                 rx_bytes: 0,
@@ -263,6 +272,8 @@ impl VpnRuntime {
         self.workers_ya_docs.store(0, Ordering::Relaxed);
         self.workers_mail_docs.store(0, Ordering::Relaxed);
         self.workers_cups.store(0, Ordering::Relaxed);
+        self.workers_vk_workspace.store(0, Ordering::Relaxed);
+        self.workers_max.store(0, Ordering::Relaxed);
         *self.rate_sample.lock() = RateSample {
             sampled_at: Instant::now(),
             rx_bytes: 0,
@@ -287,6 +298,8 @@ impl VpnRuntime {
         self.workers_ya_docs.store(metrics.workers_ya_docs, Ordering::Relaxed);
         self.workers_mail_docs.store(metrics.workers_mail_docs, Ordering::Relaxed);
         self.workers_cups.store(metrics.workers_cups, Ordering::Relaxed);
+        self.workers_vk_workspace.store(metrics.workers_vk_workspace, Ordering::Relaxed);
+        self.workers_max.store(metrics.workers_max, Ordering::Relaxed);
     }
 
     pub fn stats(&self) -> VpnStats {
@@ -334,6 +347,8 @@ impl VpnRuntime {
             workers_ya_docs,
             workers_mail_docs,
             workers_cups,
+            workers_vk_workspace: self.workers_vk_workspace.load(Ordering::Relaxed),
+            workers_max: self.workers_max.load(Ordering::Relaxed),
         }
     }
 
@@ -1371,10 +1386,18 @@ pub fn wdtt_metrics(active: i32, up: u64, down: u64) -> TotsMetrics {
         workers: active.max(0) as u64,
         workers_target: active.max(0) as u64,
         workers_vk: active.max(0) as u64,
-        workers_jazz: 0,
-        workers_ya_docs: 0,
-        workers_mail_docs: 0,
-        workers_cups: 0,
+        ..TotsMetrics::default()
+    }
+}
+
+fn plain_tots_log(line: &str) -> Cow<'_, str> {
+    static ANSI_CSI: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").expect("valid ANSI control sequence pattern")
+    });
+    if line.contains('\x1b') {
+        ANSI_CSI.replace_all(line, "")
+    } else {
+        Cow::Borrowed(line)
     }
 }
 
@@ -1395,18 +1418,19 @@ fn mb_to_bytes(value: f64) -> u64 {
 /// Parse the structured `tracing` status line emitted by tots-client.
 /// Example: `ToTS status tun_tx_mb=1.25 tun_rx_mb=2.5 workers=8 workers_target=10`.
 pub fn parse_tots_status(line: &str) -> Option<TotsMetrics> {
+    let line = plain_tots_log(line);
     if !line.to_ascii_lowercase().contains("tots status") {
         return None;
     }
-    let tx_mb = tracing_field(line, "tun_tx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
-    let rx_mb = tracing_field(line, "tun_rx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
-    let workers = tracing_field(line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
+    let tx_mb = tracing_field(&line, "tun_tx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
+    let rx_mb = tracing_field(&line, "tun_rx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
+    let workers = tracing_field(&line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
     let parse_worker = |key: &str| {
-        tracing_field(line, key)
+        tracing_field(&line, key)
             .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
             .unwrap_or(0)
     };
-    let workers_target = tracing_field(line, "workers_target")
+    let workers_target = tracing_field(&line, "workers_target")
         .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
         .unwrap_or(workers);
     Some(TotsMetrics {
@@ -1419,6 +1443,8 @@ pub fn parse_tots_status(line: &str) -> Option<TotsMetrics> {
         workers_ya_docs: parse_worker("workers_ya_docs"),
         workers_mail_docs: parse_worker("workers_mail_docs"),
         workers_cups: parse_worker("workers_cups"),
+        workers_vk_workspace: parse_worker("workers_vk_workspace"),
+        workers_max: parse_worker("workers_max"),
     })
 }
 
@@ -1426,6 +1452,7 @@ pub fn parse_tots_status(line: &str) -> Option<TotsMetrics> {
 /// from the pool-ready / TUN-connected line so the UI can show the pool as soon
 /// as the actual tunnel comes up.
 pub fn parse_tots_worker_status(line: &str) -> Option<(u64, u64)> {
+    let line = plain_tots_log(line);
     let lower = line.to_ascii_lowercase();
     if !lower.contains("tots worker pool ready")
         && !lower.contains("tots tun connected")
@@ -1433,8 +1460,8 @@ pub fn parse_tots_worker_status(line: &str) -> Option<(u64, u64)> {
     {
         return None;
     }
-    let workers = tracing_field(line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
-    let target = tracing_field(line, "workers_target")
+    let workers = tracing_field(&line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
+    let target = tracing_field(&line, "workers_target")
         .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
         .unwrap_or(workers);
     Some((workers, target))
@@ -1471,6 +1498,7 @@ pub fn start_tots_routing(runtime: &VpnRuntime, events: &EventBus) -> Result<()>
 /// The pool-ready log is not enough: TUN and default routes are established
 /// only after tots-client emits this explicit message.
 pub fn is_tots_tun_connected(line: &str) -> bool {
+    let line = plain_tots_log(line);
     let lower = line.to_ascii_lowercase();
     lower.contains("tots tun connected")
         || lower.contains("tots windows full-tunnel connected")
@@ -1576,6 +1604,27 @@ mod tots_log_tests {
         assert_eq!(stats.workers_ya_docs, 1);
         assert_eq!(stats.workers_mail_docs, 1);
         assert_eq!(stats.workers_cups, 0);
+    }
+
+    #[test]
+    fn parses_live_colored_tots_status_and_readiness() {
+        let line = concat!(
+            "\x1b[32m INFO\x1b[0m tots_client::workers: ToTS status ",
+            "\x1b[3mtun_tx_mb\x1b[0m\x1b[2m=\x1b[0m0.125 ",
+            "\x1b[3mtun_rx_mb\x1b[0m\x1b[2m=\x1b[0m0.5 ",
+            "\x1b[3mworkers\x1b[0m\x1b[2m=\x1b[0m50 ",
+            "\x1b[3mworkers_target\x1b[0m\x1b[2m=\x1b[0m50 ",
+            "\x1b[3mworkers_vk_workspace\x1b[0m\x1b[2m=\x1b[0m25 ",
+            "\x1b[3mworkers_max\x1b[0m\x1b[2m=\x1b[0m25"
+        );
+        let stats = parse_tots_status(line).unwrap();
+        assert_eq!((stats.workers, stats.workers_target), (50, 50));
+        assert_eq!((stats.workers_vk_workspace, stats.workers_max), (25, 25));
+        assert_eq!((stats.tx_bytes, stats.rx_bytes), (131_072, 524_288));
+
+        let ready = "ToTS \x1b[32mTUN connected\x1b[0m \x1b[3mworkers\x1b[0m\x1b[2m=\x1b[0m10";
+        assert!(is_tots_tun_connected(ready));
+        assert_eq!(parse_tots_worker_status(ready), Some((10, 10)));
     }
 
     #[test]

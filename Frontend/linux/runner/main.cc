@@ -7,6 +7,7 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -94,9 +95,16 @@ static bool backend_alive() {
   FILE* f = fopen(manager_pid_path().c_str(), "r");
   if (!f) return false;
   long pid = 0;
-  bool ok = fscanf(f, "%ld", &pid) == 1 && pid > 0 && kill(pid, 0) == 0;
+  bool ok = fscanf(f, "%ld", &pid) == 1 && pid > 0;
   fclose(f);
-  return ok;
+  // The unprivileged GUI cannot signal a manager launched by pkexec.
+  if (!ok || (kill(pid, 0) != 0 && errno != EPERM)) return false;
+
+  // A stale PID file can refer to an unrelated process after PID reuse.
+  const std::string comm_path = "/proc/" + std::to_string(pid) + "/comm";
+  g_autofree char* comm = nullptr;
+  return g_file_get_contents(comm_path.c_str(), &comm, nullptr, nullptr) &&
+         std::strcmp(g_strchomp(comm), "LaLuneManager") == 0;
 }
 
 static void start_backend() {
