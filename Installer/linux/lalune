@@ -18,9 +18,8 @@ copy_atomic() {
     mv -fT -- "$tmp" "$destination"
     tmp=""
 }
-for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client mrtt-client mdtt-client; do
+for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client; do
     source="$prefix/cores/$core"
-    if [ "$core" = mrtt-client ] || [ "$core" = mdtt-client ]; then source="$prefix/app/$core"; fi
     if [ "$build" != "$previous" ] || [ ! -x "$data/$core" ]; then
         copy_atomic "$source" "$data/$core" 755
         case "$core" in
@@ -30,8 +29,6 @@ for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client mrt
             rovs-core) marker=LATEST.RoVS ;;
             wdtt-core) marker=LATEST.WDTToR ;;
             tots-client) marker=LATEST.ToTS ;;
-            mrtt-client) marker=LATEST.MRTT ;;
-            mdtt-client) marker= ;;
         esac
         if [ -n "$marker" ]; then copy_atomic "$prefix/cores/$marker" "$data/$marker" 644; fi
     fi

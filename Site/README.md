@@ -1,3 +1,11 @@
-# LaLune — сайт
+# Сайт LaLune
 
-GitHub Pages публикует статические файлы из `Site/static/`. Flutter не нужен. Локальный просмотр: `python3 -m http.server 8000 --directory Site/static`. Данные о релизе и авторах берутся из публичного GitHub API; при недоступности API остаются ссылки на GitHub.
+Статический сайт на Astro, Tailwind CSS и GSAP. Для локального запуска нужен Node.js 22.12 или новее.
+
+```sh
+npm ci
+npm run dev
+npm run build
+```
+
+GitHub Pages публикует `dist/` по пути `/LaLune/`. Готовая страница запрашивает версию релиза и список контрибьютеров через GitHub API. Кнопки скачивания используют постоянные ссылки на файлы последнего релиза.

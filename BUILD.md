@@ -131,15 +131,15 @@ python build.py --ci --target linux
 
 ## Подпись Android APK в GitHub Actions
 
-Все публикуемые Android APK собираются как `release` и подписываются ключом `Assets/apk-key/my-release-key.jks` с alias `my-key`. Сам JKS не следует коммитить в репозиторий: CI использует его из этого пути, а если файла нет в checkout — восстанавливает из Base64 GitHub Actions secret.
+CI собирает и кэширует выпускной APK до подписи. При публикации `apksigner` подписывает его ключом с alias `my-key`. Хранилище ключей создаётся из GitHub Actions secret во временном каталоге GitHub Actions и удаляется после подписи.
 
 В Settings → Secrets and variables → Actions добавьте secrets:
 
-- `ANDROID_KEYSTORE_BASE64` — Base64-содержимое `my-release-key.jks` (можно оставить пустым только если JKS уже доступен в checkout);
+- `ANDROID_KEYSTORE_BASE64` — Base64-содержимое `my-release-key.jks`;
 - `ANDROID_KEYSTORE_PASSWORD` — пароль хранилища;
 - `ANDROID_KEY_PASSWORD` — пароль ключа.
 
-Alias зафиксирован как `my-key`. CI проверяет alias, собирает `flutter build apk --release` и запускает `apksigner verify`. Для PR из fork Android job пропускается, потому что GitHub не предоставляет таким workflow секреты репозитория.
+CI проверяет готовый APK командой `apksigner verify`. Для PR из fork Android job пропускается, потому что GitHub не предоставляет таким workflow секреты репозитория.
 
 ## Публикация обновления после ручного релиза
 

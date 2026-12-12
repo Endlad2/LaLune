@@ -264,43 +264,36 @@ def build_frontend(target_os: str) -> Path:
     Собирает Flutter-фронтенд. Возвращает каталог с результатом.
     Гарантирует, что бинарник называется LaLune (или LaLune.exe).
     """
-    require_tool("flutter", "Install Flutter: https://docs.flutter.dev/get-started/install")
-
     if not FRONTEND.exists():
         die(f"Frontend not found: {FRONTEND}")
 
-    # ── Подготовка Assets/ → Frontend/assets/ ─────────────────
-    # Корневой Assets/ копируется в Frontend/assets/ перед сборкой.
-    src_assets = ROOT / "Assets"
-    dst_assets = FRONTEND / "assets"
-    if src_assets.exists():
-        status("INFO", f"Assets: {src_assets} → {dst_assets}")
-        if dst_assets.exists():
-            shutil.rmtree(dst_assets)
-        shutil.copytree(src_assets, dst_assets)
-    else:
-        status("WARN", f"Assets/ not found at {src_assets} — Flutter может упасть")
-
-    # ── flutter pub get ──────────────────────────────────────
-    run(["flutter", "pub", "get"], cwd=FRONTEND, label="flutter pub get")
-
-    release_define = f"--dart-define=LALUNE_RELEASE_TAG={os.environ['LALUNE_VERSION']}"
-    # ── flutter build ────────────────────────────────────────
     if target_os == "windows":
-        run(["flutter", "build", "windows", "--release", release_define], cwd=FRONTEND,
-            label="flutter build windows --release")
         result_dir = FRONTEND / "build" / "windows" / "x64" / "runner" / "Release"
     elif target_os == "linux":
-        run(["flutter", "build", "linux", "--release", release_define], cwd=FRONTEND,
-            label="flutter build linux --release")
         linux_arch = "arm64" if platform.machine() in {"aarch64", "arm64"} else "x64"
         result_dir = FRONTEND / "build" / "linux" / linux_arch / "release" / "bundle"
     elif target_os == "macos":
-        run(["flutter", "build", "macos", "--release", release_define], cwd=FRONTEND,
-            label="flutter build macos --release")
         result_dir = FRONTEND / "build" / "macos" / "Build" / "Products" / "Release" / "lalune.app"
     else:
         die(f"unsupported target: {target_os}")
+
+    if os.environ.get("LALUNE_CACHED_FRONTEND") != "true":
+        require_tool("flutter", "Install Flutter: https://docs.flutter.dev/get-started/install")
+        src_assets = ROOT / "Assets"
+        dst_assets = FRONTEND / "assets"
+        if src_assets.exists():
+            if dst_assets.exists():
+                shutil.rmtree(dst_assets)
+            shutil.copytree(src_assets, dst_assets)
+        else:
+            status("WARN", f"Assets/ not found at {src_assets} — Flutter may fail")
+
+        run(["flutter", "pub", "get"], cwd=FRONTEND, label="flutter pub get")
+        release_define = f"--dart-define=LALUNE_RELEASE_TAG={os.environ['LALUNE_VERSION']}"
+        run(["flutter", "build", target_os, "--release", release_define],
+            cwd=FRONTEND, label=f"flutter build {target_os} --release")
+    else:
+        status("INFO", "using cached Flutter frontend")
 
     if not result_dir.exists():
         die(f"flutter build result not found: {result_dir}")
@@ -310,7 +303,12 @@ def build_frontend(target_os: str) -> Path:
         rename_to_laLune(result_dir, target_os)
     bundle_wb_chat_login(result_dir, target_os)
     bundle_max_turn(result_dir, target_os)
-    bundle_mrtt_core(result_dir, target_os)
+
+    # Old local output directories may still contain previously bundled cores.
+    resources = result_dir / "Contents" / "Resources" if target_os == "macos" else result_dir
+    suffix = ".exe" if target_os == "windows" else ""
+    for name in ("mrtt-client", "mdtt-client"):
+        (resources / f"{name}{suffix}").unlink(missing_ok=True)
     return result_dir
 
 def linux_asset_arch(target_os: str) -> str:
@@ -360,26 +358,6 @@ def bundle_max_turn(result_dir: Path, target_os: str) -> None:
     if not destination.is_file() or destination.stat().st_size == 0:
         die(f"missing or empty MAX helper: {destination}")
     destination.chmod(0o755)
-
-
-def bundle_mrtt_core(result_dir: Path, target_os: str) -> None:
-    """Кладёт ядро MRTT и клиент DNS-туннеля рядом с клиентом.
-
-    Ядро запускается из `~/.la-lune/` (его же скачивает бэкенд), но в сборке
-    лежит готовый бинарник: первое подключение работает без сети к релизам.
-    MDTT нужен серверным привязкам VK/MAX: TURN выдаёт VPS через DNS-туннель.
-    """
-    suffix = ".exe" if target_os == "windows" else ""
-    directory = result_dir / "Contents" / "Resources" if target_os == "macos" else result_dir
-    for name in ("mrtt-client", "mdtt-client"):
-        destination = directory / f"{name}{suffix}"
-        asset = BACKEND_DESKTOP / "assets" / f"{name}-{target_os}-{linux_asset_arch(target_os)}{suffix}.gz"
-        if not asset.is_file():
-            status("WARN", f"{name} asset not bundled: {asset}")
-            continue
-        with gzip.open(asset, "rb") as source, destination.open("wb") as target:
-            shutil.copyfileobj(source, target)
-        destination.chmod(0o755)
 
 
 def rename_to_laLune(result_dir: Path, target_os: str) -> None:
@@ -590,7 +568,13 @@ def main() -> int:
     # ── Сборка ───────────────────────────────────────────────
     try:
         # 1. Backend
-        backend_bin = build_backend_desktop()
+        if os.environ.get("LALUNE_CACHED_BACKEND") == "true":
+            bin_name = "lalune-backend.exe" if IS_WINDOWS_HOST else "lalune-backend"
+            backend_bin = BACKEND_DESKTOP / "target" / "release" / bin_name
+            if not backend_bin.is_file():
+                die(f"cached backend binary not found: {backend_bin}")
+        else:
+            backend_bin = build_backend_desktop()
         status("INFO", f"backend binary: {backend_bin}")
 
         # 2. Frontend — build it before the installer so the exact same

@@ -26,10 +26,9 @@ Frontend/.dart_tool-sdk/
 Frontend/.dart_tool/
 Frontend/.flutter-plugins
 Frontend/.flutter-plugins-dependencies
-# Сайт собирается тем же Flutter; артефакты локального analyze/pub get.
-Site/.dart_tool/
-Site/.flutter-plugins
-Site/.flutter-plugins-dependencies
+/Site/node_modules/
+/Site/.astro/
+/Site/dist/
 Frontend/.packages
 Frontend/build/
 Frontend/.pub-cache/
@@ -86,6 +85,7 @@ Backend/OpenWRT/target/
 Backend/OpenWRT/.cargo/config.toml
 
 # ---------- Build output ----------
+/android-unsigned.apk
 Output/
 dist/
 *.zip

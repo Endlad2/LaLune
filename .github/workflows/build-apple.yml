@@ -6,6 +6,14 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+      build_ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -19,17 +27,15 @@ env:
   # pubspec are shared, and a mismatch produces different Dart SDKs for the
   # same source tree.
   RUST_VERSION: stable
-  TOTS_REVISION: f818d3052312e6fb84917fd14c302697b611934e
   FLUTTER_VERSION: "3.47.5"
   XCODE_APP: /Applications/Xcode_15.4.app
-  CSQTT_IOS_CORE_URL: https://github.com/Endlad2/csqtt-core/releases/latest/download/libcsqtt_ios_core.a
-  CSQTTR_IOS_CORE_URL: https://github.com/Endlad2/csqttr-core/releases/latest/download/libcsqttr_ios_core.a
 
 jobs:
   resolve-release:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      source_ref: ${{ steps.release.outputs.source_ref }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -40,9 +46,15 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_REF: ${{ inputs.build_ref }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          SOURCE_REF="$GITHUB_SHA"
+          if [ -n "$RELEASE_TAG" ] && [ -n "$BUILD_REF" ]; then
+            TAG="$RELEASE_TAG"
+            SOURCE_REF="$BUILD_REF"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             TAG="pr-${{ github.event.pull_request.number }}"
           elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             STABLE="$(tr -d '\r\n' < STABLE)"
@@ -56,10 +68,12 @@ jobs:
             TAG="apple-ci-${GITHUB_SHA:0:7}"
           else
             TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+            SOURCE_REF="refs/tags/$TAG"
           fi
           test -n "$TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Attaching Apple assets built from $GITHUB_SHA to $TAG"
+          echo "source_ref=$SOURCE_REF" >> "$GITHUB_OUTPUT"
+          echo "Building Apple assets from $SOURCE_REF for $TAG"
 
   build-ios:
     name: Build unsigned IPA
@@ -76,7 +90,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.sha }}
+          ref: ${{ needs.resolve-release.outputs.source_ref }}
 
       - name: Run iOS tunnel unit tests
         run: bash Backend/iOS/Tests/run-tests.sh
@@ -93,7 +107,70 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos || true
 
+      - name: Identify iOS SDK and CocoaPods
+        id: ios_tools
+        run: |
+          set -euo pipefail
+          { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; pod --version; } > "$RUNNER_TEMP/ios-tools.txt"
+          echo "id=$(shasum -a 256 "$RUNNER_TEMP/ios-tools.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve iOS core release tags
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for repo in csqtt-core csqttr-core; do
+            tag=$(gh api "repos/Endlad2/$repo/releases/latest" --jq .tag_name)
+            test -n "$tag" && test "$tag" != null
+            echo "$repo=$tag" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: actions/cache@v4
+        id: ios_cores
+        with:
+          path: Frontend/ios/Core/*.a
+          key: ios-cores-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build-apple.yml') }}
+
+      - name: Download iOS cores
+        if: steps.ios_cores.outputs.cache-hit != 'true'
+        env:
+          CSQTT_TAG: ${{ steps.upstream.outputs.csqtt-core }}
+          CSQTTR_TAG: ${{ steps.upstream.outputs.csqttr-core }}
+        run: |
+          set -euo pipefail
+          mkdir -p Frontend/ios/Core
+          curl -fL --retry 3 -o Frontend/ios/Core/libcsqtt_ios_core.a "https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libcsqtt_ios_core.a"
+          curl -fL --retry 3 -o Frontend/ios/Core/libcsqttr_ios_core.a "https://github.com/Endlad2/csqttr-core/releases/download/$CSQTTR_TAG/libcsqttr_ios_core.a"
+          python3 scripts/fetch-rovs-asset.py librovs_ios_core.a Frontend/ios/Core/librovs_ios_core.a
+          lipo Frontend/ios/Core/librovs_ios_core.a -verify_arch x86_64 arm64
+          # Inspect Rust-produced bitcode with the producer's LLVM.
+          rustup toolchain install 1.100.1 --profile minimal --component llvm-tools
+          SYSROOT="$(rustup run 1.100.1 rustc --print sysroot)"
+          HOST="$(rustup run 1.100.1 rustc -vV | sed -n 's/^host: //p')"
+          LLVM_NM="$SYSROOT/lib/rustlib/$HOST/bin/llvm-nm"
+          lipo Frontend/ios/Core/librovs_ios_core.a -thin arm64 -output "$RUNNER_TEMP/rovs-ios-arm64.a"
+          "$LLVM_NM" --defined-only --extern-only "$RUNNER_TEMP/rovs-ios-arm64.a" > "$RUNNER_TEMP/rovs-ios-symbols.txt"
+          for symbol in rovs_prepare_session rovs_run_extended rovs_stop rovs_status rovs_set_log_callback; do
+            grep -Eq "[[:space:]]_${symbol}$" "$RUNNER_TEMP/rovs-ios-symbols.txt" || { echo "Missing iOS ABI symbol: $symbol"; exit 1; }
+          done
+
+      - uses: actions/cache@v4
+        id: ipa
+        with:
+          path: Frontend/ios/build/LaLune.ipa
+          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
+
+      - uses: actions/cache@v4
+        id: frameworks
+        with:
+          path: |
+            Frontend/ios/Flutter/Release
+            Frontend/ios/Runner/GeneratedPluginRegistrant.*
+          key: ios-frameworks-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/auth/**', 'Frontend/ios/Podfile*', 'Frontend/ios/Flutter/*.plist', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
+
       - name: Set up Flutter
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
         uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -101,11 +178,13 @@ jobs:
           cache: true
 
       - name: Install XcodeGen
+        if: steps.ipa.outputs.cache-hit != 'true'
         run: |
           brew install xcodegen
           xcodegen --version
 
       - name: Copy iOS backend sources
+        if: steps.ipa.outputs.cache-hit != 'true'
         run: |
           set -e
           mkdir -p Frontend/ios/Runner
@@ -128,15 +207,18 @@ jobs:
           rm -rf Frontend/ios/Tunnel
 
       - name: Copy assets
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
         run: |
           rm -rf Frontend/assets
           cp -r Assets Frontend/assets
 
       - name: Flutter pub get
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
         working-directory: Frontend
         run: flutter pub get
 
       - name: Prepare CocoaPods for the frameworks build
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
         working-directory: Frontend/ios
         run: |
           set -euo pipefail
@@ -149,6 +231,7 @@ jobs:
           cat Podfile | head -20
 
       - name: Check flutter build subcommands
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
         working-directory: Frontend
         continue-on-error: true
         run: |
@@ -156,6 +239,7 @@ jobs:
           flutter build ios-framework --help || true
 
       - name: Build Flutter iOS frameworks
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
         shell: bash
         working-directory: Frontend
         env:
@@ -252,55 +336,8 @@ jobs:
             exit 1
           fi
 
-      - name: Download CSQTT iOS core
-        run: |
-          set -e
-          mkdir -p Frontend/ios/Core
-          cd Frontend/ios/Core
-          curl -fL --retry 3 --retry-delay 2 -o libcsqtt_ios_core.a "$CSQTT_IOS_CORE_URL"
-          ls -la libcsqtt_ios_core.a
-
-      - name: Set up Rust for CSQTTR fallback build
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,x86_64-apple-ios
-
-      - name: Download CSQTTR iOS core
-        run: |
-          set -e
-          mkdir -p Frontend/ios/Core
-          if curl -fL --retry 2 --retry-delay 2 -o Frontend/ios/Core/libcsqttr_ios_core.a "$CSQTTR_IOS_CORE_URL"; then
-            echo "Downloaded published CSQTTR iOS core"
-          else
-            echo "::warning::No CSQTTR release asset yet; building from the linked core PR branch"
-            rm -f Frontend/ios/Core/libcsqttr_ios_core.a
-            git clone --depth 1 --branch feat/csqttr-ci-ios-latest https://github.com/Endlad2/csqttr-core.git /tmp/csqttr-core
-            cargo build --manifest-path /tmp/csqttr-core/ios-core/Cargo.toml --release --target x86_64-apple-ios
-            cargo build --manifest-path /tmp/csqttr-core/ios-core/Cargo.toml --release --target aarch64-apple-ios
-            lipo -create \
-              /tmp/csqttr-core/ios-core/target/x86_64-apple-ios/release/libcsqttr_ios_core.a \
-              /tmp/csqttr-core/ios-core/target/aarch64-apple-ios/release/libcsqttr_ios_core.a \
-              -output Frontend/ios/Core/libcsqttr_ios_core.a
-          fi
-          ls -la Frontend/ios/Core/libcsqttr_ios_core.a
-
-      - name: Download verified RoVS iOS archive
-        run: |
-          python3 scripts/fetch-rovs-asset.py librovs_ios_core.a Frontend/ios/Core/librovs_ios_core.a
-          lipo Frontend/ios/Core/librovs_ios_core.a -verify_arch x86_64 arm64
-          # Inspect Rust-produced bitcode with the producer's LLVM, not Apple's older nm.
-          rustup toolchain install 1.100.1 --profile minimal --component llvm-tools
-          SYSROOT="$(rustup run 1.100.1 rustc --print sysroot)"
-          HOST="$(rustup run 1.100.1 rustc -vV | sed -n 's/^host: //p')"
-          LLVM_NM="$SYSROOT/lib/rustlib/$HOST/bin/llvm-nm"
-          test -x "$LLVM_NM"
-          lipo Frontend/ios/Core/librovs_ios_core.a -thin arm64 -output "$RUNNER_TEMP/rovs-ios-arm64.a"
-          "$LLVM_NM" --defined-only --extern-only "$RUNNER_TEMP/rovs-ios-arm64.a" > "$RUNNER_TEMP/rovs-ios-symbols.txt"
-          for symbol in rovs_prepare_session rovs_run_extended rovs_stop rovs_status rovs_set_log_callback; do
-            grep -Eq "[[:space:]]_${symbol}$" "$RUNNER_TEMP/rovs-ios-symbols.txt" || { echo "Missing iOS ABI symbol: $symbol"; exit 1; }
-          done
-
       - name: Generate Xcode project
+        if: steps.ipa.outputs.cache-hit != 'true'
         working-directory: Frontend/ios
         run: |
           set -e
@@ -317,6 +354,7 @@ jobs:
           fi
 
       - name: Show destinations (diagnostics)
+        if: steps.ipa.outputs.cache-hit != 'true'
         shell: bash
         working-directory: Frontend/ios
         continue-on-error: true
@@ -330,6 +368,7 @@ jobs:
             | grep -E 'SUPPORTED_PLATFORMS|SDKROOT|PLATFORM_NAME|SUPPORTS_MAC_DESIGNED' || true
 
       - name: Build app (unsigned, iphoneos SDK)
+        if: steps.ipa.outputs.cache-hit != 'true'
         shell: bash
         working-directory: Frontend/ios
         run: |
@@ -418,6 +457,7 @@ jobs:
             || { echo "::error::every xcodebuild attempt failed"; exit 1; }
 
       - name: Verify the built bundle
+        if: steps.ipa.outputs.cache-hit != 'true'
         working-directory: Frontend/ios
         run: |
           set -euo pipefail
@@ -444,6 +484,7 @@ jobs:
           fi
 
       - name: Package unsigned IPA
+        if: steps.ipa.outputs.cache-hit != 'true'
         shell: bash
         working-directory: Frontend/ios
         run: |
@@ -464,14 +505,103 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-macos-cores:
+    name: macOS core (${{ matrix.name }})
+    needs: resolve-release
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: csqtt-core
+            repository: Endlad2/csqtt-core
+            revision: 181a0d9f162bb8040c255496af0aeb14828e612e
+            path: rust-client
+            binary: client
+            marker: LATEST.Csqtt
+            version: "2026.10.23.20.54"
+          - name: csqtt-219
+            repository: Endlad2/csqtt-core
+            revision: eda00fce6343430b40413da01791946dccb9c6ff
+            path: rust-client
+            binary: client
+            marker: LATEST.CSQTT-2.1.9
+            version: "2026.09.17.17.36"
+          - name: csqttr-core
+            repository: Endlad2/csqttr-core
+            revision: adac48fd380973121254fc2ccbf814f469e6f79b
+            path: rust-client
+            binary: client
+            marker: LATEST.Csqttr
+            version: "2026.11.14.07.32"
+          - name: rovs-core
+            repository: Endlad2/RoVS
+            revision: e32ec8b2a4567270d1dac73cf50d5e7ad83d131b
+            path: rust-client
+            binary: client
+            marker: LATEST.RoVS
+            version: "2026.12.09.06.50"
+          - name: wdtt-core
+            repository: Endlad2/wdtt-rslib
+            revision: 71dc0daab1fbccf17b8accfc209dce7622032ace
+            path: .
+            binary: wdtt-rslib
+            marker: LATEST.WDTToR
+            version: "latest"
+          - name: tots-client
+            repository: Endlad2/ToTS
+            revision: f818d3052312e6fb84917fd14c302697b611934e
+            path: .
+            binary: tots-client
+            marker: LATEST.ToTS
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-release.outputs.source_ref }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Identify Rust and macOS SDK
+        id: tools
+        run: |
+          { rustc -vV; xcodebuild -version; xcrun --show-sdk-version; } > "$RUNNER_TEMP/toolchain.txt"
+          echo "id=$(shasum -a 256 "$RUNNER_TEMP/toolchain.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: core
+        with:
+          path: core-output
+          key: macos-core-${{ runner.arch }}-${{ matrix.name }}-${{ matrix.revision }}-${{ matrix.version || matrix.revision }}-${{ matrix.binary }}-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh') }}
+
+      - uses: actions/checkout@v4
+        if: steps.core.outputs.cache-hit != 'true'
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.revision }}
+          path: core-source
+          persist-credentials: false
+
+      - name: Build core from source
+        if: steps.core.outputs.cache-hit != 'true'
+        run: bash scripts/build-macos-core.sh '${{ matrix.name }}' '${{ matrix.path }}' '${{ matrix.binary }}' '${{ matrix.marker }}' '${{ matrix.version || matrix.revision }}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-core-${{ matrix.name }}
+          path: core-output/*
+          if-no-files-found: error
+
   build-desktop-macos:
     name: Desktop macOS
-    needs: resolve-release
+    needs: [resolve-release, build-macos-cores]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.resolve-release.outputs.source_ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -484,7 +614,22 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Identify build tools
+        id: tools
+        shell: bash
+        run: |
+          tools=$(rustc -vV; xcodebuild -version; xcrun --show-sdk-version)
+          id=$(printf '%s\n' "$tools" | shasum -a 256 | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: backend
+        with:
+          path: dist-macos/lalune-backend
+          key: macos-backend-${{ runner.arch }}-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/Desktop/Cargo.*', 'Backend/Desktop/build.rs', 'Backend/Desktop/src/**', 'Backend/*.rs', '.github/workflows/build-apple.yml') }}
+
       - name: Build universal backend
+        if: steps.backend.outputs.cache-hit != 'true'
         working-directory: Backend/Desktop
         run: |
           set -euo pipefail
@@ -516,10 +661,18 @@ jobs:
           go-version: "1.22"
           cache-dependency-path: Core/WbChatLogin/go.sum
 
+      - uses: actions/cache@v4
+        id: wb_login
+        with:
+          path: dist-macos/lalune-wb-chat-login
+          key: macos-wb-${{ runner.arch }}-go1.22-${{ hashFiles('Core/WbChatLogin/**', '.github/workflows/build-apple.yml') }}
+
       - name: Build universal WB Chat login helper
+        if: steps.wb_login.outputs.cache-hit != 'true'
         working-directory: Core/WbChatLogin
         run: |
           set -euo pipefail
+          mkdir -p ../../dist-macos
           for arch in amd64 arm64; do
             GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
               -ldflags "-s -w" -o "../../dist-macos/wb-chat-login-$arch" .
@@ -527,7 +680,32 @@ jobs:
           lipo -create -output ../../dist-macos/lalune-wb-chat-login \
             ../../dist-macos/wb-chat-login-amd64 ../../dist-macos/wb-chat-login-arm64
 
+      - uses: actions/cache@v4
+        id: deploy_manager
+        with:
+          path: dist-macos/lalune-deploy-manager
+          key: macos-deploy-${{ runner.arch }}-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/DeployManager/**', '.github/workflows/build-apple.yml') }}
+
+      - name: Build universal deploy manager
+        if: steps.deploy_manager.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p dist-macos
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            cargo build --locked --release --manifest-path Core/DeployManager/Cargo.toml --target "$target"
+          done
+          lipo -create -output dist-macos/lalune-deploy-manager \
+            Core/DeployManager/target/x86_64-apple-darwin/release/lalune-deploy-manager \
+            Core/DeployManager/target/aarch64-apple-darwin/release/lalune-deploy-manager
+
+      - uses: actions/cache@v4
+        id: frontend
+        with:
+          path: Frontend/build/macos/Build/Products/Release/lalune.app
+          key: macos-frontend-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/macos/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
+
       - name: Copy shared assets
+        if: steps.frontend.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           rm -rf Frontend/assets
@@ -535,6 +713,7 @@ jobs:
           cp -R Assets/. Frontend/assets/
 
       - name: Build Flutter app
+        if: steps.frontend.outputs.cache-hit != 'true'
         working-directory: Frontend
         env:
           LALUNE_RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
@@ -544,36 +723,35 @@ jobs:
           flutter pub get
           flutter build macos --release --dart-define="LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG"
 
-      - name: Checkout ToTS
-        uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          repository: Endlad2/ToTS
-          ref: ${{ env.TOTS_REVISION }}
-          path: tots-source
-          persist-credentials: false
+          pattern: macos-core-*
+          merge-multiple: true
+          path: dist-macos/cores
 
-      - name: Build ToTS for Apple Silicon
-        working-directory: tots-source
-        run: cargo build --locked --release --target aarch64-apple-darwin -p tots-client
-
-      - name: Bundle backend and all published macOS cores
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Bundle backend and macOS cores
         run: |
           set -euo pipefail
-          APP="Frontend/build/macos/Build/Products/Release/lalune.app"
-          cargo build --locked --release --manifest-path Core/DeployManager/Cargo.toml --target-dir dist-macos/deploy-manager
-          cp dist-macos/deploy-manager/release/lalune-deploy-manager "$APP/Contents/Resources/lalune-deploy-manager"
+          # Packaging works on a copy of the cached app.
+          mkdir -p Output dist-macos/dmg-root
+          APP="dist-macos/LaLune.app"
+          ditto Frontend/build/macos/Build/Products/Release/lalune.app "$APP"
+          cp dist-macos/lalune-deploy-manager "$APP/Contents/Resources/lalune-deploy-manager"
           cp dist-macos/lalune-backend "$APP/Contents/Resources/lalune-backend"
           cp dist-macos/lalune-wb-chat-login "$APP/Contents/Resources/lalune-wb-chat-login"
-          chmod +x "$APP/Contents/Resources/lalune-backend" "$APP/Contents/Resources/lalune-wb-chat-login"
-          bash scripts/bundle-macos-cores.sh "$APP/Contents/Resources/cores" \
-            tots-source/target/aarch64-apple-darwin/release/tots-client "$TOTS_REVISION"
-          codesign --force --sign - "$APP/Contents/Resources/lalune-backend"
-          codesign --force --sign - "$APP/Contents/Resources/lalune-wb-chat-login"
+          for helper in lalune-backend lalune-deploy-manager lalune-wb-chat-login; do
+            chmod 755 "$APP/Contents/Resources/$helper"
+            codesign --force --sign - "$APP/Contents/Resources/$helper"
+          done
+          bash scripts/bundle-macos-cores.sh dist-macos/cores "$APP/Contents/Resources/cores"
+          (
+            cd "$APP/Contents/Resources/cores"
+            zip -q -X "$GITHUB_WORKSPACE/Output/MacOS-core.zip" ./*
+          )
+          unzip -t Output/MacOS-core.zip
+          cp dist-macos/cores/tots-client-aarch64-apple-darwin.tar.gz Output/
           codesign --force --deep --preserve-metadata=entitlements --sign - "$APP"
           codesign --verify --deep --strict "$APP"
-          mkdir -p Output dist-macos/dmg-root
           ditto -c -k --keepParent "$APP" Output/LaLune-macOS.zip
           ditto "$APP" dist-macos/dmg-root/LaLune.app
           ln -s /Applications dist-macos/dmg-root/Applications
@@ -598,8 +776,11 @@ jobs:
           MOUNTED=1
           APP="$MOUNT/LaLune.app"
           codesign --verify --deep --strict "$APP"
-          test -x "$APP/Contents/Resources/lalune-wb-chat-login"
-          codesign --verify --strict "$APP/Contents/Resources/lalune-wb-chat-login"
+          for helper in lalune-backend lalune-deploy-manager lalune-wb-chat-login; do
+            test -x "$APP/Contents/Resources/$helper"
+            lipo "$APP/Contents/Resources/$helper" -verify_arch arm64 x86_64
+            codesign --verify --strict "$APP/Contents/Resources/$helper"
+          done
           CORES="$APP/Contents/Resources/cores"
           for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client; do
             test -s "$CORES/$core" && test -x "$CORES/$core" || exit 1
@@ -631,12 +812,6 @@ jobs:
             cmp "$CORES/$marker" "$WORK/home/.la-lune/$marker"
           done
 
-      - name: Package macOS ToTS core
-        run: |
-          tar -czf Output/tots-client-aarch64-apple-darwin.tar.gz \
-            -C tots-source/target/aarch64-apple-darwin/release tots-client \
-            -C "$PWD/tots-source" LICENSE NOTICE Providers/jazz-session/LICENSE
-
       - uses: actions/upload-artifact@v4
         with:
           name: Output-macOS
@@ -646,7 +821,7 @@ jobs:
   publish:
     name: Attach Apple builds to the release
     needs: [resolve-release, build-ios, build-desktop-macos]
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && !cancelled() && needs.resolve-release.result == 'success' && needs.build-ios.result == 'success' && needs.build-desktop-macos.result == 'success' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && !cancelled() && needs.resolve-release.result == 'success' && (needs.build-ios.result == 'success' || needs.build-desktop-macos.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -689,16 +864,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
+          BUILD_REF: ${{ inputs.build_ref }}
           IOS_RESULT: ${{ needs.build-ios.result }}
           MACOS_RESULT: ${{ needs.build-desktop-macos.result }}
         run: |
           set -euo pipefail
+          if [ -n "$BUILD_REF" ]; then
+            target=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .target_commitish)
+            test "$target" = "$BUILD_REF"
+          fi
           assets=()
           if [[ "$IOS_RESULT" == success ]]; then
             assets+=(release/ios/LaLune.ipa)
           fi
           if [[ "$MACOS_RESULT" == success ]]; then
-            assets+=(release/macos/LaLune-macOS.zip release/macos/LaLune-macOS.dmg release/macos/tots-client-aarch64-apple-darwin.tar.gz)
+            assets+=(release/macos/LaLune-macOS.zip release/macos/LaLune-macOS.dmg release/macos/MacOS-core.zip release/macos/tots-client-aarch64-apple-darwin.tar.gz)
           fi
           for asset in "${assets[@]}"; do test -s "$asset"; done
           gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber

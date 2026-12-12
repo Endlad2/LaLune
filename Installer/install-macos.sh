@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The DMG contains every published macOS core. The backend installs its own
+# The DMG contains the macOS cores built by CI. The backend installs its own
 # bundled cores on first launch, in the same data directory as the runtime API.
 set -euo pipefail
 
@@ -43,8 +43,6 @@ sudo rm -rf "$APP_DEST"
 sudo ditto "$APP_SOURCE" "$APP_DEST"
 printf '[+] LaLune установлен: %s\n' "$APP_DEST"
 printf 'Ядра уже в приложении и будут доступны после первого запуска бэкенда.\n'
-if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then
-  printf 'Для x86_64-ядер CSQTT/CSQTTR на Apple Silicon необходима Rosetta 2.\n'
-else
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
   printf 'ToTS пока не поддерживает Intel macOS.\n'
 fi

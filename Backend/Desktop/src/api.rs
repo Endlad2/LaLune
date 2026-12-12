@@ -814,8 +814,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         core_path
     };
 
-    // MRTT приходит вместе со сборкой: если скачанного ядра нет, берём
-    // встроенное и кладём его в каталог данных (дальше его можно обновлять).
+    // Keep using a sibling MRTT executable from older installations when present.
     let core_path = if kind == ProtocolKind::Mrtt && !core_path.is_file() {
         state::install_bundled_core(&state.app_dir, kind.local_filename()).unwrap_or(core_path)
     } else {

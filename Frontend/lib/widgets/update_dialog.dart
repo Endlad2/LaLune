@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/update_info.dart';
+import 'glass_dialog.dart';
 import 'point_dialog.dart';
 import 'toast.dart';
 
@@ -16,7 +17,7 @@ Future<void> showReleaseUpdate(
   final open = await showPointDialog<bool>(
     context: context,
     builder:
-        (context) => AlertDialog(
+        (context) => GlassAlertDialog(
           scrollable: true,
           title: Text('Доступно обновление: ${update.name}'),
           content: SizedBox(

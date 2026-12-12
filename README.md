@@ -17,10 +17,10 @@ VK Calls, TURN используется для обхода NAT, WRAP — для
 
 | Платформа | Статус | Стек | Ядро |
 |---|---|---|---|
-| Windows | ✅ | Flutter + Rust (axum) + Wintun + tray | `client-windows-x86_64.exe`, `mrtt-client-windows-amd64.exe` |
-| Linux | ✅ | Flutter + Rust (axum) + TUN | `client-linux-x86_64`, `mrtt-client-linux-amd64` |
-| macOS | 🧪 | Flutter + Rust (axum) + utun + DMG installer | `client-macos-x86_64` |
-| Android | ✅ | Flutter + Kotlin + VpnService | `libclient-android-*.so`, `libmrtt.so` |
+| Windows | ✅ | Flutter + Rust (axum) + Wintun + tray | `client-windows-x86_64.exe` |
+| Linux | ✅ | Flutter + Rust (axum) + TUN | `client-linux-x86_64` |
+| macOS | 🧪 | Flutter + Rust (axum) + utun + DMG installer | `MacOS-core.zip` |
+| Android | ✅ | Flutter + Kotlin + VpnService | `libclient-android-*.so` |
 | iOS 16.7+ | ✅ | Flutter + Swift + userspace SOCKS5 (incy) | `csqtt-core` (static lib) |
 | OpenWRT | ✅ | Rust (axum) + `lalune0` + policy routing | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 (MRTT недоступен) |
 | KeeneticOS | ✅ | Rust (axum) + Entware (OPKG) + `lalune0` | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 |
@@ -54,9 +54,9 @@ curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/insta
 curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/install-macos.sh | bash
 ```
 
-Что делает: сначала скачивает DMG и совместимые ядра, затем подключает DMG
-как диск, устанавливает `LaLune.app` в `/Applications`, а бинарники ядер —
-в `~/.la-lune/`. Для установки в `/Applications` запросит пароль администратора.
+Установщик скачивает DMG с готовыми ядрами и копирует `LaLune.app` в
+`/Applications`. При первом запуске бэкенд копирует ядра в `~/.la-lune/`.
+Ядра также доступны отдельно в `MacOS-core.zip`. ToTS на macOS доступен на Apple Silicon.
 
 ### OpenWRT (роутер: aarch64, x86_64, i386, mips/mipsel, arm)
 
@@ -371,9 +371,8 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
   версии 3, серверной привязкой TURN. `mrttsub://` — подписка с набором
   профилей. Пароль и привязки извлекаются при каждом запуске, поэтому
   перепривязка аккаунта на сервере не меняет конфиг.
-* **Ядро.** Собирается из закреплённой ревизии `Endlad2/MRTT` в CI и лежит
-  рядом с клиентом (`mrtt-client`), а при первом подключении копируется в
-  `~/.la-lune/`. Ядро работает в packet-режиме: LaLune сама создаёт TUN и
+* **Ядро.** Для профилей MRTT LaLune использует отдельно выпущенное ядро
+  `Endlad2/MRTT`. Ядро работает в packet-режиме: LaLune сама создаёт TUN и
   обменивается с ним сырыми IP-пакетами по UDP на `127.0.0.1:52230`, адрес,
   DNS и MTU приходят от сервера строкой `MRTT_RAWCONF|ip|dns|mtu`. На Android
   TUN создаёт `VpnService`, на десктопе — Wintun/`tun`.

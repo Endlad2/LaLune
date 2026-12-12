@@ -196,7 +196,7 @@ pub const MRTT_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/MRTT/releases/latest/download/{FILE}";
 pub const MRTT_LATEST_URL: &str =
     "https://github.com/Endlad2/MRTT/releases/latest/download/LATEST";
-/// Закреплённая ревизия ядра, встроенная в сборку LaLune.
+/// Канал релизов ядра MRTT.
 pub const MRTT_CORE_VERSION: &str = "stable";
 
 pub fn mrtt_asset_name() -> &'static str {

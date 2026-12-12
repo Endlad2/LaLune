@@ -21,8 +21,6 @@ env:
   FLUTTER_VERSION: "3.47.5"
   RUST_VERSION: "stable"
   TOTS_REVISION: f818d3052312e6fb84917fd14c302697b611934e
-  MRTT_REPOSITORY: Endlad2/MRTT
-  MRTT_REVISION: stable
   LALUNE_VERSION: ${{ inputs.stable_version }}
 
 concurrency:
@@ -130,7 +128,7 @@ jobs:
   # ============================================================
   build-desktop-linux:
     name: Desktop Linux (${{ matrix.arch }})
-    needs: [prepare-version, build-token-fetcher, build-mrtt-assets]
+    needs: [prepare-version, build-token-fetcher, build-max-helper]
     strategy:
       fail-fast: false
       matrix:
@@ -155,10 +153,10 @@ jobs:
           name: TokenFetcher-Assets
           path: Backend/Desktop/assets
 
-      - name: Fetch MRTT core, MAX helper and MDTT tunnel
+      - name: Fetch MAX TURN helper
         uses: actions/download-artifact@v4
         with:
-          name: MRTT-Assets
+          name: MAX-Helper
           path: Backend/Desktop/assets
 
       - uses: actions/setup-python@v5
@@ -206,12 +204,43 @@ jobs:
           path: tots-source
           persist-credentials: false
 
+      - name: Identify build tools
+        id: tools
+        shell: bash
+        run: |
+          tools=$(rustc -vV)
+          id=$(printf '%s\n' "$tools" | sha256sum | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: tots
+        with:
+          path: tots-source/target/release/tots-client
+          key: tots-${{ matrix.runner }}-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
+
       - name: Build Linux ToTS core
+        if: steps.tots.outputs.cache-hit != 'true'
         working-directory: tots-source
         run: cargo build --locked --release -p tots-client
 
+      - uses: actions/cache@v4
+        id: backend
+        with:
+          path: Backend/Desktop/target/release/lalune-backend
+          key: desktop-backend-${{ matrix.runner }}-${{ runner.arch }}-${{ needs.prepare-version.outputs.version }}-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/Desktop/Cargo.*', 'Backend/Desktop/build.rs', 'Backend/Desktop/src/**', 'Backend/Desktop/assets/token-fetcher-*.gz', 'Backend/*.rs', 'build.py', '.github/workflows/build.yml') }}
+
+      - uses: actions/cache@v4
+        id: frontend
+        with:
+          path: Frontend/build/linux/${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}/release/bundle
+          key: desktop-frontend-${{ matrix.runner }}-${{ runner.arch }}-${{ needs.prepare-version.outputs.version }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/linux/**', 'Frontend/auth/**', 'Core/DeployManager/Cargo.*', 'Core/DeployManager/src/**', 'Assets/**', 'build.py', 'make_icons.py', '.github/workflows/build.yml') }}
+
       - name: Build (CI mode)
-        run: python build.py --ci --target linux
+        env:
+          LALUNE_VERSION: ${{ needs.prepare-version.outputs.version }}
+          LALUNE_CACHED_BACKEND: ${{ steps.backend.outputs.cache-hit }}
+          LALUNE_CACHED_FRONTEND: ${{ steps.frontend.outputs.cache-hit }}
+        run: python build.py --ci --no-clean --target linux
 
       - name: Package Linux ToTS core
         run: |
@@ -220,6 +249,12 @@ jobs:
           tar -czf Output/tots-client-${{ matrix.rust_arch }}-unknown-linux-gnu.tar.gz \
             -C tots-source/target/release tots-client LATEST.ToTS \
             -C "$PWD/tots-source" LICENSE NOTICE Providers/jazz-session/LICENSE
+
+      - uses: actions/cache@v4
+        id: package_cores
+        with:
+          path: .cache/linux-package-cores
+          key: linux-package-cores-${{ matrix.arch }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', 'scripts/package-linux.sh') }}
 
       - name: Build and verify self-contained DEB and RPM packages
         env:
@@ -243,7 +278,7 @@ jobs:
   # ============================================================
   build-desktop-windows:
     name: Desktop Windows
-    needs: [prepare-version, build-token-fetcher, build-mrtt-assets]
+    needs: [prepare-version, build-token-fetcher, build-max-helper]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -256,10 +291,10 @@ jobs:
           name: TokenFetcher-Assets
           path: Backend/Desktop/assets
 
-      - name: Fetch MRTT core, MAX helper and MDTT tunnel
+      - name: Fetch MAX TURN helper
         uses: actions/download-artifact@v4
         with:
-          name: MRTT-Assets
+          name: MAX-Helper
           path: Backend/Desktop/assets
 
       - uses: actions/setup-python@v5
@@ -329,16 +364,50 @@ jobs:
           path: tots-source
           persist-credentials: false
 
+      - name: Identify build tools
+        id: tools
+        shell: bash
+        run: |
+          tools=$(rustc -vV)
+          id=$(printf '%s\n' "$tools" | sha256sum | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: tots
+        with:
+          path: tots-source/target/x86_64-pc-windows-msvc/release/tots-client.exe
+          key: tots-windows-latest-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
+
       - name: Build Windows ToTS core
+        if: steps.tots.outputs.cache-hit != 'true'
         working-directory: tots-source
         shell: pwsh
         run: |
           cargo build --locked --release --target x86_64-pc-windows-msvc -p tots-client
-          "LALUNE_TOTS_CLIENT=$PWD/target/x86_64-pc-windows-msvc/release/tots-client.exe" >> $env:GITHUB_ENV
+
+      - uses: actions/cache@v4
+        id: backend
+        with:
+          path: Backend/Desktop/target/release/lalune-backend.exe
+          key: desktop-backend-windows-latest-${{ runner.arch }}-${{ needs.prepare-version.outputs.version }}-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/Desktop/Cargo.*', 'Backend/Desktop/build.rs', 'Backend/Desktop/src/**', 'Backend/Desktop/assets/token-fetcher-*.gz', 'Backend/*.rs', 'build.py', '.github/workflows/build.yml') }}
+
+      - uses: actions/cache@v4
+        id: frontend
+        with:
+          path: Frontend/build/windows/x64/runner/Release
+          key: desktop-frontend-windows-latest-${{ runner.arch }}-${{ needs.prepare-version.outputs.version }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/windows/**', 'Frontend/auth/**', 'Core/DeployManager/Cargo.*', 'Core/DeployManager/src/**', 'Assets/**', 'build.py', 'make_icons.py', '.github/workflows/build.yml') }}
 
       - name: Build (CI mode)
         shell: cmd
-        run: python build.py --ci --target windows
+        env:
+          LALUNE_VERSION: ${{ needs.prepare-version.outputs.version }}
+          LALUNE_CACHED_BACKEND: ${{ steps.backend.outputs.cache-hit }}
+          LALUNE_CACHED_FRONTEND: ${{ steps.frontend.outputs.cache-hit }}
+        run: python build.py --ci --no-clean --target windows
+
+      - name: Set Windows ToTS path
+        shell: pwsh
+        run: '"LALUNE_TOTS_CLIENT=$PWD/tots-source/target/x86_64-pc-windows-msvc/release/tots-client.exe" >> $env:GITHUB_ENV'
 
       - name: Package Windows ToTS core
         shell: pwsh
@@ -389,10 +458,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             curl zstd zip unzip cmake jq qemu-user binutils
+      - name: Identify build tools
+        id: tools
+        shell: bash
+        run: |
+          tools=$(rustc -vV)
+          id=$(printf '%s\n' "$tools" | sha256sum | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: cores
+        with:
+          path: .cache/openwrt-ci/cores.zip
+          key: openwrt-cores-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}
+
+      - uses: actions/cache@v4
+        id: backend
+        with:
+          path: Backend/OpenWRT/output/
+          key: openwrt-backend-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
+
       - name: Build OpenWRT backend + bundled cores
+        if: steps.backend.outputs.cache-hit != 'true'
         working-directory: Backend/OpenWRT
         env:
           OPENWRT_SDK_ARMSR_DRIVE_IDS: ${{ vars.OPENWRT_SDK_ARMSR_DRIVE_IDS || '1ItQmGSrW-kIit2qkCZGbTLO4N9bVWaqa 1DInTBoivm4B60qcuHc78uBdB7Anr5hSl 16aBBzfqFkRB8VGBilxSB48e8aYp25xp2' }}
+          LALUNE_OPENWRT_CORE_CACHE: ${{ github.workspace }}/.cache/openwrt-ci/cores.zip
         run: |
           set -o pipefail
           chmod +x build.sh
@@ -451,10 +542,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends curl zstd zip unzip cmake jq qemu-user
 
+      - uses: actions/cache@v4
+        id: cores
+        with:
+          path: .cache/openwrt-ci/cores.zip
+          key: openwrt-cores-ramips-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-ramips.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}
+
+      - uses: actions/cache@v4
+        id: backend
+        with:
+          path: Backend/OpenWRT/output/
+          key: openwrt-backend-ramips-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-ramips.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
+
       - name: Build ramips (mipsel_24kc) backend and bundled cores
+        if: steps.backend.outputs.cache-hit != 'true'
         working-directory: Backend/OpenWRT
         env:
           OPENWRT_SDK_RAMIPS_DRIVE_IDS: ${{ vars.OPENWRT_SDK_RAMIPS_DRIVE_IDS || '1oUyfCjXg0Ghwgsw2g209EkFlVHjoVyib 1IsUItWOoI7DTZNnL5JEmSWQ_njWCaDeY 1u5mINbNwg-hABM6CtYB2RgdzmAXw-SQZ' }}
+          LALUNE_OPENWRT_CORE_CACHE: ${{ github.workspace }}/.cache/openwrt-ci/cores.zip
         run: bash build-ramips.sh
 
       - name: Smoke-test the ramips backend under QEMU
@@ -575,8 +680,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends curl xz-utils zip unzip python3 qemu-user binutils
 
+      - uses: actions/cache@v4
+        id: cores
+        with:
+          path: .cache/openwrt-ci/cores.zip
+          key: openwrt-cores-${{ matrix.abi }}-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-multiarch.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}
+
+      - uses: actions/cache@v4
+        id: backend
+        with:
+          path: Backend/OpenWRT/output/
+          key: openwrt-backend-${{ matrix.abi }}-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-multiarch.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
+
       - name: Build ${{ matrix.abi }} backend and bundled cores (+ smoke test)
+        if: steps.backend.outputs.cache-hit != 'true'
         working-directory: Backend/OpenWRT
+        env:
+          LALUNE_OPENWRT_CORE_CACHE: ${{ github.workspace }}/.cache/openwrt-ci/cores.zip
         run: |
           set -o pipefail
           # Логи job требуют прав администратора, поэтому хвост вывода попадает
@@ -630,51 +750,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Prepare Android release signing (Base64 secret only)
-        shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          umask 077
-
-          KEYSTORE_PATH="Assets/apk-key/my-release-key.jks"
-          KEY_ALIAS="my-key"
-
-          # The signing key MUST come from GitHub Actions Secrets.
-          # Never use a keystore checked into the repository or a runner cache.
-          : "${ANDROID_KEYSTORE_BASE64:?Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64.}"
-          : "${ANDROID_KEYSTORE_PASSWORD:?Missing GitHub Actions secret ANDROID_KEYSTORE_PASSWORD.}"
-          : "${ANDROID_KEY_PASSWORD:?Missing GitHub Actions secret ANDROID_KEY_PASSWORD.}"
-
-          mkdir -p "$(dirname "$KEYSTORE_PATH")"
-          rm -f "$KEYSTORE_PATH"
-
-          # Decode only the secret into the expected path. Fail on invalid/empty data.
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          test -s "$KEYSTORE_PATH" || {
-            echo "::error::ANDROID_KEYSTORE_BASE64 decoded to an empty keystore."
-            exit 1
-          }
-          chmod 600 "$KEYSTORE_PATH"
-
-          # Verify the store password and required alias before invoking Gradle.
-          keytool -list -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" \
-            -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null
-
-          mkdir -p Frontend/android
-          {
-            printf 'storeFile=../../Assets/apk-key/my-release-key.jks\n'
-            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
-            printf 'keyAlias=%s\n' "$KEY_ALIAS"
-            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
-          } > Frontend/android/key.properties
-          chmod 600 Frontend/android/key.properties
-
-          echo "Android release keystore restored from GitHub Actions Secrets and validated (alias: $KEY_ALIAS)."
 
       - name: Fix Flutter included-build Maven repositories
         shell: bash
@@ -732,7 +807,22 @@ jobs:
       #  csqtt-link: СЃРѕР±СЂР°С‚СЊ РєР°Рє Р±РёРЅР°СЂРЅРёРє РґР»СЏ Android (РІСЃРµ ABI)
       #  Рё РїРѕР»РѕР¶РёС‚СЊ РІ jniLibs/<abi>/libcsqtt-link.so
       # ============================================================
+      - name: Identify build tools
+        id: tools
+        shell: bash
+        run: |
+          tools=$(rustc -vV)
+          id=$(printf '%s\n' "$tools" | sha256sum | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: csqtt_link
+        with:
+          path: Frontend/android/app/src/main/jniLibs/*/libcsqtt-link.so
+          key: android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
+
       - name: Build csqtt-link for Android (all ABIs)
+        if: steps.csqtt_link.outputs.cache-hit != 'true'
         shell: bash
         working-directory: Core/csqtt-link
         run: |
@@ -786,17 +876,43 @@ jobs:
           rm -rf Frontend/assets
           cp -r Assets Frontend/assets
 
+      - name: Resolve Android core release tags
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for repo in csqtt-core csqttr-core wdtt-rslib; do
+            tag=$(gh api "repos/Endlad2/$repo/releases/latest" --jq .tag_name)
+            test -n "$tag" && test "$tag" != null
+            echo "$repo=$tag" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: actions/cache@v4
+        id: published_cores
+        with:
+          path: |
+            Frontend/android/app/src/main/jniLibs/*/libclient-android-*.so
+            Frontend/android/app/src/main/jniLibs/*/libcsqtt219.so
+            Frontend/android/app/src/main/jniLibs/*/libcsqttr-android-*.so
+            Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
+            Frontend/android/app/src/main/jniLibs/*/libwdtt.so
+          key: android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ steps.upstream.outputs.wdtt-rslib }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml') }}
+
       - name: Download core binaries (jniLibs)
+        if: steps.published_cores.outputs.cache-hit != 'true'
+        env:
+          CSQTT_TAG: ${{ steps.upstream.outputs.csqtt-core }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p Frontend/android/app/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}
           curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/arm64-v8a/libclient-android-arm64-v8a.so \
-            https://github.com/Endlad2/csqtt-core/releases/latest/download/libclient-android-arm64-v8a.so
+            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-arm64-v8a.so
           curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/armeabi-v7a/libclient-android-armeabi-v7a.so \
-            https://github.com/Endlad2/csqtt-core/releases/latest/download/libclient-android-armeabi-v7a.so
+            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-armeabi-v7a.so
           curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/x86_64/libclient-android-x86_64.so \
-            https://github.com/Endlad2/csqtt-core/releases/latest/download/libclient-android-x86_64.so
+            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-x86_64.so
 
           # CSQTT 2.1.9: pinned release, kept under distinct names so it
           # coexists with the current core in the same APK.
@@ -808,40 +924,19 @@ jobs:
             https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/libclient-android-x86_64.so
 
       - name: Download CSQTTR core binaries (jniLibs)
-        shell: bash
+        if: steps.published_cores.outputs.cache-hit != 'true'
+        env:
+          CSQTTR_TAG: ${{ steps.upstream.outputs.csqttr-core }}
         run: |
           set -euo pipefail
-          DEST="Frontend/android/app/src/main/jniLibs"
-          mkdir -p "$DEST/arm64-v8a" "$DEST/armeabi-v7a" "$DEST/x86_64"
-
-          BASE="https://github.com/Endlad2/csqttr-core/releases/latest/download"
-          if curl -fL --retry 2 --retry-delay 2 -o "$DEST/arm64-v8a/libcsqttr-android-arm64-v8a.so" "$BASE/libclient-android-arm64-v8a.so" \
-            && curl -fL --retry 2 --retry-delay 2 -o "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so" "$BASE/libclient-android-armeabi-v7a.so" \
-            && curl -fL --retry 2 --retry-delay 2 -o "$DEST/x86_64/libcsqttr-android-x86_64.so" "$BASE/libclient-android-x86_64.so"; then
-            echo "Downloaded all published CSQTTR Android binaries."
-          else
-            echo "::warning::CSQTTR release assets are not published yet; building them from the CSQTTR core PR branch."
-            rm -f "$DEST/arm64-v8a/libcsqttr-android-arm64-v8a.so" "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so" "$DEST/x86_64/libcsqttr-android-x86_64.so"
-            git clone --depth 1 --branch feat/csqttr-ci-ios-latest https://github.com/Endlad2/csqttr-core.git /tmp/csqttr-core
-            cargo install cargo-ndk --locked
-            export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
-            export NDK_HOME="$ANDROID_NDK_HOME"
-            cd /tmp/csqttr-core/rust-client
-
-            cargo ndk --target aarch64-linux-android --platform 26 build --release
-            cp target/aarch64-linux-android/release/client "$GITHUB_WORKSPACE/$DEST/arm64-v8a/libcsqttr-android-arm64-v8a.so"
-
-            cargo ndk --target armv7-linux-androideabi --platform 26 build --release
-            cp target/armv7-linux-androideabi/release/client "$GITHUB_WORKSPACE/$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so"
-
-            cargo ndk --target x86_64-linux-android --platform 26 build --release
-            cp target/x86_64-linux-android/release/client "$GITHUB_WORKSPACE/$DEST/x86_64/libcsqttr-android-x86_64.so"
-          fi
-          file "$DEST/arm64-v8a/libcsqttr-android-arm64-v8a.so"
-          file "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so"
-          file "$DEST/x86_64/libcsqttr-android-x86_64.so"
+          base="https://github.com/Endlad2/csqttr-core/releases/download/$CSQTTR_TAG"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            curl -fL --retry 3 "$base/libclient-android-$abi.so" \
+              -o "Frontend/android/app/src/main/jniLibs/$abi/libcsqttr-android-$abi.so"
+          done
 
       - name: Download verified RoVS Android binaries
+        if: steps.published_cores.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -849,7 +944,14 @@ jobs:
             python3 scripts/fetch-rovs-asset.py "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/librovs-android-$abi.so"
           done
 
+      - uses: actions/cache@v4
+        id: tots
+        with:
+          path: tots-android-multiabi.zip
+          key: android-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
+
       - name: Checkout ToTS
+        if: steps.tots.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: Endlad2/ToTS
@@ -858,6 +960,7 @@ jobs:
           persist-credentials: false
 
       - name: Build and package Android ToTS core
+        if: steps.tots.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -873,72 +976,48 @@ jobs:
             bash tots-source/scripts/build-android.sh "$target"
             install -D -m 755 "tots-source/dist/android/$abi/libtots.so" \
               "$staging/jniLibs/$abi/libtots.so"
-            install -D -m 755 "$staging/jniLibs/$abi/libtots.so" \
-              "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
           done
           install -m 644 tots-source/LICENSE tots-source/NOTICE "$staging/"
           install -D -m 644 tots-source/Providers/jazz-session/LICENSE "$staging/Providers/jazz-session/LICENSE"
           # Ревизия ядра кладётся и в архив, и в assets APK: приложение
           # сравнивает их и понимает, что скачанное ядро новее встроенного.
           printf '%s\n' "$TOTS_REVISION" > "$staging/LATEST.ToTS"
-          mkdir -p Frontend/assets
-          printf '%s\n' "$TOTS_REVISION" > Frontend/assets/LATEST.ToTS
           artifact="$PWD/tots-android-multiabi.zip"
           (cd "$staging" && zip -qr "$artifact" .)
 
-      - name: Refresh WDTToR core binaries (jniLibs)
-        shell: bash
+      - name: Stage Android ToTS core
         run: |
           set -euo pipefail
-          TMP_WDTT=$(mktemp -d)
-          URL=https://github.com/Endlad2/wdtt-rslib/releases/latest/download/wdtt-android-multiabi.zip
-          if curl -L --fail --retry 3 -o "$TMP_WDTT/wdtt-android-multiabi.zip" "$URL"; then
-            unzip -o "$TMP_WDTT/wdtt-android-multiabi.zip" -d "$TMP_WDTT/extracted"
-            for abi in arm64-v8a armeabi-v7a x86_64; do
-              src="$TMP_WDTT/extracted/jniLibs/$abi/libwdtt.so"
-              [ -f "$src" ] || { echo "Missing WDTToR ABI in release: $abi" >&2; exit 1; }
-              mkdir -p "Frontend/android/app/src/main/jniLibs/$abi"
-              cp "$src" "Frontend/android/app/src/main/jniLibs/$abi/libwdtt.so"
-              chmod +x "Frontend/android/app/src/main/jniLibs/$abi/libwdtt.so"
-            done
-            echo "WDTToR core downloaded from the latest release."
-          else
-            echo "::warning::WDTToR multi-ABI release asset is unavailable; the protocol will be downloaded at runtime."
-          fi
-          rm -rf "$TMP_WDTT"
+          staging=$(mktemp -d)
+          trap 'rm -rf "$staging"' EXIT
+          unzip -q tots-android-multiabi.zip -d "$staging"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            install -D -m 755 "$staging/jniLibs/$abi/libtots.so" \
+              "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          done
+          install -m 644 "$staging/LATEST.ToTS" Frontend/assets/LATEST.ToTS
 
-      - name: Fetch MRTT core binaries (jniLibs)
-        shell: bash
+      - name: Download WDTToR core binaries (jniLibs)
+        if: steps.published_cores.outputs.cache-hit != 'true'
+        env:
+          WDTT_TAG: ${{ steps.upstream.outputs.wdtt-rslib }}
         run: |
           set -euo pipefail
-          DEST="Frontend/android/app/src/main/jniLibs"
-          TMP_MRTT=$(mktemp -d)
-          URL="https://github.com/${MRTT_REPOSITORY}/releases/latest/download/mrtt-android-multiabi.zip"
-          if curl -L --fail --retry 3 -o "$TMP_MRTT/mrtt.zip" "$URL"; then
-            unzip -o "$TMP_MRTT/mrtt.zip" -d "$TMP_MRTT/extracted"
-            for abi in arm64-v8a armeabi-v7a x86_64; do
-              src="$TMP_MRTT/extracted/jniLibs/$abi/libmrtt.so"
-              [ -f "$src" ] || { echo "Missing MRTT ABI in release: $abi" >&2; exit 1; }
-              mkdir -p "$DEST/$abi"
-              cp "$src" "$DEST/$abi/libmrtt.so"
-              chmod +x "$DEST/$abi/libmrtt.so"
-              # MDTT — DNS-туннель для серверных привязок VK/MAX.
-              mdtt="$TMP_MRTT/extracted/jniLibs/$abi/libmdtt.so"
-              if [ -f "$mdtt" ]; then
-                cp "$mdtt" "$DEST/$abi/libmdtt.so"
-                chmod +x "$DEST/$abi/libmdtt.so"
-              fi
-            done
-            # Ревизия ядра: приложение сравнивает её со скачанной копией.
-            if [ -f "$TMP_MRTT/extracted/LATEST" ]; then
-              mkdir -p Frontend/assets
-              cp "$TMP_MRTT/extracted/LATEST" Frontend/assets/LATEST.MRTT
-            fi
-            echo "MRTT core downloaded from the latest release."
-          else
-            echo "::warning::MRTT multi-ABI release asset is unavailable; the protocol will be downloaded at runtime."
-          fi
-          rm -rf "$TMP_MRTT"
+          staging=$(mktemp -d)
+          trap 'rm -rf "$staging"' EXIT
+          curl -fL --retry 3 -o "$staging/wdtt.zip" \
+            "https://github.com/Endlad2/wdtt-rslib/releases/download/$WDTT_TAG/wdtt-android-multiabi.zip"
+          unzip -q "$staging/wdtt.zip" -d "$staging"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            install -m 755 "$staging/jniLibs/$abi/libwdtt.so" \
+              "Frontend/android/app/src/main/jniLibs/$abi/libwdtt.so"
+          done
+
+      - uses: actions/cache@v4
+        id: frontend
+        with:
+          path: android-unsigned.apk
+          key: android-apk-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ needs.prepare-version.outputs.version }}-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
 
       - name: Copy Lua scripts to assets
         shell: bash
@@ -947,34 +1026,69 @@ jobs:
           cp Core/SmartTunnel.lua   Frontend/android/app/src/main/assets/SmartTunnel.lua
           cp Core/csqtt_decode.lua  Frontend/android/app/src/main/assets/csqtt_decode.lua
 
-      - name: Install Pillow (РґР»СЏ make_icons.py)
+      - name: Install Pillow for launcher icons
+        if: steps.frontend.outputs.cache-hit != 'true'
         run: python -m pip install --upgrade pip Pillow
 
       - name: Generate icons (foreground + ico)
+        if: steps.frontend.outputs.cache-hit != 'true'
         run: python make_icons.py
 
       - name: Flutter pub get
+        if: steps.frontend.outputs.cache-hit != 'true'
         working-directory: Frontend
         run: flutter pub get
 
       - name: Generate launcher icons (mipmap + AppIcon)
+        if: steps.frontend.outputs.cache-hit != 'true'
         working-directory: Frontend
         run: flutter pub run flutter_launcher_icons
 
-      - name: Build Android APK (release, signed)
+      - name: Build unsigned Android APK
+        if: steps.frontend.outputs.cache-hit != 'true'
         working-directory: Frontend
         env:
+          LALUNE_CI_UNSIGNED: "true"
           LALUNE_RELEASE_TAG: ${{ needs.prepare-version.outputs.version }}
-        run: flutter build apk --release --dart-define="LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG"
+        run: |
+          set -euo pipefail
+          flutter build apk --release --dart-define="LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG"
+          cp build/app/outputs/flutter-apk/app-release.apk ../android-unsigned.apk
+
+      - name: Sign release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing Android keystore}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android keystore password}"
+          : "${ANDROID_KEY_PASSWORD:?Missing Android key password}"
+          keystore=$(mktemp "$RUNNER_TEMP/lalune-keystore.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          build_tools=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          mkdir -p Output
+          zipalign="$(dirname "$build_tools")/zipalign"
+          aligned="$(mktemp "$RUNNER_TEMP/lalune-aligned.XXXXXX")"
+          trap 'rm -f "$keystore" "$aligned"' EXIT
+          "$zipalign" -f -P 16 4 android-unsigned.apk "$aligned"
+          "$build_tools" sign --ks "$keystore" --ks-key-alias my-key \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out Output/LaLune-Android.apk "$aligned"
 
       - name: Verify release APK contents and signature
         shell: bash
         run: |
           set -euo pipefail
-          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
-          [ -n "$APK" ] || { echo "::error::Flutter did not produce app-release.apk"; exit 1; }
-          echo "APK: $APK"
-          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|librovs-android|libtots|libmrtt|libmdtt' || true
+          APK=Output/LaLune-Android.apk
+          test -s "$APK"
+          if unzip -Z1 "$APK" | grep -E '/lib(mrtt|mdtt)\.so$'; then
+            echo "::error::Unexpected MRTT build output in the APK"
+            exit 1
+          fi
           for abi in arm64-v8a armeabi-v7a x86_64; do
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
           done
@@ -982,21 +1096,8 @@ jobs:
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
-      - name: Locate & rename signed APK
-        id: find_apk
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
-          [ -n "$APK" ] || exit 1
-          mkdir -p Output
-          cp "$APK" Output/LaLune-Android.apk
-          # Upload both files from Output so the artifact paths are flat.
-          cp tots-android-multiabi.zip Output/tots-android-multiabi.zip
-          test -s Output/LaLune-Android.apk
-          test -s Output/tots-android-multiabi.zip
-          ls -lh Output/LaLune-Android.apk Output/tots-android-multiabi.zip
-          echo "apk=Output/LaLune-Android.apk" >> "$GITHUB_OUTPUT"
+      - name: Stage Android core archive
+        run: cp tots-android-multiabi.zip Output/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -1006,12 +1107,6 @@ jobs:
             Output/tots-android-multiabi.zip
           if-no-files-found: error
 
-      - name: Remove temporary Android signing material
-        if: always()
-        shell: bash
-        run: |
-          rm -f Frontend/android/key.properties
-          rm -f Assets/apk-key/my-release-key.jks
 
   # ============================================================
   #  LaLuneTokenFetcher (Go + playwright-go)
@@ -1037,6 +1132,20 @@ jobs:
             Core/TokenFetcher/go.sum
             Core/WbChatLogin/go.sum
 
+      - name: Identify build tools
+        id: tools
+        shell: bash
+        run: |
+          tools=$(go version)
+          id=$(printf '%s\n' "$tools" | shasum -a 256 | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: helpers
+        with:
+          path: Backend/Desktop/assets/*.gz
+          key: token-fetcher-${{ runner.arch }}-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/TokenFetcher/**', 'Core/WbChatLogin/**', '.github/workflows/build.yml') }}
+
       - name: Go vet and tests
         working-directory: Core/TokenFetcher
         run: |
@@ -1045,12 +1154,14 @@ jobs:
           go test ./...
 
       - name: Build fetcher binaries
+        if: steps.helpers.outputs.cache-hit != 'true'
         working-directory: Core/TokenFetcher
         run: |
           set -euo pipefail
           sh build.sh
 
       - name: Test and build standalone WB Chat login
+        if: steps.helpers.outputs.cache-hit != 'true'
         working-directory: Core/WbChatLogin
         run: |
           set -euo pipefail
@@ -1117,14 +1228,10 @@ jobs:
           if-no-files-found: error
 
   # ============================================================
-  #  MRTT: ядро для десктопа, помощник MAX и клиент DNS-туннеля MDTT
-  #
-  #  Исходники MRTT (GPL-3.0) не лежат в репозитории LaLune: job клонирует
-  #  закреплённую ревизию форка Endlad2/MRTT, собирает бинарники и отдаёт их
-  #  артефактом MRTT-Assets. build.py встраивает их в сборку.
+  #  Standalone MAX TURN helper
   # ============================================================
-  build-mrtt-assets:
-    name: "MRTT core + MAX helper"
+  build-max-helper:
+    name: "MAX TURN helper"
     needs: prepare-version
     runs-on: ubuntu-24.04
     steps:
@@ -1136,42 +1243,22 @@ jobs:
         with:
           go-version: "1.26.x"
 
-      - name: Checkout MRTT
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.MRTT_REPOSITORY }}
-          ref: ${{ env.MRTT_REVISION }}
-          path: mrtt-source
-          persist-credentials: false
-
-      - name: Test MRTT client
-        working-directory: mrtt-source/go_client
-        run: go test -ldflags=-checklinkname=0 ./...
-
-      - name: Build MRTT client and MDTT tunnel for desktop
+      - name: Identify build tools
+        id: tools
         shell: bash
         run: |
-          set -euo pipefail
-          assets="$GITHUB_WORKSPACE/Backend/Desktop/assets"
-          mkdir -p "$assets"
-          for os in linux windows; do
-            suffix=
-            if [ "$os" = windows ]; then suffix=.exe; fi
-            name="mrtt-client-$os-amd64$suffix"
-            ( cd mrtt-source/go_client &&               GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath                 -ldflags "-s -w -checklinkname=0" -o "$RUNNER_TEMP/$name" . )
-            gzip -n -c "$RUNNER_TEMP/$name" > "$assets/$name.gz"
+          tools=$(go version)
+          id=$(printf '%s\n' "$tools" | shasum -a 256 | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
-            mdtt="mdtt-client-$os-amd64$suffix"
-            ( cd mrtt-source/mdtt &&               GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath                 -ldflags "-s -w" -o "$RUNNER_TEMP/$mdtt" ./cmd/client )
-            gzip -n -c "$RUNNER_TEMP/$mdtt" > "$assets/$mdtt.gz"
-          done
-          ( cd mrtt-source/go_client && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -checklinkname=0" -o "$RUNNER_TEMP/mrtt-client-linux-arm64" . )
-          gzip -n -c "$RUNNER_TEMP/mrtt-client-linux-arm64" > "$assets/mrtt-client-linux-arm64.gz"
-          ( cd mrtt-source/mdtt && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/mdtt-client-linux-arm64" ./cmd/client )
-          gzip -n -c "$RUNNER_TEMP/mdtt-client-linux-arm64" > "$assets/mdtt-client-linux-arm64.gz"
-          git -C mrtt-source rev-parse HEAD | gzip -n > "$assets/mrtt-revision.gz"
+      - uses: actions/cache@v4
+        id: helpers
+        with:
+          path: Backend/Desktop/assets/max-turn-*.gz
+          key: max-helper-${{ runner.arch }}-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/MaxTurn/**', '.github/workflows/build.yml') }}
 
       - name: Test and build MAX TURN helper
+        if: steps.helpers.outputs.cache-hit != 'true'
         working-directory: Core/MaxTurn
         run: |
           set -euo pipefail
@@ -1189,18 +1276,18 @@ jobs:
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/max-turn-linux-arm64" .
           gzip -n -c "$RUNNER_TEMP/max-turn-linux-arm64" > "$assets/max-turn-linux-arm64.gz"
 
-      - name: Verify MRTT assets
+      - name: Verify MAX helper assets
         shell: bash
         run: |
           set -euo pipefail
-          for asset in Backend/Desktop/assets/mrtt-client-linux-arm64.gz Backend/Desktop/assets/mdtt-client-linux-arm64.gz Backend/Desktop/assets/max-turn-linux-arm64.gz Backend/Desktop/assets/mrtt-revision.gz             Backend/Desktop/assets/mrtt-client-linux-amd64.gz             Backend/Desktop/assets/mrtt-client-windows-amd64.exe.gz             Backend/Desktop/assets/mdtt-client-linux-amd64.gz             Backend/Desktop/assets/mdtt-client-windows-amd64.exe.gz             Backend/Desktop/assets/max-turn-linux-amd64.gz             Backend/Desktop/assets/max-turn-windows-amd64.exe.gz; do
+          for asset in Backend/Desktop/assets/max-turn-{linux-amd64,linux-arm64,windows-amd64.exe}.gz; do
             [ -s "$asset" ] || { echo "::error::$asset missing"; exit 1; }
             ls -la "$asset"
           done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MRTT-Assets
+          name: MAX-Helper
           path: Backend/Desktop/assets/*.gz
           if-no-files-found: error
 
@@ -1220,7 +1307,7 @@ jobs:
       - check-openwrt-installer
       - build-android
       - build-token-fetcher
-      - build-mrtt-assets
+      - build-max-helper
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1406,3 +1493,15 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+
+  build-apple-for-manual-release:
+    name: Build Apple assets for manual release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [prepare-version, create-release]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-apple.yml
+    with:
+      release_tag: ${{ needs.prepare-version.outputs.version }}
+      build_ref: ${{ needs.prepare-version.outputs.build_ref }}

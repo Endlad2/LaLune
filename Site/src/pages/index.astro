@@ -1,0 +1,141 @@
+---
+import '../styles/site.css';
+
+const project = 'https://github.com/Endlad2/LaLune';
+const latestRelease = `${project}/releases/latest`;
+const moon = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/moon.svg`;
+const installer = 'https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer';
+
+const protocols = [
+  { name: 'CSQTT', detail: 'Передаёт трафик через инфраструктуру звонков VK. Использует TURN для связи за NAT и WRAP для шифрования.', label: 'VK Calls · TURN' },
+  { name: 'CSQTT 2.1.9', detail: 'Открывает профили, рассчитанные на старую версию CSQTT. Можно подключиться к существующему серверу без смены конфигурации.', label: 'Совместимость' },
+  { name: 'CSQTTR', detail: 'Отдельная реализация туннеля TURN/RTP. Подключает к серверам CSQTTR и позволяет проверять задержку туннеля через DNS.', label: 'TURN · RTP' },
+  { name: 'RoVS', detail: 'Использует инфраструктуру звонков VK Workspace. Даёт альтернативный способ подключения с отдельными профилями.', label: 'VK Workspace' },
+  { name: 'ToTS', detail: 'Поддерживает несколько провайдеров звонков, включая Jazz и MAX. Можно подключаться через разные сервисы в одном клиенте.', label: 'Несколько провайдеров' },
+  { name: 'WDTToR', detail: 'Переносит пакеты WireGuard через TURN и DTLS, сохраняя привычный WireGuard на стороне сервера.', label: 'WireGuard · TURN' },
+];
+
+const downloads = [
+  { name: 'Windows', format: 'Установщик · ZIP', file: 'Installer-Windows.zip' },
+  { name: 'Android', format: 'Универсальный APK', file: 'LaLune-Android.apk' },
+];
+
+const commands = [
+  { name: 'Linux', command: `curl -fsSL ${installer}/install.sh | bash` },
+  { name: 'macOS', command: `curl -fsSL ${installer}/install-macos.sh | bash` },
+];
+---
+
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="LaLune — VPN-клиент с открытым исходным кодом для телефона, компьютера и роутера." />
+    <meta name="theme-color" content="#0e1016" />
+    <link rel="icon" href={moon} type="image/svg+xml" />
+    <title>LaLune — свободный интернет для свободных граждан</title>
+  </head>
+  <body>
+    <a class="skip" href="#main">К содержанию</a>
+    <header class="frame flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-5">
+      <a class="brand" href={import.meta.env.BASE_URL}><img src={moon} alt="" width="24" height="24" /> LaLune</a>
+      <nav class="order-last flex w-full flex-wrap gap-x-5 gap-y-2 sm:order-none sm:w-auto" aria-label="Основная навигация">
+        <a href="#protocols">Протоколы</a>
+        <a href="#team">Команда</a>
+        <a href="#download">Скачать</a>
+      </nav>
+      <a class="github-link" href={project}>GitHub <span aria-hidden="true">↗</span></a>
+    </header>
+    <main id="main">
+      <section class="frame hero grid items-center gap-8 lg:grid-cols-[1.05fr_1fr]" aria-labelledby="title">
+        <div>
+          <h1 id="title" data-intro>LaLune<span aria-hidden="true">.</span></h1>
+          <p class="slogan" data-intro>Свободный интернет для свободных граждан.</p>
+          <p class="muted mt-4 max-w-md text-base sm:text-lg" data-intro>VPN-клиент с открытым исходным кодом для телефона, компьютера и роутера.</p>
+          <div class="mt-8 flex flex-wrap gap-3" data-intro>
+            <a class="button primary" href="#download">Скачать LaLune <span aria-hidden="true">↓</span></a>
+            <a class="button" href="#protocols">Протоколы <span aria-hidden="true">↘</span></a>
+          </div>
+        </div>
+        <div class="orbit" aria-hidden="true">
+          <div class="orbital-ring ring-outer"></div>
+          <div class="orbital-ring ring-middle"></div>
+          <div class="orbital-ring ring-inner"></div>
+          <div class="orbital-ring ring-cross"></div>
+          <div class="moon-halo"><img src={moon} width="230" height="230" alt="" /></div>
+          <i class="satellite satellite-near"></i><i class="satellite satellite-far"></i>
+        </div>
+      </section>
+
+      <section id="protocols" class="frame section">
+        <h2 data-reveal>Протоколы</h2>
+        <p class="section-description" data-reveal>Выберите протокол, который поддерживает ваш сервер или подписка.</p>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {protocols.map(({ name, detail, label }) => (
+            <article class="card protocol" data-reveal>
+              <p class="protocol-label">{label}</p>
+              <h3>{name}</h3>
+              <p class="muted">{detail}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section id="team" class="frame section">
+        <div class="flex flex-wrap items-end justify-between gap-5">
+          <div>
+            <h2 data-reveal>Контрибьютеры</h2>
+            <p class="section-description mb-0" data-reveal>Участники проекта и количество их коммитов на GitHub.</p>
+          </div>
+          <div class="flex gap-2" aria-label="Управление каруселью">
+            <button type="button" class="arrow" data-scroll="-1" aria-controls="contributors" aria-label="Листать влево" disabled>←</button>
+            <button type="button" class="arrow" data-scroll="1" aria-controls="contributors" aria-label="Листать вправо" disabled>→</button>
+          </div>
+        </div>
+        <ul class="contributors mt-6" id="contributors" tabindex="0" aria-label="Контрибьютеры на GitHub"></ul>
+        <p class="muted my-4" id="contributors-status" role="status">Данные об участниках доступны на GitHub.</p>
+        <a class="text-link" href={`${project}/graphs/contributors`}>Все контрибьютеры на GitHub <span aria-hidden="true">↗</span></a>
+      </section>
+
+      <section id="download" class="frame section">
+        <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div><h2 data-reveal>Скачать LaLune</h2><p class="section-description mb-0" id="release-version" aria-live="polite">Последняя версия с GitHub</p></div>
+          <a class="text-link" href={latestRelease}>Последний релиз <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="grid gap-3 md:grid-cols-2">
+          {downloads.map(({ name, file, format }) => (
+            <article class="card download" data-reveal>
+              <div><h3>{name}</h3><p class="muted">{format}</p></div>
+              <a class="button primary" aria-label={`Скачать для ${name}`} href={`${latestRelease}/download/${file}`}>Скачать <span aria-hidden="true">↓</span></a>
+            </article>
+          ))}
+          {commands.map(({ name, command }) => (
+            <article class="card" data-reveal>
+              <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h3>{name}</h3>
+                <button class="button copy" data-copy={command} aria-label={`Скопировать команду для ${name}`}>Скопировать</button>
+              </div>
+              <code class="terminal">{command}</code>
+            </article>
+          ))}
+        </div>
+        <p id="copy-status" class="sr-only" role="status"></p>
+      </section>
+
+      <section id="community" class="frame section">
+        <div class="community flex flex-wrap items-center justify-between gap-6" data-reveal>
+          <div><h2>Бесплатная VPN-подписка</h2><p class="muted mt-3">Бесплатную подписку на VPN можно получить в Telegram-канале Влада.</p></div>
+          <a class="button primary" href="https://t.me/Endlad7373">Открыть Telegram <span aria-hidden="true">↗</span></a>
+        </div>
+      </section>
+    </main>
+    <footer class="frame flex flex-wrap justify-between gap-4 py-8">
+      <a class="brand" href={import.meta.env.BASE_URL}><img src={moon} alt="" width="20" height="20" /> LaLune</a>
+      <a class="text-link" href={project}>Исходный код на GitHub <span aria-hidden="true">↗</span></a>
+    </footer>
+    <script>
+      import '../scripts/site';
+    </script>
+  </body>
+</html>

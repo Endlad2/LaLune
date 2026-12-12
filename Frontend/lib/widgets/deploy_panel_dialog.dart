@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../state/panel_deployer.dart';
+import 'glass_dialog.dart';
 
 class DeployPanelDialog extends StatefulWidget {
   const DeployPanelDialog({super.key});
@@ -128,7 +129,7 @@ class _DeployPanelDialogState extends State<DeployPanelDialog> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !running,
-    child: AlertDialog(
+    child: GlassAlertDialog(
       title: const Text('Деплой на сервер'),
       content: SizedBox(
         width: 520,

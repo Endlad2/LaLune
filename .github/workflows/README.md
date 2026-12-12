@@ -5,8 +5,8 @@
 | Файл ↕▾ | Что делает ↕▾ |
 |---|---|
 | `build.yml` | Desktop (Windows + Linux), OpenWRT, Android APK, Token Fetcher, Release |
-| `build-apple.yml` | Ручная сборка macOS ZIP/DMG и iOS IPA (unsigned, для AltStore/Scarlet) |
-| `deploy-site.yml` | Flutter Web → GitHub Pages |
+| `build-apple.yml` | macOS ZIP/DMG, архив ядер `MacOS-core.zip` и неподписанный iOS IPA |
+| `deploy-site.yml` | Astro + Tailwind CSS + GSAP → GitHub Pages |
 
 ## Триггеры
 
@@ -14,7 +14,11 @@
 
 - при `push` в `main` / `release`
 - вручную через **Actions → Run workflow**
-- `build-apple.yml` запускается вручную, собирает выбранную ветку или тег. Файлы загружаются в последний опубликованный релиз, определённый в начале запуска.
+- Для push в `main` Apple CI прикрепляет файлы к релизу того же коммита. Ручной запуск `build.yml` на `main` передаёт Apple CI точный тег и коммит созданного релиза. Отдельный ручной запуск `build-apple.yml` собирает последний опубликованный релиз по его тегу.
+
+## Кэш сборки
+
+CI сохраняет артефакты компонентов отдельно по исходникам, архитектуре и инструментам сборки. Версия релиза входит в ключи компонентов, в которые она встраивается. При смене тега ядра и независимые бэкенды могут использовать предыдущий кэш. Для macOS матрица кэширует каждое ядро по его ревизии, а OpenWRT хранит набор ядер отдельно от бэкенда по архитектуре.
 
 ## Как работает `build.yml`
 
@@ -67,14 +71,11 @@ ubuntu-latest
 ├── flutter 3.47.5
 ├── java 17
 ├── Android SDK + NDK 27
-├── restore Assets/apk-key/my-release-key.jks ONLY from ANDROID_KEYSTORE_BASE64 secret
-├── validate keystore password + alias my-key
-├── write temporary Frontend/android/key.properties from password secrets
-├── build native Android dependencies for supported ABIs
-├── flutter pub get
-├── flutter build apk --release
-├── verify APK signature with apksigner
-└── cp signed app-release.apk → Output/LaLune-Android.apk
+├── build or restore native Android dependencies for supported ABIs
+├── build or restore unsigned release APK
+├── zipalign
+├── sign with apksigner using the temporary keystore from ANDROID_KEYSTORE_BASE64
+└── verify Output/LaLune-Android.apk with apksigner
 ```
 
 Артефакт: `Output-Android` (`LaLune-Android.apk`), release-подпись обязательна.
@@ -85,7 +86,7 @@ ubuntu-latest
 - `ANDROID_KEYSTORE_PASSWORD` — пароль keystore.
 - `ANDROID_KEY_PASSWORD` — пароль приватного ключа.
 
-CI удаляет любой JKS, пришедший из checkout, и восстанавливает keystore только из `ANDROID_KEYSTORE_BASE64`. Если секрет отсутствует или невалиден, job завершается ошибкой. После сборки временный JKS и `key.properties` удаляются.
+Подпись выполняется при каждом запуске. В кэш попадает APK до подписи. Временный JKS удаляется после подписи.
 
 ### `build-token-fetcher`
 

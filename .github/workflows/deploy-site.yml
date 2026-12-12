@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'Site/static/**'
+      - 'Site/**'
       - '.github/workflows/deploy-site.yml'
   workflow_dispatch:
 
@@ -29,13 +29,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: |
-          test -s Site/static/index.html
-          test -s Site/static/style.css
-          test -s Site/static/moon.svg
-          node --check Site/static/app.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: Site/package-lock.json
+      - name: Build Astro site
+        working-directory: Site
+        run: |
+          npm ci
+          npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: Site/static
+          path: Site/dist
       - uses: actions/deploy-pages@v4
         id: deployment

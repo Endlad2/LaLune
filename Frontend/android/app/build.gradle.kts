@@ -18,8 +18,7 @@ plugins {
 }
 
 // Release signing is configured by CI through Frontend/android/key.properties.
-// CI recreates the repository-level Assets/apk-key/my-release-key.jks exclusively
-// from the ANDROID_KEYSTORE_BASE64 GitHub Actions secret before building.
+// CI caches the unsigned APK and signs it separately with apksigner.
 val releaseSigningProperties = Properties().apply {
     val propertiesFile = rootProject.file("key.properties")
     if (propertiesFile.isFile) {
@@ -64,7 +63,9 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            if (System.getenv("LALUNE_CI_UNSIGNED") != "true") {
+                signingConfig = signingConfigs.getByName("release")
+            }
             // LuaJ is used through reflective library registration; R8 removed
             // an inner LuaJ class in the release APK on Android 7.
             isMinifyEnabled = false
@@ -78,6 +79,7 @@ android {
             // потому что он запускается как ELF-бинарник через ProcessBuilder,
             // а не грузится через System.loadLibrary.
             useLegacyPackaging = true
+            excludes += setOf("**/libmrtt.so", "**/libmdtt.so")
 
             // Явно просим не сжимать и не резать debug symbols у нашего ELF.
             // В большинстве AGP-версий этого достаточно вместе с
