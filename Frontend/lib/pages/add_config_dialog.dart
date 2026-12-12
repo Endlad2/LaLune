@@ -9,6 +9,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../utils/config_input.dart';
 import '../widgets/glass_dialog.dart';
 import '../widgets/glass_select.dart';
 import '../widgets/toast.dart';
@@ -26,6 +27,7 @@ const _protocols = <String>[
   'CSQTTR',
   'RoVS',
   'ToTS',
+  'Jorey',
   'WDTToR',
   'MRTT',
   'LaLuneSUB',
@@ -44,6 +46,8 @@ String _placeholderFor(String protocol) {
       return 'http(s)://… или data:application/json;base64,…';
     case 'ToTS':
       return 'tots://eyJ2ZXJzaW9uIjoxLC4uLn0';
+    case 'Jorey':
+      return 'jorey://<base64url>';
     case 'WDTToR':
       return 'wdtt://host:56000:56001:9000:пароль:хеш1,хеш2';
     case 'MRTT':
@@ -115,11 +119,19 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
   }
 
   void _save() {
-    final link = _linkController.text.trim();
+    var link = _linkController.text.trim();
     if (link.isEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Введите ссылку')));
       return;
+    }
+    if (_protocol == 'Jorey') {
+      final config = detectConfigInput(link);
+      if (config == null || config.protocol != 'Jorey') {
+        Toast.show(context, 'Введите корректную ссылку jorey://', isError: true);
+        return;
+      }
+      link = config.payload;
     }
     Navigator.of(
       context,
@@ -127,16 +139,20 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
     ).pop(AddConfigResult(_protocol, link));
   }
 
-  /// Ссылка `mrtt://` однозначно определяет протокол: выбираем MRTT сразу при
-  /// вставке, чтобы профиль не сохранился с чужим протоколом.
+  /// Выбираем протокол при вставке ссылки с узнаваемой схемой.
   void _onLinkChanged(String value) {
-    if (value.trimLeft().toLowerCase().startsWith('rovs://') &&
+    final link = value.trimLeft().toLowerCase();
+    if (link.startsWith('jorey://')) {
+      if (_protocol != 'Jorey') setState(() => _protocol = 'Jorey');
+      return;
+    }
+    if (link.startsWith('rovs://') &&
         protocolsForCurrentPlatform().contains('RoVS')) {
       setState(() => _protocol = 'RoVS');
       return;
     }
     if (_protocol == 'MRTT') return;
-    if (value.trimLeft().toLowerCase().startsWith('mrtt://')) {
+    if (link.startsWith('mrtt://')) {
       setState(() => _protocol = 'MRTT');
     }
   }

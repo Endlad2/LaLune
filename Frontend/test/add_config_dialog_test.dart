@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lalune/pages/add_config_dialog.dart';
@@ -71,6 +73,54 @@ void main() {
       isTrue,
       reason: 'the barrier must not darken the page',
     );
+  });
+
+  testWidgets('lists Jorey and saves a pasted Jorey profile', (tester) async {
+    AddConfigResult? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder:
+              (context) => TextButton(
+                onPressed:
+                    () async => result = await showAddConfigDialog(context),
+                child: const Text('open'),
+              ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CSQTT 2.1.9'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Jorey'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).decoration?.hintText,
+      'jorey://<base64url>',
+    );
+
+    final payload = base64Url
+        .encode(
+          utf8.encode(
+            jsonEncode({
+              'version': 1,
+              'wss': '192.0.2.1:4141',
+              'https': '192.0.2.1:4142',
+              'tlsName': 'example.test',
+              'seed': 'test-seed',
+              'caPem': 'example certificate',
+              'psk': List.filled(64, 'a').join(),
+            }),
+          ),
+        )
+        .replaceAll('=', '');
+    final link = 'jorey://$payload';
+    await tester.enterText(find.byType(TextField), link);
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    expect(result?.protocol, 'Jorey');
+    expect(result?.link, link);
   });
 
   for (final platform in [TargetPlatform.android, TargetPlatform.linux]) {
