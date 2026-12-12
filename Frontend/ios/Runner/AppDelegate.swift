@@ -23,11 +23,49 @@ import WebKit
     private var watchdogTimer: Timer?
     private var sessionExport: (directory: URL, result: FlutterResult)?
 
+    private var configLinkChannel: FlutterMethodChannel?
+    private var pendingConfigLink: String?
+    private var configLinkReady = false
+
+    func offerConfigLink(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "lalune", url.absoluteString.count <= 65536 else { return false }
+        let value = url.absoluteString
+        let payload = value.dropFirst("lalune://".count)
+        // Leave named app callbacks, e.g. OAuth URLs with a path/query, to existing handlers.
+        guard payload.range(of: "^[A-Za-z0-9_-]{8,}={0,2}$", options: .regularExpression) != nil else { return false }
+        if configLinkReady {
+            configLinkChannel?.invokeMethod("open", arguments: value)
+        } else {
+            pendingConfigLink = value
+        }
+        return true
+    }
+
+    override func application(_ app: UIApplication, open url: URL,
+                              options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        if offerConfigLink(url) { return true }
+        return super.application(app, open: url, options: options)
+    }
+
     /// Called by SceneDelegate once the real Flutter window exists.
     func attach(window: UIWindow) {
         self.window = window
         backend?.attach(window: window)
         guard let controller = window.rootViewController as? FlutterViewController else { return }
+        let links = FlutterMethodChannel(
+            name: "com.lalune/config-links", binaryMessenger: controller.binaryMessenger
+        )
+        configLinkChannel = links
+        configLinkReady = false
+        links.setMethodCallHandler { [weak self] call, result in
+            guard let self, call.method == "takeInitial" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            result(self.pendingConfigLink)
+            self.pendingConfigLink = nil
+            self.configLinkReady = true
+        }
         let channel = FlutterMethodChannel(
             name: "com.lalune/wb-chat-session", binaryMessenger: controller.binaryMessenger
         )

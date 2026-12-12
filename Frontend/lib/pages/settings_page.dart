@@ -9,6 +9,8 @@
 //   - При загрузке: если у выбранного конфига хеши непустые — берём их,
 //     иначе берём settings.vkHashes.
 
+import '../widgets/deploy_panel_dialog.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -1638,6 +1640,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        OutlinedButton.icon(
+          onPressed: () => showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => const DeployPanelDialog(),
+          ),
+          icon: const Icon(Icons.cloud_upload_outlined),
+          label: const Text('Деплой на сервер'),
+        ),
+
         if (_isDesktop) ...[
           _toggleRow('Режим SOCKS5 вместо TUN', _desktopSocks5Mode, (v) {
             setState(() => _desktopSocks5Mode = v);

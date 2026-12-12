@@ -1,0 +1,5 @@
+.dart_tool
+build
+__pycache__
+**/__pycache__
+*.sqlite3*

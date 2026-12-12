@@ -29,7 +29,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
             appDelegate.attach(window: window)
+            for context in connectionOptions.urlContexts {
+                _ = appDelegate.offerConfigLink(context.url)
+            }
         }
         NSLog("[LaLune] Flutter root view controller attached")
     }
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        guard let appDelegate = UIApplication.shared.delegate as? AppDelegate else { return }
+        for context in contexts {
+            _ = appDelegate.offerConfigLink(context.url)
+        }
+    }
+
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'dart:convert';
+
 import '../models/subscription.dart';
 
 class DetectedConfigInput {
@@ -19,7 +21,25 @@ class DetectedConfigInput {
 /// from a known scheme and from the optional caption used by LaLune backends
 /// (`csqttr:csqtt://…`, `CSQTT 2.5.1: csqtt://…`).
 DetectedConfigInput? detectConfigInput(String raw) {
-  final input = raw.trim();
+  var input = raw.trim();
+  if (input.toLowerCase().startsWith('lalune://')) {
+    if (input.length > 65536) return null;
+    final payload = input.substring('lalune://'.length);
+    if (!RegExp(r'^[A-Za-z0-9_-]+={0,2}$').hasMatch(payload)) return null;
+    try {
+      input =
+          utf8.decode(base64Url.decode(base64Url.normalize(payload))).trim();
+    } on FormatException {
+      return null;
+    }
+    if (input.contains(RegExp(r'[\r\n]')) ||
+        !RegExp(
+          r'^(rovs|csqttr|csqtt|tots|jorey|wdtt|mrtt)://',
+          caseSensitive: false,
+        ).hasMatch(input)) {
+      return null;
+    }
+  }
   if (input.isEmpty) return null;
 
   if (looksLikeSubscription(input)) {
@@ -33,6 +53,7 @@ DetectedConfigInput? detectConfigInput(String raw) {
   final lower = input.toLowerCase();
   const schemes = <String>[
     'rovs://',
+    'jorey://',
     'csqttr://',
     'csqtt://',
     'tots://',
@@ -89,6 +110,8 @@ DetectedConfigInput? detectConfigInput(String raw) {
     default:
       if (scheme == 'rovs://') {
         protocol = 'RoVS';
+      } else if (scheme == 'jorey://') {
+        protocol = 'Jorey';
       } else if (scheme == 'csqttr://') {
         protocol = 'CSQTTR';
       } else if (scheme == 'tots://' || scheme == r'tots\://') {
@@ -101,10 +124,15 @@ DetectedConfigInput? detectConfigInput(String raw) {
         // A plain connect?... link is the legacy 2.1.9 format. Opaque csqtt
         // payloads are handled by the 2.5.1 parser/core in the backends.
         final afterScheme = uri.substring('csqtt://'.length);
-        protocol = afterScheme.toLowerCase().startsWith('connect?')
-            ? 'CSQTT 2.1.9'
-            : 'CSQTT 2.5.1';
+        protocol =
+            afterScheme.toLowerCase().startsWith('connect?')
+                ? 'CSQTT 2.1.9'
+                : 'CSQTT 2.5.1';
       }
+  }
+
+  if (scheme == 'jorey://' && !validJoreyConfig(uri.substring(scheme.length))) {
+    return null;
   }
 
   final payload = switch (scheme) {
@@ -117,4 +145,21 @@ DetectedConfigInput? detectConfigInput(String raw) {
     payload: payload,
     isSubscription: false,
   );
+}
+
+bool validJoreyConfig(String payload) {
+  try {
+    final config = jsonDecode(
+      utf8.decode(base64Url.decode(base64Url.normalize(payload))),
+    );
+    return config is Map<String, dynamic> &&
+        config['version'] == 1 &&
+        ['wss', 'https', 'tlsName', 'seed', 'caPem'].every(
+          (key) => config[key] is String && (config[key] as String).isNotEmpty,
+        ) &&
+        config['psk'] is String &&
+        RegExp(r'^[A-Fa-f0-9]{64}$').hasMatch(config['psk'] as String);
+  } on FormatException {
+    return false;
+  }
 }

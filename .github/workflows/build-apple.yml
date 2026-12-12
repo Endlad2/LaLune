@@ -562,6 +562,8 @@ jobs:
         run: |
           set -euo pipefail
           APP="Frontend/build/macos/Build/Products/Release/lalune.app"
+          cargo build --locked --release --manifest-path Core/DeployManager/Cargo.toml --target-dir dist-macos/deploy-manager
+          cp dist-macos/deploy-manager/release/lalune-deploy-manager "$APP/Contents/Resources/lalune-deploy-manager"
           cp dist-macos/lalune-backend "$APP/Contents/Resources/lalune-backend"
           cp dist-macos/lalune-wb-chat-login "$APP/Contents/Resources/lalune-wb-chat-login"
           chmod +x "$APP/Contents/Resources/lalune-backend" "$APP/Contents/Resources/lalune-wb-chat-login"

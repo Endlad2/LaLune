@@ -5,7 +5,28 @@ import FlutterMacOS
 // с правами администратора (нужны для utun и маршрутов) и останавливает его при выходе.
 // Без Mac не проверялось — см. Backend/README.md.
 @main
-class AppDelegate: FlutterAppDelegate {
+class AppDelegate: FlutterAppDelegate, FlutterAppLifecycleDelegate {
+  private var links: FlutterMethodChannel?
+  private var configLinkReady = false
+  private var pendingConfigLink: String?
+
+  override init() {
+    super.init()
+    addApplicationLifecycleDelegate(self)
+  }
+
+  func handleOpenURLs(_ urls: [URL]) -> Bool {
+    let matching = urls.filter { $0.scheme?.lowercased() == "lalune" }
+    for url in matching {
+      if configLinkReady {
+        links?.invokeMethod("open", arguments: url.absoluteString)
+      } else {
+        pendingConfigLink = url.absoluteString
+      }
+    }
+    return !matching.isEmpty
+  }
+
   private let apiURL = URL(string: "http://127.0.0.1:1062")!
 
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -18,6 +39,19 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
+    if let controller = mainFlutterWindow?.contentViewController as? FlutterViewController {
+      let channel = FlutterMethodChannel(name: "com.lalune/config-links", binaryMessenger: controller.engine.binaryMessenger)
+      links = channel
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard let self, call.method == "takeInitial" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        result(self.pendingConfigLink)
+        self.pendingConfigLink = nil
+        self.configLinkReady = true
+      }
+    }
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       self?.ensureBackend()
     }

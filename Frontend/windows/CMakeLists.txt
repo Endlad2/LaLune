@@ -106,3 +106,15 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# Keep the SSH helper next to the Flutter executable in desktop bundles.
+find_program(LALUNE_CARGO cargo REQUIRED)
+set(DEPLOY_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/../../Core/DeployManager/Cargo.toml")
+set(DEPLOY_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/deploy-manager")
+set(DEPLOY_PROGRAM "${DEPLOY_TARGET_DIR}/release/lalune-deploy-manager${CMAKE_EXECUTABLE_SUFFIX}")
+add_custom_target(lalune_deploy_manager
+  COMMAND "${LALUNE_CARGO}" build --locked --release --manifest-path "${DEPLOY_MANIFEST}" --target-dir "${DEPLOY_TARGET_DIR}"
+  BYPRODUCTS "${DEPLOY_PROGRAM}"
+  VERBATIM)
+add_dependencies(${BINARY_NAME} lalune_deploy_manager)
+install(PROGRAMS "${DEPLOY_PROGRAM}" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)

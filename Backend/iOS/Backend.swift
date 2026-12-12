@@ -670,6 +670,18 @@ public final class Backend {
 
     private func parseLink(_ link: String, protocol protocolName: String = "CSQTT") -> [String: Any] {
         let lower = link.lowercased()
+        if lower.hasPrefix("jorey://") {
+            let encoded = String(link.dropFirst("jorey://".count))
+                .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            let padding = (4 - encoded.count % 4) % 4
+            if encoded.count <= 32768,
+               let data = Data(base64Encoded: encoded + String(repeating: "=", count: padding)),
+               let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let host = config["wss"] as? String, config["version"] as? Int == 1 {
+                return ["protocol": "Jorey", "name": host, "peer": host]
+            }
+            return ["protocol": "Jorey", "name": "Jorey", "peer": ""]
+        }
         let canonicalProtocol = lower.hasPrefix("rovs://") || protocolName.uppercased() == "ROVS" ? "RoVS" : (lower.hasPrefix("csqttr://") ? "CSQTTR" : protocolName)
         var out: [String: Any] = [
             "protocol": canonicalProtocol, "peer": "", "password": "", "hashes": "", "name": ""

@@ -784,6 +784,18 @@ public final class Backend {
     /// The iOS core only understands plaintext `csqtt://`/`csqttr://` links.
     private func parseLinkForTunnel(_ link: String, protocol name: String?) -> [String: Any]? {
         let lower = link.lowercased()
+        if lower.hasPrefix("jorey://") {
+            let encoded = String(link.dropFirst("jorey://".count))
+                .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            let padding = (4 - encoded.count % 4) % 4
+            if encoded.count <= 32768,
+               let data = Data(base64Encoded: encoded + String(repeating: "=", count: padding)),
+               let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let host = config["wss"] as? String, config["version"] as? Int == 1 {
+                return ["protocol": "Jorey", "name": host, "peer": host]
+            }
+            return ["protocol": "Jorey", "name": "Jorey", "peer": ""]
+        }
         let isCsqttr = lower.hasPrefix("csqttr://connect?")
         guard isCsqttr || lower.hasPrefix("csqtt://connect?") else { return nil }
         let prefix = isCsqttr ? "csqttr://connect?" : "csqtt://connect?"

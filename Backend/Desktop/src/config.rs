@@ -189,6 +189,32 @@ pub fn parse_link_for_protocol(link: &str, protocol: &str) -> Result<ConfigItem>
     }
     let lower = link.to_ascii_lowercase();
 
+    if lower.starts_with("jorey://") {
+        use base64::{engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD}, Engine};
+        let payload = &link["jorey://".len()..];
+        if payload.len() > 32768 {
+            return Err(anyhow!("Jorey config too large"));
+        }
+        let bytes = URL_SAFE_NO_PAD.decode(payload).or_else(|_| URL_SAFE.decode(payload))
+            .map_err(|_| anyhow!("invalid Jorey encoding"))?;
+        let data: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow!("invalid Jorey config"))?;
+        let get = |key: &str| data[key].as_str().filter(|value| !value.is_empty());
+        let peer = get("wss").ok_or_else(|| anyhow!("missing Jorey endpoint"))?;
+        if data["version"].as_u64() != Some(1) ||
+            peer.parse::<std::net::SocketAddr>().is_err() ||
+            get("https").and_then(|value| value.parse::<std::net::SocketAddr>().ok()).is_none() ||
+            ["tlsName", "seed", "caPem"].iter().any(|key| get(*key).is_none()) ||
+            !get("psk").is_some_and(|value| value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(anyhow!("invalid Jorey config fields"));
+        }
+        return Ok(ConfigItem {
+            protocol: "Jorey".into(), peer: peer.into(), name: peer.into(),
+            raw_link: link.into(), ..ConfigItem::default()
+        });
+    }
+
     if lower.starts_with("rovs://") || (protocol.trim().eq_ignore_ascii_case("RoVS") && lower.starts_with("csqtt://")) {
         let canonical = if lower.starts_with("rovs://") {
             format!("csqtt://{}", &link["rovs://".len()..])

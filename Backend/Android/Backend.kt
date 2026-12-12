@@ -1382,7 +1382,7 @@ class Backend(private val context: Context) {
             .replaceFirst("tots\\://", "tots://", ignoreCase = true)
             .replaceFirst("mrtt\\://", "mrtt://", ignoreCase = true)
             .replaceFirst("mrttsub\\://", "mrttsub://", ignoreCase = true)
-        val schemes = listOf("rovs://", "csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
+        val schemes = listOf("rovs://", "jorey://", "csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
         val match = schemes.mapNotNull { scheme ->
             val index = trimmed.indexOf(scheme, ignoreCase = true)
             if (index >= 0) index to scheme else null
@@ -1408,6 +1408,7 @@ class Backend(private val context: Context) {
         val isOpaqueCsqtt = normalizedScheme == "csqtt://" &&
             !uri.substringAfter("://").startsWith("connect?", ignoreCase = true)
         val effectiveProtocol = explicitProtocol ?: when {
+            normalizedScheme == "jorey://" -> "Jorey"
             normalizedScheme == "rovs://" -> CoreManager.PROTO_ROVS
             normalizedScheme == "csqttr://" -> CoreManager.PROTO_CSQTTR
             normalizedScheme == "tots://" -> PROTO_TOTS
@@ -1427,6 +1428,17 @@ class Backend(private val context: Context) {
     private fun parseLink(link: String, protocol: String = PROTO_CSQTT): JSONObject {
         val (normalizedLink, effectiveProtocol) = normalizeConfigLink(link, protocol)
         val lower = normalizedLink.trim().lowercase(Locale.ROOT)
+        if (lower.startsWith("jorey://")) {
+            val encoded = normalizedLink.substringAfter("://")
+            require(encoded.length in 1..32768) { "Invalid Jorey config size" }
+            val config = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), Charsets.UTF_8))
+            val peer = config.getString("wss")
+            require(config.getInt("version") == 1 && peer.isNotEmpty() &&
+                listOf("https", "seed", "tlsName", "caPem").all { config.getString(it).isNotEmpty() } &&
+                Regex("[a-fA-F0-9]{64}").matches(config.getString("psk"))) { "Invalid Jorey config" }
+            return JSONObject().put("protocol", "Jorey").put("peer", peer)
+                .put("name", peer).put("rawLink", normalizedLink)
+        }
         if (lower.startsWith("tots://")) {
             return parseTots(normalizedLink)
         }

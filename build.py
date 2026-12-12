@@ -464,6 +464,13 @@ def package_macos(app_dir: Path, backend_bin: Path) -> None:
     clean_dir(OUTPUT)
     resources = app_dir / "Contents" / "Resources"
     resources.mkdir(parents=True, exist_ok=True)
+    deploy_manifest = FRONTEND.parent / "Core" / "DeployManager" / "Cargo.toml"
+    deploy_output = deploy_manifest.parent / "target"
+    run(["cargo", "build", "--locked", "--release", "--manifest-path", str(deploy_manifest),
+         "--target-dir", str(deploy_output)], cwd=deploy_manifest.parent,
+        label="cargo build --release (DeployManager)")
+    shutil.copy2(deploy_output / "release" / "lalune-deploy-manager",
+                 resources / "lalune-deploy-manager")
     bundled = resources / "lalune-backend"
     shutil.copy2(backend_bin, bundled)
     bundled.chmod(0o755)

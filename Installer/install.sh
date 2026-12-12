@@ -97,7 +97,8 @@ install_desktop_entry() {
 Type=Application
 Name=LaLune
 Comment=LaLune VPN Client
-Exec=${exec_path}
+Exec="${exec_path}" %u
+MimeType=x-scheme-handler/lalune;
 Icon=${icon_path}
 Terminal=false
 Categories=Network;VPN;
@@ -108,6 +109,9 @@ EOF
     ln -sf "$exec_path" "$BIN_LINK"
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$APPLICATIONS_DIR" 2>/dev/null || true
+    fi
+    if command -v xdg-mime >/dev/null 2>&1; then
+        xdg-mime default lalune.desktop x-scheme-handler/lalune || true
     fi
 }
 

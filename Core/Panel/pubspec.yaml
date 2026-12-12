@@ -1,0 +1,11 @@
+name: lalune_panel
+description: LaLune configuration management panel
+publish_to: none
+environment:
+  sdk: ">=3.7.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+flutter:
+  uses-material-design: true

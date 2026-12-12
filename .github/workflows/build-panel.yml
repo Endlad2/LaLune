@@ -1,0 +1,36 @@
+name: Build LaLune Panel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Core/Panel/**'
+      - '.github/workflows/build-panel.yml'
+  pull_request:
+    paths:
+      - 'Core/Panel/**'
+      - '.github/workflows/build-panel.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  panel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run provisioning API tests
+        run: python3 -m unittest discover -s Core/Panel/server -p 'test_*.py'
+      - uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: Core/Panel
+          push: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+          tags: ghcr.io/endlad2/lalune-panel:main

@@ -17,6 +17,7 @@
 #include <cstring>
 #include <cwchar>
 #include <initializer_list>
+#include <filesystem>
 #include <string>
 
 #include "flutter_window.h"
@@ -25,6 +26,7 @@
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "advapi32.lib")
 
 // ============================================================
 //  Проверка админ-прав + ре-лонч с UAC
@@ -52,12 +54,11 @@ static bool RelaunchAsAdmin() {
   }
 
   std::wstring params = GetCommandLineW();
-  size_t firstSpace = params.find(L' ');
-  if (firstSpace != std::wstring::npos) {
-    params = params.substr(firstSpace + 1);
-  } else {
-    params.clear();
-  }
+  const size_t executable_end = !params.empty() && params.front() == L'"'
+      ? params.find(L'"', 1)
+      : params.find(L' ');
+  params = executable_end == std::wstring::npos ? L"" : params.substr(executable_end + 1);
+
 
   SHELLEXECUTEINFOW sei = { sizeof(sei) };
   sei.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -470,6 +471,28 @@ namespace {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t* command_line, _In_ int show_command) {
+  wchar_t executable[MAX_PATH];
+  const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+  const std::filesystem::path executable_path(std::wstring(executable, (length < MAX_PATH ? length : 0)));
+  if (!executable_path.empty()) {
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\lalune", 0, nullptr, 0,
+                        KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
+      constexpr wchar_t description[] = L"URL:LaLune";
+      constexpr wchar_t marker[] = L"";
+      RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(description), sizeof(description));
+      RegSetValueExW(key, L"URL Protocol", 0, REG_SZ, reinterpret_cast<const BYTE*>(marker), sizeof(marker));
+      RegCloseKey(key);
+    }
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\lalune\\shell\\open\\command", 0,
+                        nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
+      const auto command = L"\"" + executable_path.wstring() + L"\" \"%1\"";
+      RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                     static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+      RegCloseKey(key);
+    }
+  }
+
   // 1. Проверяем админ-права. Если нет — перезапускаемся с UAC и выходим.
   if (!IsRunningAsAdmin()) {
     if (RelaunchAsAdmin()) {
@@ -488,7 +511,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  flutter::DartProject project(L"data");
+  flutter::DartProject project((executable_path.parent_path() / L"data").wstring());
   std::vector<std::string> command_line_arguments = GetCommandLineArguments();
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 

@@ -95,6 +95,8 @@
 	</array>
 
 	<!-- URL-схема для OAuth ВК и deep links -->
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

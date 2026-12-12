@@ -21,8 +21,12 @@
 //   Тогда все API-запросы идут на IP роутера. Сверху показывается
 //   зелёный баннер. При отключении — возврат на 127.0.0.1.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api/api_client.dart';
@@ -33,19 +37,30 @@ import 'pages/info_page.dart';
 import 'pages/logs_page.dart';
 import 'pages/settings_page.dart';
 import 'state/configs_notifier.dart';
+import 'state/providers.dart';
 import 'state/update_provider.dart';
 import 'state/vpn_notifier.dart';
 import 'seasonal_effects.dart';
 import 'theme/app_theme.dart';
 import 'theme/assets.dart';
 import 'theme/seasonal_theme.dart';
+import 'utils/config_input.dart';
+import 'widgets/toast.dart';
 import 'widgets/tab_pager.dart';
 import 'widgets/max_binding_actions.dart';
 import 'widgets/router_banner.dart';
 import 'widgets/update_dialog.dart';
 
-Future<void> main() async {
+const _configLinkChannel = MethodChannel('com.lalune/config-links');
+final _startupConfigLinks = <String>[];
+
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  _startupConfigLinks.addAll(
+    arguments.where(
+      (argument) => argument.toLowerCase().startsWith('lalune://'),
+    ),
+  );
   startFrameMetrics();
   await ApiClient.initializeLocalPort();
   runApp(const ProviderScope(child: LaLuneApp()));
@@ -165,14 +180,117 @@ class RootShell extends ConsumerStatefulWidget {
 }
 
 class _RootShellState extends ConsumerState<RootShell> {
+  final _pendingLinks = <String>[];
+  final _linkHttpClient = http.Client();
+  late final _localLinkApi = ApiClient(httpClient: _linkHttpClient);
+  bool _importing = false;
+
   @override
   void initState() {
     super.initState();
+    _configLinkChannel.setMethodCallHandler((call) async {
+      final value = call.arguments;
+      if (call.method == 'open' && value is String) _queueLink(value);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(backendWatchdogProvider);
+      for (final link in _startupConfigLinks) {
+        _queueLink(link);
+      }
+      _startupConfigLinks.clear();
+      unawaited(_readInitialLink());
       _checkForUpdateOnStartup();
     });
+  }
+
+  Future<void> _readInitialLink() async {
+    try {
+      final link = await _configLinkChannel.invokeMethod<String>('takeInitial');
+      if (mounted && link != null) _queueLink(link);
+    } on MissingPluginException {
+      // Desktop runners can provide the URI as a command-line argument.
+    } on PlatformException {
+      if (mounted) {
+        Toast.show(
+          context,
+          'Не удалось прочитать ссылку импорта',
+          isError: true,
+        );
+      }
+    }
+  }
+
+  void _queueLink(String value) {
+    if (_pendingLinks.contains(value)) return;
+    if (_pendingLinks.length >= 16) return;
+    _pendingLinks.add(value);
+    unawaited(_importLinks());
+  }
+
+  Future<void> _importLinks() async {
+    if (_importing) return;
+    _importing = true;
+    try {
+      while (mounted && _pendingLinks.isNotEmpty) {
+        final link = _pendingLinks.removeAt(0);
+        final detected = detectConfigInput(link);
+        if (!link.toLowerCase().startsWith('lalune://') ||
+            detected == null ||
+            detected.isSubscription) {
+          Toast.show(context, 'Некорректная ссылка LaLune', isError: true);
+          continue;
+        }
+        var ready = false;
+        for (var attempt = 0; mounted && attempt < 12; attempt++) {
+          if (await _localLinkApi.ping()) {
+            ready = true;
+            break;
+          }
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+        if (!mounted) return;
+        var ok = false;
+        if (ready) {
+          try {
+            final configs = await _localLinkApi.getJsonList('/configs');
+            final stored = configs.any(
+              (item) =>
+                  item is Map &&
+                  item['rawLink'] == detected.payload &&
+                  item['protocol'] == detected.protocol,
+            );
+            if (!stored) {
+              await _localLinkApi.postJson('/configs', {
+                'link': detected.payload,
+                'protocol': detected.protocol,
+              });
+            }
+            ok = true;
+            if (mounted && ref.read(apiClientProvider).isLocalhost) {
+              await ref.read(configsProvider.notifier).reload();
+            }
+          } catch (_) {
+            // The profile is never sent to an active router on an import link.
+          }
+        }
+        if (!mounted) return;
+        Toast.show(
+          context,
+          ok ? 'Конфиг импортирован' : 'Не удалось импортировать конфиг',
+          isError: !ok,
+        );
+      }
+    } finally {
+      _importing = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _configLinkChannel.setMethodCallHandler(null);
+    _linkHttpClient.close();
+    super.dispose();
   }
 
   Future<void> _checkForUpdateOnStartup() async {
@@ -196,6 +314,7 @@ class _RootShellState extends ConsumerState<RootShell> {
     ref.listen<BackendStatus>(backendWatchdogProvider, (prev, next) {
       if (next == BackendStatus.alive) {
         ref.read(configsProvider.notifier).reloadIfNeeded();
+        unawaited(_importLinks());
       }
     });
 
@@ -215,14 +334,16 @@ class _RootShellState extends ConsumerState<RootShell> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: palette.background,
-                image: wallpaper == null
-                    ? null
-                    : DecorationImage(
-                        image: wallpaper,
-                        fit: BoxFit.cover,
-                        onError: (error, _) =>
-                            debugPrint('Theme background: $error'),
-                      ),
+                image:
+                    wallpaper == null
+                        ? null
+                        : DecorationImage(
+                          image: wallpaper,
+                          fit: BoxFit.cover,
+                          onError:
+                              (error, _) =>
+                                  debugPrint('Theme background: $error'),
+                        ),
               ),
               child: DecoratedBox(
                 decoration: BoxDecoration(

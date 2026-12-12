@@ -216,6 +216,21 @@ class MainActivity : FlutterActivity() {
     }
 
     private var methodChannel: MethodChannel? = null
+    private var configLinkChannel: MethodChannel? = null
+    private var configLinkReady = false
+    private var pendingConfigLink: String? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action != Intent.ACTION_VIEW || intent.data?.scheme != "lalune") return
+        val link = intent.dataString ?: return
+        if (configLinkReady) {
+            configLinkChannel?.invokeMethod("open", link)
+        } else {
+            pendingConfigLink = link
+        }
+    }
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var watchdogJob: Job? = null
 
@@ -233,6 +248,21 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        configLinkChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "com.lalune/config-links"
+        )
+        configLinkChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "takeInitial") {
+                val launchLink = intent?.takeIf {
+                    it.action == Intent.ACTION_VIEW && it.data?.scheme == "lalune"
+                }?.dataString
+                result.success(pendingConfigLink ?: launchLink)
+                pendingConfigLink = null
+                configLinkReady = true
+            } else {
+                result.notImplemented()
+            }
+        }
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
