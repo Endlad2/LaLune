@@ -73,6 +73,8 @@ class CoreManager(private val context: Context) {
             return result
         }
         const val PROTO_TOTS = "ToTS"
+        const val PROTO_JOREY = "Jorey"
+        const val JOREY_VERSION = "0.1.0"
 
         /** WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS). */
         const val PROTO_WDTT = "WDTToR"
@@ -163,6 +165,7 @@ class CoreManager(private val context: Context) {
                 else -> null
             }
             PROTO_TOTS.uppercase() -> "libtots.so"
+            PROTO_JOREY.uppercase() -> "libjorey.so"
             // Android пакует исполняемые файлы как .so в jniLibs: ядро
             // запускается из nativeLibraryDir через ProcessBuilder.
             PROTO_WDTT.uppercase() -> "libwdtt.so"
@@ -225,6 +228,9 @@ class CoreManager(private val context: Context) {
         val native = File(context.applicationInfo.nativeLibraryDir, name)
         val cached = File(coreDir, name)
         val cachedReady = cached.exists() && cached.length() > 1024
+        if (protocol.equals(PROTO_JOREY, ignoreCase = true)) {
+            return native.takeIf { it.isFile }?.absolutePath
+        }
         if (protocol.equals(PROTO_ROVS, ignoreCase = true)) {
             if (native.isFile) return native.absolutePath
             return if (cachedReady && readLatest(PROTO_ROVS) == ROVS_RELEASE) cached.absolutePath else null
@@ -289,9 +295,15 @@ class CoreManager(private val context: Context) {
     }
 
     fun readLatest(protocol: String = PROTO_CSQTT): String = try {
-        if (protocol.equals(PROTO_ROVS, ignoreCase = true) && getCoreName(protocol)?.let { File(context.applicationInfo.nativeLibraryDir, it).isFile } == true) ROVS_RELEASE else {
-        val f = latestFileFor(protocol)
-        if (f.exists()) f.readText().trim() else ""
+        if (protocol.equals(PROTO_JOREY, ignoreCase = true)) {
+            if (getCorePath(protocol) != null) JOREY_VERSION else ""
+        } else if (protocol.equals(PROTO_ROVS, ignoreCase = true) &&
+            getCoreName(protocol)?.let { File(context.applicationInfo.nativeLibraryDir, it).isFile } == true
+        ) {
+            ROVS_RELEASE
+        } else {
+            val f = latestFileFor(protocol)
+            if (f.exists()) f.readText().trim() else ""
         }
     } catch (_: Exception) { "" }
 
@@ -309,6 +321,7 @@ class CoreManager(private val context: Context) {
         if (protocol.equals(PROTO_ROVS, ignoreCase = true)) return ROVS_RELEASE
         if (protocol.equals(PROTO_CSQTT_219, ignoreCase = true)) return CSQTT_219_RELEASE
         if (protocol.equals(PROTO_TOTS, ignoreCase = true)) return "latest"
+        if (protocol.equals(PROTO_JOREY, ignoreCase = true)) return JOREY_VERSION
         if (protocol.equals(PROTO_WDTT, ignoreCase = true)) return "latest"
         if (protocol.equals(PROTO_MRTT, ignoreCase = true)) return "latest"
         val baseUrl = when {
@@ -348,6 +361,7 @@ class CoreManager(private val context: Context) {
             protocol.equals(PROTO_ROVS, ignoreCase = true) -> downloadRovs()
             protocol.equals(PROTO_CSQTTR, ignoreCase = true) -> downloadCsqttr()
             protocol.equals(PROTO_TOTS, ignoreCase = true) -> downloadTots()
+            protocol.equals(PROTO_JOREY, ignoreCase = true) -> getCorePath(protocol) != null
             protocol.equals(PROTO_WDTT, ignoreCase = true) -> downloadWdtt()
             protocol.equals(PROTO_MRTT, ignoreCase = true) -> downloadMrtt()
             else -> downloadCsqtt()
@@ -588,6 +602,7 @@ class CoreManager(private val context: Context) {
         args: List<String>? = null,
         mrttBinding: String = "",
         vkBootstrapToken: String? = null,
+        joreyLink: String? = null,
         onLog: (String) -> Unit,
     ): Boolean {
         val corePath = getCorePath(protocol) ?: run {
@@ -651,6 +666,16 @@ class CoreManager(private val context: Context) {
             pb.directory(coreDir)
 
             val proc = pb.start()
+            if (joreyLink != null) {
+                try {
+                    proc.outputStream.write((joreyLink.trim() + "\n").toByteArray())
+                    proc.outputStream.flush()
+                } catch (_: Exception) {
+                    proc.destroy()
+                    onLog("[CORE] Не удалось передать профиль Jorey")
+                    return false
+                }
+            }
             // Кадр авторизации ВК идёт по stdin, а не аргументом: аргументы
             // видны в /proc любому процессу, stdin принадлежит только ядру.
             // Ядро читает ровно одну строку и дальше получает хеши само.
@@ -682,7 +707,7 @@ class CoreManager(private val context: Context) {
                         onLog(safe)
                     }
                 } catch (_: Exception) {}
-                isRunning = false
+                if (coreProcess === proc) isRunning = false
                 onLog("[CORE] process exited")
             }.apply { isDaemon = true }.start()
 

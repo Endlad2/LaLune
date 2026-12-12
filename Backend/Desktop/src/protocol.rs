@@ -24,6 +24,7 @@ pub enum ProtocolKind {
     Wdtt,
     /// MRTT — Go-клиент: туннель через TURN-серверы звонков VK и MAX.
     Mrtt,
+    Jorey,
 }
 
 impl ProtocolKind {
@@ -36,6 +37,7 @@ impl ProtocolKind {
             // Сравнение идёт по upper-case строке: "WDTToR" → "WDTTOR".
             "WDTTOR" | "WDTTOR (WDTT)" | "WDTTO" | "WDTT" => Some(Self::Wdtt),
             "MRTT" | "MRTT (TURN VK/MAX)" => Some(Self::Mrtt),
+            "JOREY" => Some(Self::Jorey),
             _ => None,
         }
     }
@@ -56,6 +58,7 @@ impl ProtocolKind {
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR",
             Self::Mrtt => "MRTT",
+            Self::Jorey => "Jorey",
         }
     }
 
@@ -67,6 +70,7 @@ impl ProtocolKind {
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR (WDTT)",
             Self::Mrtt => "MRTT (TURN VK/MAX)",
+            Self::Jorey => "Jorey",
         }
     }
 
@@ -78,6 +82,7 @@ impl ProtocolKind {
             Self::Tots => "Endlad2/ToTS",
             Self::Wdtt => "Endlad2/wdtt-rslib",
             Self::Mrtt => "Endlad2/MRTT",
+            Self::Jorey => "Endlad2/Jorey",
         }
     }
 
@@ -89,6 +94,7 @@ impl ProtocolKind {
             Self::Tots => "ToTS: multi-provider transport (VK, Jazz, Ya Docs, Mail Docs, Cups).",
             Self::Wdtt => "WDTToR: WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
             Self::Mrtt => "MRTT: туннель через TURN-серверы звонков VK и MAX.",
+            Self::Jorey => "Jorey: TCP-туннель через TLS.",
         }
     }
 
@@ -100,6 +106,7 @@ impl ProtocolKind {
             Self::Tots => crate::core_manager::tots_asset_name(),
             Self::Wdtt => crate::core_manager::wdtt_asset_name(),
             Self::Mrtt => crate::core_manager::mrtt_asset_name(),
+            Self::Jorey => crate::core_manager::jorey_asset_name(),
         }
     }
 
@@ -111,6 +118,7 @@ impl ProtocolKind {
             Self::Tots => crate::core_manager::tots_local_filename(),
             Self::Wdtt => crate::core_manager::wdtt_local_filename(),
             Self::Mrtt => crate::core_manager::mrtt_local_filename(),
+            Self::Jorey => crate::core_manager::jorey_local_filename(),
         }
     }
 }
@@ -173,6 +181,14 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             "description": "Туннель через TURN-серверы звонков VK и MAX; личный MAX или серверная привязка.",
             "coreAsset": crate::core_manager::mrtt_asset_name(),
         }),
+        serde_json::json!({
+            "id": ProtocolKind::Jorey.id(),
+            "displayName": ProtocolKind::Jorey.display_name(),
+            "repo": ProtocolKind::Jorey.repo(),
+            "realtime": false,
+            "description": ProtocolKind::Jorey.description(),
+            "coreAsset": ProtocolKind::Jorey.core_asset(),
+        }),
     ]
 }
 
@@ -195,6 +211,7 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
             "ipRoutingMode", "ipRoutingIps",
         ],
         ProtocolKind::Rovs => vec!["rovsSettings"],
+        ProtocolKind::Jorey => vec!["ipRoutingMode", "ipRoutingIps"],
         ProtocolKind::Tots => vec![
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
@@ -236,6 +253,7 @@ pub fn build_args(
         ProtocolKind::Tots => build_tots_args(config, settings)?,
         ProtocolKind::Wdtt => build_wdtt_args(config, settings)?,
         ProtocolKind::Mrtt => build_mrtt_args(config, settings, listen_port, &crate::state::app_dir()?)?,
+        ProtocolKind::Jorey => Vec::new(),
     })
 }
 
@@ -1093,6 +1111,7 @@ pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
         ProtocolKind::Tots => "tots://<base64url-json>",
         ProtocolKind::Wdtt => "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2",
         ProtocolKind::Mrtt => "mrtt://<base64url>",
+        ProtocolKind::Jorey => "jorey://<base64url>",
     }
 }
 

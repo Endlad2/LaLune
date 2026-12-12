@@ -128,6 +128,84 @@ pub fn csqttr_local_filename() -> &'static str {
 //  ToTS: latest release archive
 // ============================================================
 
+pub const JOREY_CORE_VERSION: &str = "0.1.0";
+
+pub fn jorey_local_filename() -> &'static str {
+    if cfg!(target_os = "windows") { "lalune-jorey.exe" } else { "lalune-jorey" }
+}
+
+pub fn jorey_asset_name() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => "lalune-jorey-windows-x86_64.zip",
+        ("linux", "x86_64") => "lalune-jorey-linux-x86_64",
+        ("linux", "aarch64") => "lalune-jorey-linux-aarch64",
+        ("macos", "x86_64") => "lalune-jorey-macos-x86_64",
+        ("macos", "aarch64") => "lalune-jorey-macos-aarch64",
+        _ => "",
+    }
+}
+
+pub async fn download_jorey(dest: &Path, events: &EventBus) -> Result<()> {
+    let asset = jorey_asset_name();
+    anyhow::ensure!(!asset.is_empty(), "Jorey core is unavailable for this architecture");
+    let url = format!("https://github.com/Endlad2/LaLune/releases/latest/download/{asset}");
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .timeout(std::time::Duration::from_secs(90))
+        .build()?;
+    events.emit(Event::progress("core_download", 20));
+    let mut response = client.get(&url).send().await?.error_for_status()?;
+    const MAX_ASSET: usize = 32 * 1024 * 1024;
+    let mut binary = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(chunk.len() <= MAX_ASSET - binary.len(), "Jorey asset is too large");
+        binary.extend_from_slice(&chunk);
+    }
+    #[cfg(target_os = "windows")]
+    let binary = {
+        use std::io::Read as _;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(binary))?;
+        let mut read = |name| -> Result<Vec<u8>> {
+            let entry = archive.by_name(name)?;
+            anyhow::ensure!(entry.size() <= MAX_ASSET as u64, "Jorey archive entry is too large");
+            let mut contents = Vec::new();
+            entry.take(MAX_ASSET as u64 + 1).read_to_end(&mut contents)?;
+            anyhow::ensure!(contents.len() <= MAX_ASSET, "Jorey archive entry is too large");
+            anyhow::ensure!(contents.starts_with(b"MZ"), "invalid PE in Jorey archive");
+            Ok(contents)
+        };
+        let exe = read("lalune-jorey.exe")?;
+        let dll = dest.with_file_name("wintun.dll");
+        if !dll.is_file() {
+            install_jorey_file(&dll, &read("wintun.dll")?).await?;
+        }
+        exe
+    };
+    #[cfg(target_os = "linux")]
+    anyhow::ensure!(binary.starts_with(b"\x7fELF"), "invalid Jorey ELF executable");
+    #[cfg(target_os = "macos")]
+    anyhow::ensure!(binary.starts_with(&[0xcf, 0xfa, 0xed, 0xfe]), "invalid Jorey Mach-O executable");
+    install_jorey_file(dest, &binary).await?;
+    tokio::fs::write(dest.with_file_name("LATEST.Jorey"), JOREY_CORE_VERSION).await?;
+    events.emit(Event::progress("core_download", 100));
+    Ok(())
+}
+
+async fn install_jorey_file(dest: &Path, bytes: &[u8]) -> Result<()> {
+    let temporary = dest.with_file_name(format!(".jorey-{}.tmp", uuid::Uuid::new_v4()));
+    let result = async {
+        tokio::fs::write(&temporary, bytes).await?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            tokio::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755)).await?;
+        }
+        tokio::fs::rename(&temporary, dest).await
+    }.await;
+    if result.is_err() { let _ = tokio::fs::remove_file(&temporary).await; }
+    Ok(result?)
+}
+
 pub fn tots_asset_name() -> &'static str {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     { "tots-client-x86_64-pc-windows-msvc.zip" }
@@ -596,6 +674,7 @@ fn truncate(s: &str, max: usize) -> String {
 
 pub struct CoreProcess {
     pub child: Child,
+    pub graceful_stdin_close: bool,
     log_tasks: Vec<tokio::task::JoinHandle<()>>,
     #[cfg(target_os = "linux")]
     pub user: Option<crate::linux_core::CoreUser>,
@@ -787,8 +866,7 @@ impl CoreProcess {
 
                 while let Ok(Some(line)) = reader.next_line().await {
                     if let Some(f) = file.as_mut() {
-                        let _ = f.write_all(line.as_bytes()).await;
-                        let _ = f.write_all(b"\n").await;
+                        let _ = f.write_all(format!("{line}\n").as_bytes()).await;
                         let _ = f.flush().await;
                     }
                     events_out.emit(Event::log(format!("[CORE] {}", line)));
@@ -811,8 +889,7 @@ impl CoreProcess {
 
                 while let Ok(Some(line)) = reader.next_line().await {
                     if let Some(f) = file.as_mut() {
-                        let _ = f.write_all(line.as_bytes()).await;
-                        let _ = f.write_all(b"\n").await;
+                        let _ = f.write_all(format!("{line}\n").as_bytes()).await;
                         let _ = f.flush().await;
                     }
                     events_err.emit(Event::log(format!("[CORE] {}", line)));
@@ -820,11 +897,18 @@ impl CoreProcess {
             }));
         }
 
-        Ok(Self { child, log_tasks, #[cfg(target_os = "linux")] user })
+        Ok(Self { child, log_tasks, graceful_stdin_close: false, #[cfg(target_os = "linux")] user })
     }
 
     pub async fn kill(&mut self) -> Result<()> {
-        let result = self.child.kill().await;
+        let exited = if self.graceful_stdin_close {
+            drop(self.child.stdin.take());
+            tokio::time::timeout(std::time::Duration::from_secs(6), self.child.wait())
+                .await.is_ok_and(|result| result.is_ok())
+        } else {
+            false
+        };
+        let result = if exited { Ok(()) } else { self.child.kill().await };
         for task in self.log_tasks.drain(..) { task.abort(); let _ = task.await; }
         result?;
         Ok(())

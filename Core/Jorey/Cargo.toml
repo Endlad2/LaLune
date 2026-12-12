@@ -1,0 +1,24 @@
+[package]
+name = "lalune-jorey"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+jorey = { git = "https://github.com/Endlad2/Jorey.git", rev = "a5c7657bfa697123af73ae40983d349e6313e26c", default-features = false, features = ["ios-ffi"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util"] }
+tun2proxy = { version = "=0.8.6", default-features = false }
+
+tun = { version = "0.8.14", features = ["async"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tproxy-config = "7.0.9"
+
+[target.'cfg(target_os = "android")'.dependencies]
+nix = { version = "0.31", features = ["socket", "uio"] }
+
+[profile.release]
+strip = true

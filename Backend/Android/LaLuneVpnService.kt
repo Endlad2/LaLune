@@ -170,10 +170,10 @@ class LaLuneVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private var udpSocket: DatagramSocket? = null
-    private var totsTransport: ParcelFileDescriptor? = null
-    private var totsReader: Job? = null
+    private var packetTransport: ParcelFileDescriptor? = null
+    private var packetReader: Job? = null
     private var coreReady = false
-    private var totsRuntime: JSONObject? = null
+    private var packetRuntime: JSONObject? = null
     @Volatile private var isRunning = false
     @Volatile private var tunEstablished = false
     @Volatile private var tunnelGeneration = 0L
@@ -240,22 +240,22 @@ class LaLuneVpnService : VpnService() {
         flowJob?.cancel()
         flowJob = scope.launch {
             val runtimeFile = File(filesDir, "la-lune/tots_runtime.json")
-            totsRuntime = try {
+            packetRuntime = try {
                 if (runtimeFile.exists()) JSONObject(runtimeFile.readText()) else null
             } catch (e: Exception) {
-                Log.e(TAG, "invalid ToTS runtime: ${e.message}")
-                notifyLog(this@LaLuneVpnService, "[VPN] invalid ToTS runtime: ${e.message.orEmpty()}")
+                Log.e(TAG, "invalid packet core runtime")
+                notifyLog(this@LaLuneVpnService, "[VPN] invalid packet core runtime")
                 null
             }
-            if (totsRuntime != null) {
+            if (packetRuntime != null) {
                 val started = tunnelMutex.withLock {
                     if (!isRunning) return@withLock false
-                    startTotsCoreLocked(totsRuntime!!).also { coreReady = it }
+                    startPacketCoreLocked(packetRuntime!!).also { coreReady = it }
                 }
                 if (started) {
                     tunnelUpdates.trySend(Unit)
                 } else if (isRunning) {
-                    publishState("error", false, "Не удалось запустить ToTS")
+                    publishState("error", false, "Не удалось запустить $snapshotProtocol")
                     withContext(Dispatchers.Main) { stopFlow() }
                 }
             } else {
@@ -433,8 +433,8 @@ class LaLuneVpnService : VpnService() {
         }
 
         if (!establishTunLocked(routing)) {
-            if (isRunning && totsRuntime != null && !snapshotConnected) {
-                publishState("error", false, "Не удалось создать TUN для ToTS")
+            if (isRunning && packetRuntime != null && !snapshotConnected) {
+                publishState("error", false, "Не удалось создать TUN для $snapshotProtocol")
                 scope.launch(Dispatchers.Main) { stopFlow() }
                 return@withLock true
             }
@@ -455,25 +455,31 @@ class LaLuneVpnService : VpnService() {
 
         teardownTunnelOnlyLocked("before establish")
         return try {
-            val runtime = totsRuntime
-            val isTots = runtime != null
-            val tunIP = if (isTots) runtime!!.optString("virtualIp", DEFAULT_TUN_IP) else detectedTunIP ?: DEFAULT_TUN_IP
-            val transport = if (isTots) checkNotNull(totsTransport) else null
+            val runtime = packetRuntime
+            val usesPacketCore = runtime != null
+            val isJorey = snapshotProtocol.equals(CoreManager.PROTO_JOREY, ignoreCase = true)
+            val tunIP = if (usesPacketCore) runtime!!.optString("virtualIp", DEFAULT_TUN_IP) else detectedTunIP ?: DEFAULT_TUN_IP
+            val transport = if (usesPacketCore) checkNotNull(packetTransport) else null
             val isRovs = snapshotProtocol.equals(CoreManager.PROTO_ROVS, ignoreCase = true)
             val tunMtu = when {
-                isTots -> runtime!!.optInt("mtu", MTU).coerceIn(576, 1400)
+                usesPacketCore -> runtime!!.optInt("mtu", MTU).coerceIn(576, 1400)
                 isRovs -> minOf(MTU, ROVS_MTU)
                 else -> MTU
             }
             if (isRovs) notifyLog(this, "[VPN] RoVS TUN MTU=$tunMtu")
-            val dnsList = (detectedDNS ?: "$DEFAULT_DNS_1,$DEFAULT_DNS_2")
-                .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            val dnsList = if (isJorey) listOf("1.1.1.1") else {
+                (detectedDNS ?: "$DEFAULT_DNS_1,$DEFAULT_DNS_2")
+                    .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            }
 
             val builder = Builder()
-                .setSession(if (isTots) "LaLune · ToTS" else "LaLune")
+                .setSession(if (usesPacketCore) "LaLune · $snapshotProtocol" else "LaLune")
                 .setMtu(tunMtu)
                 .addAddress(tunIP, 32)
 
+            if (isJorey) {
+                builder.addAddress("fd00:6a6f:7265:79::2", 128)
+            }
             val configuredIps = routing.optString("ipRoutingIps", "")
                 .lines()
                 .map { it.trim() }
@@ -495,6 +501,7 @@ class LaLuneVpnService : VpnService() {
                 }
             } else {
                 builder.addRoute(InetAddress.getByName("0.0.0.0"), 0)
+                if (isJorey) builder.addRoute("::", 0)
                 configuredIps.forEach { entry ->
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -512,17 +519,17 @@ class LaLuneVpnService : VpnService() {
             val appArray = routing.optJSONArray("androidVpnApps") ?: JSONArray()
             val selectedPackages = (0 until appArray.length())
                 .mapNotNull { appArray.optString(it).takeIf { name -> name.isNotBlank() } }
-                .filter { !isTots || it != packageName }
+                .filter { !usesPacketCore || it != packageName }
                 .distinct()
             if (appMode == "whitelist") {
                 // With an allow-list Android cannot simultaneously add the VPN
                 // host to the disallow-list. Therefore at least one *other* app
                 // must be allowed for ToTS; otherwise an empty allow-list means
-                // "all apps" and the native ToTS transport would recurse into
+                // "all apps" and the native transport would recurse into
                 // its own TUN.
-                if (isTots && selectedPackages.isEmpty()) {
+                if (usesPacketCore && selectedPackages.isEmpty()) {
                     Log.e(TAG, "ToTS app whitelist is empty after excluding the LaLune package")
-                    notifyLog(this@LaLuneVpnService, "[VPN] ToTS: выберите хотя бы одно приложение для whitelist")
+                    notifyLog(this@LaLuneVpnService, "[VPN] $snapshotProtocol: выберите хотя бы одно приложение для whitelist")
                     return false
                 }
                 var allowedCount = 0
@@ -534,9 +541,9 @@ class LaLuneVpnService : VpnService() {
                         Log.w(TAG, "Cannot allow app '$packageName': ${e.message}")
                     }
                 }
-                if (isTots && allowedCount == 0) {
+                if (usesPacketCore && allowedCount == 0) {
                     Log.e(TAG, "ToTS app whitelist has no valid applications")
-                    notifyLog(this@LaLuneVpnService, "[VPN] ToTS: whitelist не содержит доступных приложений")
+                    notifyLog(this@LaLuneVpnService, "[VPN] $snapshotProtocol: whitelist не содержит доступных приложений")
                     return false
                 }
             } else {
@@ -580,7 +587,7 @@ class LaLuneVpnService : VpnService() {
                 bridgeJobs += scope.launch {
                     readTun(iface, generation) { buf, size -> writePacket(transport, buf, size) }
                 }
-                notifyLog(this, "[VPN] ToTS TUN connected; IP=$tunIP MTU=$tunMtu")
+                notifyLog(this, "[VPN] $snapshotProtocol TUN connected; IP=$tunIP MTU=$tunMtu")
                 return true
             }
 
@@ -631,7 +638,9 @@ class LaLuneVpnService : VpnService() {
     /** Keep a packet-oriented endpoint alive across VpnService TUN generations.
      * The ToTS runner uses read/write and epoll on the supplied descriptor;
      * passing the real TUN would let its process keep the interface open. */
-    private suspend fun startTotsCoreLocked(runtime: JSONObject): Boolean {
+    private suspend fun startPacketCoreLocked(runtime: JSONObject): Boolean {
+        val joreyLink = runtime.optString("joreyLink").takeIf { it.isNotEmpty() }
+        val protocol = if (joreyLink != null) CoreManager.PROTO_JOREY else CoreManager.PROTO_TOTS
         val localFd = FileDescriptor()
         val coreFd = FileDescriptor()
         var ok = false
@@ -639,18 +648,19 @@ class LaLuneVpnService : VpnService() {
             Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or OsConstants.SOCK_CLOEXEC, 0, localFd, coreFd)
             Os.fcntlInt(localFd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
             val transport = ParcelFileDescriptor.dup(localFd)
-            totsTransport = transport
-            val fdSocketName = "lalune-tots-${UUID.randomUUID().toString().replace("-", "")}"
+            packetTransport = transport
+            val fdSocketName = "lalune-${UUID.randomUUID().toString().replace("-", "")}"
             val coreTunReady = CompletableDeferred<Boolean>()
             LocalServerSocket(fdSocketName).use { server ->
                 val jsonArgs = runtime.optJSONArray("args") ?: JSONArray()
                 val args = MutableList(jsonArgs.length()) { jsonArgs.optString(it) }
-                args += listOf("--tun-fd-socket", fdSocketName)
-                if (!coreManager.startCore(CoreManager.PROTO_TOTS, args = args, onLog = { line ->
+                args += if (joreyLink == null) listOf("--tun-fd-socket", fdSocketName) else listOf(fdSocketName)
+                if (!coreManager.startCore(protocol, args = args, joreyLink = joreyLink, onLog = { line ->
                         Log.i(TAG, line)
                         notifyLog(this, line, core = true)
                         when {
-                            line.contains("ToTS Android TUN connected") -> coreTunReady.complete(true)
+                            line.contains("ToTS Android TUN connected") ||
+                                line.startsWith("JOREY_TUN_READY ") -> coreTunReady.complete(true)
                             line.contains("ToTS status") -> {
                                 val fields = totsWorkersPattern.findAll(line)
                                     .associate { it.groupValues[1] to it.groupValues[2].toInt() }
@@ -662,45 +672,49 @@ class LaLuneVpnService : VpnService() {
                                 )
                                 snapshotActiveSessions = snapshotTotsWorkers.active
                             }
-                            line.contains("[CORE] process exited") || line.contains("Error:") ->
-                                coreTunReady.complete(false)
+                            line.contains("[CORE] process exited") -> {
+                                if (!coreTunReady.complete(false) && joreyLink != null && isRunning) {
+                                    scope.launch(Dispatchers.Main) { stopFlow() }
+                                }
+                            }
+                            line.startsWith("Error:") -> coreTunReady.complete(false)
                         }
                     })) return false
                 val handoff = scope.async {
                     server.accept().use { socket ->
                         if (socket.peerCredentials.uid != android.os.Process.myUid()) {
-                            throw IOException("unexpected ToTS socket peer")
+                            throw IOException("unexpected packet core socket peer")
                         }
                         socket.setFileDescriptorsForSend(arrayOf(coreFd))
                         socket.outputStream.write(1)
                     }
                 }
                 try {
-                    if (withTimeoutOrNull(15_000) { handoff.await() } == null) {
-                        throw IOException("ToTS did not request the packet descriptor")
+                    if (withTimeoutOrNull(if (joreyLink == null) 15_000L else 25_000L) { handoff.await() } == null) {
+                        throw IOException("$protocol did not request the packet descriptor")
                     }
                 } finally {
                     handoff.cancel()
                 }
             }
             if (withTimeoutOrNull(15_000) { coreTunReady.await() } != true) {
-                throw IOException("ToTS did not confirm packet transport readiness")
+                throw IOException("$protocol did not confirm packet transport readiness")
             }
-            totsReader = scope.launch { readFromTots(transport) }
+            packetReader = scope.launch { readFromPacketCore(transport) }
             ok = true
             return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "ToTS packet transport startup failed", e)
-            notifyLog(this, "[VPN] ToTS packet transport startup failed: ${e.message.orEmpty()}")
+            Log.e(TAG, "$protocol packet transport startup failed", e)
+            notifyLog(this, "[VPN] $protocol packet transport startup failed: ${e.message.orEmpty()}")
             return false
         } finally {
             if (localFd.valid()) runCatching { Os.close(localFd) }
             if (coreFd.valid()) runCatching { Os.close(coreFd) }
             if (!ok) {
                 coreManager.stopCore()
-                closeTotsTransportLocked()
+                closePacketTransportLocked()
             }
         }
     }
@@ -719,7 +733,7 @@ class LaLuneVpnService : VpnService() {
                     if (!tunnelActive(generation) || snapshotConfigId != configId) {
                         throw IOException("tunnel detached")
                     }
-                    val transport = totsTransport
+                    val transport = packetTransport
                     if (transport != null) {
                         if (!writePacket(transport, packet, packet.size)) throw IOException("transport busy")
                     } else {
@@ -781,7 +795,7 @@ class LaLuneVpnService : VpnService() {
         }
     }
 
-    private suspend fun readFromTots(transport: ParcelFileDescriptor) {
+    private suspend fun readFromPacketCore(transport: ParcelFileDescriptor) {
         val fd = transport.fileDescriptor
         val poll = pollRead(fd)
         val buf = ByteArray(65535)
@@ -836,11 +850,11 @@ class LaLuneVpnService : VpnService() {
         vpnInterface = null
     }
 
-    private fun closeTotsTransportLocked() {
-        totsReader?.cancel()
-        totsReader = null
-        runCatching { totsTransport?.close() }
-        totsTransport = null
+    private fun closePacketTransportLocked() {
+        packetReader?.cancel()
+        packetReader = null
+        runCatching { packetTransport?.close() }
+        packetTransport = null
     }
 
     override fun onRevoke() {
@@ -867,12 +881,12 @@ class LaLuneVpnService : VpnService() {
 
     private fun releaseSessionLocked() {
         teardownTunnelOnlyLocked("service stop")
-        if (totsRuntime != null) {
+        if (packetRuntime != null) {
             coreManager.stopCore()
             runCatching { File(filesDir, "la-lune/tots_runtime.json").delete() }
         }
-        closeTotsTransportLocked()
-        totsRuntime = null
+        closePacketTransportLocked()
+        packetRuntime = null
         coreReady = false
         snapshotTunnelSleeping = false
         snapshotActiveSessions = 0

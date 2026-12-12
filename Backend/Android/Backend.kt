@@ -793,6 +793,14 @@ class Backend(private val context: Context) {
             put("description", "Tunnel over VK/MAX call TURN servers")
             put("coreAsset", coreManager?.getCoreName(PROTO_MRTT) ?: "")
         })
+        put(JSONObject().apply {
+            put("id", CoreManager.PROTO_JOREY)
+            put("displayName", "Jorey")
+            put("repo", "Endlad2/Jorey")
+            put("realtime", false)
+            put("description", "TCP-туннель через TLS")
+            put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_JOREY) ?: "")
+        })
     }
 
     private fun routeCore(method: String, rest: String): Pair<Int, String> {
@@ -1997,8 +2005,26 @@ class Backend(private val context: Context) {
         val cm = coreManager ?: return 500 to jsonErr("coreManager not ready")
 
         if (cm.getCorePath(protocol) == null) {
+            if (protocol.equals(CoreManager.PROTO_JOREY, ignoreCase = true)) {
+                return 500 to jsonErr("Ядро Jorey входит в APK LaLune. Установите сборку с поддержкой Jorey.")
+            }
             addLog("[VPN] $protocol core not installed, downloading...")
             if (!cm.downloadCore(protocol)) return 500 to jsonErr("core download failed")
+        }
+
+        if (protocol.equals(CoreManager.PROTO_JOREY, ignoreCase = true)) {
+            val raw = sel.optString("rawLink").trim()
+            if (raw.isEmpty()) return 400 to jsonErr("no Jorey profile link")
+            val runtime = JSONObject()
+                .put("joreyLink", raw)
+                .put("virtualIp", "10.0.0.33")
+                .put("mtu", 1400)
+            try { totsRuntimeFile.writeText(runtime.toString()) }
+            catch (_: Exception) { return 500 to jsonErr("cannot prepare Jorey runtime") }
+            return beginVpnService(
+                selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null,
+                protocolOverride = CoreManager.PROTO_JOREY,
+            )
         }
 
         if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {

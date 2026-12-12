@@ -87,6 +87,7 @@ android {
             keepDebugSymbols += setOf(
                 "**/libcsqtt-link.so",
                 "**/libtots.so",
+                "**/libjorey.so",
             )
         }
         resources {

@@ -2,7 +2,7 @@
 
 <img src="https://count.owenewans.org/Endlad2/LaLune?theme=moebooru&notitle" alt="count" />
 
-Кроссплатформенный VPN-клиент для протоколов **CSQTT**, **ToTS** и **MRTT**. Единый Flutter UI,
+Кроссплатформенный VPN-клиент для протоколов **CSQTT**, **ToTS**, **MRTT** и **Jorey**. Единый Flutter UI,
 платформенные бэкенды на Rust / Kotlin / Swift, поддержка десктопа,
 мобильных устройств и роутеров OpenWRT / KeeneticOS.
 
@@ -358,6 +358,18 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 
 - **LaLune** — [@Endlad7373](https://github.com/Endlad2) & **LaLune Team**
 - **CSQTT** — [@amurcanov](https://github.com/amurcanov)
+
+## Jorey
+
+LaLune принимает `jorey://` из отдельного конфига и из подписки LaLuneSUB.
+На Windows, Linux и macOS ядро `lalune-jorey` скачивается из релиза LaLune при
+первом подключении. На Android оно входит в APK. Приложение проверяет
+соединение с сервером Jorey до запуска TUN. На настольных системах ядро
+исключает оба адреса транспорта Jorey из маршрутов TUN.
+
+Jorey передаёт TCP, а запросы DNS идут через тот же туннель по TCP.
+iOS и OpenWRT поддерживают другие способы подключения, поэтому профили Jorey
+для этих платформ можно использовать во внешнем клиенте.
 
 ## MRTT
 

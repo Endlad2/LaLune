@@ -804,7 +804,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             ProtocolKind::Rovs => None,
             // WDTToR и ToTS создают интерфейс сами и качаются как отдельные
             // ядра, поэтому рядом с исполняемым файлом их не ищем.
-            ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt => None,
+            ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt | ProtocolKind::Jorey => None,
         };
         filename
             .and_then(|name| std::env::current_exe().ok()?.parent().map(|p| p.join(name)))
@@ -855,7 +855,10 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     };
     let needs_rovs_update = kind == ProtocolKind::Rovs &&
         tokio::fs::read_to_string(state.app_dir.join("LATEST.RoVS")).await.unwrap_or_default().trim() != core_manager::ROVS_RELEASE;
-    if !core_path.is_file() || needs_tots_update || needs_mrtt_update || needs_rovs_update {
+    let needs_jorey_update = kind == ProtocolKind::Jorey
+        && tokio::fs::read_to_string(latest_file_for(state, "Jorey")).await.unwrap_or_default().trim()
+            != core_manager::JOREY_CORE_VERSION;
+    if !core_path.is_file() || needs_tots_update || needs_mrtt_update || needs_rovs_update || needs_jorey_update {
         state.log(format!("[VPN] downloading {} core", kind.id()));
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
@@ -919,6 +922,12 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             ProtocolKind::Wdtt => {
                 if let Err(e) = core_manager::download_wdtt(&client, &core_path, &state.events).await {
                     return err(500, format!("download WDTToR failed: {}", e));
+                }
+            }
+            ProtocolKind::Jorey => {
+                if let Err(error) = core_manager::download_jorey(&core_path, &state.events).await {
+                    state.vpn.set_phase("error", "Не удалось скачать ядро Jorey");
+                    return err(500, format!("download Jorey failed: {error}"));
                 }
             }
             ProtocolKind::Mrtt => {
@@ -1095,7 +1104,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         return err(500, format!("cannot clear core log before start: {}", e));
     }
 
-    let args = match core_manager::build_args(&config, &settings, vpn::CORE_LISTEN_PORT) {
+    let mut args = match core_manager::build_args(&config, &settings, vpn::CORE_LISTEN_PORT) {
         Ok(args) => args,
         Err(e) => {
             let ids = std::mem::take(&mut auto_api_call_ids);
@@ -1103,6 +1112,9 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             return err(400, format!("cannot build {} arguments: {}", kind.id(), e));
         }
     };
+    if kind == ProtocolKind::Jorey {
+        args.extend(state.vpn.bypass_routes.lock().iter().cloned());
+    }
     // Arguments may contain passwords, VK hashes, tokens and profile URLs.
     state.log(format!("[VPN] core starting ({} arguments)", args.len()));
 
@@ -1211,7 +1223,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // Кадр авторизации ВК уходит по stdin, поэтому ему нужен канал.
     // Для ToTS stdin занят дескриптором TUN, но ToTS не поддерживает «Авто ВК»,
     // так что эти два случая не пересекаются.
-    let stdin = if vk_bootstrap.is_some() {
+    let stdin = if vk_bootstrap.is_some() || kind == ProtocolKind::Jorey {
         std::process::Stdio::piped()
     } else {
         stdin
@@ -1235,6 +1247,23 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             return err(500, format!("spawn failed: {}", e));
         }
     };
+    if kind == ProtocolKind::Jorey {
+        use tokio::io::AsyncWriteExt as _;
+        core.graceful_stdin_close = true;
+        let written = if let Some(input) = core.child.stdin.as_mut() {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                input.write_all(config.raw_link.as_bytes()).await?;
+                input.write_all(b"\n").await
+            }).await.is_ok_and(|result| result.is_ok())
+        } else {
+            false
+        };
+        if !written {
+            let _ = core.kill().await;
+            return err(500, "Не удалось передать профиль ядру Jorey");
+        }
+    }
+
     // Передаём кадр сразу после старта: ядро читает ровно одну строку.
     // Если запись не удалась, ядро останется без авторизации и молча не
     // получит хеши — лучше сказать это прямо и остановить запуск.
@@ -1313,6 +1342,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         let mut tots_ready = false;
         // WDTToR signals readiness through a __WDTT_EVENT__|READY| line.
         let mut wdtt_ready = false;
+        let mut jorey_tun = None;
         let mut core_exited_before_ready = false;
 
         while tokio::time::Instant::now() < deadline && !tun_started {
@@ -1344,6 +1374,11 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                                     wdtt_ready = true;
                                 }
                                 update_wdtt_metrics_from_line(&state2, line);
+                            }
+                            if kind_for_watchdog == ProtocolKind::Jorey {
+                                if let Some(name) = line.strip_prefix("JOREY_TUN_READY ") {
+                                    jorey_tun = Some(name.to_string());
+                                }
                             }
                             if let Some((ip, dns)) = vpn::parse_tunconf(line) {
                                 tun_ip = Some(ip);
@@ -1416,6 +1451,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                 // WDTToR поднимает WireGuard и TUN сам; готовность приходит
                 // событием READY от ядра либо первым активным воркером.
                 ProtocolKind::Wdtt => wdtt_ready || consecutive_active_ticks >= 3,
+                ProtocolKind::Jorey => jorey_tun.is_some(),
                 // MRTT работает в packet-режиме: LaLune сама поднимает TUN,
                 // готовность — первые активные потоки.
                 ProtocolKind::Mrtt => consecutive_active_ticks >= 3,
@@ -1433,7 +1469,10 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                         return;
                     }
                 }
-                if matches!(kind_for_watchdog, ProtocolKind::Tots | ProtocolKind::Wdtt) {
+                if matches!(kind_for_watchdog, ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Jorey) {
+                    if let Some(name) = jorey_tun.take() {
+                        *state2.vpn.core_tun_name.lock() = name;
+                    }
                     state2.vpn.running.store(true, std::sync::atomic::Ordering::Release);
                     *state2.vpn.started_at.lock() = Some(std::time::Instant::now());
                     *state2.vpn.session_id.lock() = uuid::Uuid::new_v4().to_string();
@@ -1640,11 +1679,8 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             while !core_stopped(&state2)
                 && state2.vpn.running.load(std::sync::atomic::Ordering::Acquire)
             {
-                // ToTS owns the TUN process, so its periodic structured status
-                // lines are the source of byte counters and healthy worker count.
-                // Keep tailing after connect; the old watchdog stopped reading
-                // logs as soon as TUN became ready, leaving stats permanently 0.
-                if kind_for_watchdog == ProtocolKind::Tots {
+                // ToTS and Jorey own their TUN and report counters in the core log.
+                if matches!(kind_for_watchdog, ProtocolKind::Tots | ProtocolKind::Jorey) {
                     if let Ok(meta) = tokio::fs::metadata(&state2.logs_path).await {
                         if meta.len() < last_size {
                             last_size = 0;
@@ -1655,7 +1691,16 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                                 let new_part = &content[start..];
                                 let complete_len = new_part.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
                                 for line in new_part[..complete_len].lines() {
-                                    update_tots_metrics_from_line(&state2, line);
+                                    if kind_for_watchdog == ProtocolKind::Tots {
+                                        update_tots_metrics_from_line(&state2, line);
+                                    } else if let Some(data) = line.strip_prefix("JOREY_TRAFFIC ") {
+                                        if let Some((rx, tx)) = data.split_once(' ') {
+                                            if let (Ok(rx), Ok(tx)) = (rx.parse(), tx.parse()) {
+                                                state2.vpn.rx_bytes.store(rx, std::sync::atomic::Ordering::Relaxed);
+                                                state2.vpn.tx_bytes.store(tx, std::sync::atomic::Ordering::Relaxed);
+                                            }
+                                        }
+                                    }
                                 }
                                 if complete_len > 0 {
                                     last_size = start as u64 + complete_len as u64;
@@ -1686,7 +1731,9 @@ fn core_stopped(state: &AppState) -> bool {
 async fn finish_vpn(state: &Arc<AppState>) {
     state.vpn.stop_tun().await;
     #[cfg(target_os = "windows")]
-    vpn::cleanup_routes(&state.vpn, &state.events);
+    if !state.core.lock().as_ref().is_some_and(|core| core.graceful_stdin_close) {
+        vpn::cleanup_routes(&state.vpn, &state.events);
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     state.vpn.proxy_routes.lock().clear();
     crate::socks5::stop(state);
@@ -2008,6 +2055,7 @@ fn latest_file_for(state: &AppState, protocol: &str) -> std::path::PathBuf {
             ProtocolKind::Tots => "LATEST.ToTS",
             ProtocolKind::Wdtt => "LATEST.WDTToR",
             ProtocolKind::Mrtt => "LATEST.MRTT",
+            ProtocolKind::Jorey => "LATEST.Jorey",
         })
     }
 }
@@ -2049,6 +2097,7 @@ async fn core_latest_p(
             }
             ProtocolKind::Tots => Some(core_manager::TOTS_CORE_VERSION.to_string()),
             ProtocolKind::Wdtt => Some("latest".to_string()),
+            ProtocolKind::Jorey => Some(core_manager::JOREY_CORE_VERSION.to_string()),
             ProtocolKind::Mrtt => Some(
                 core_manager::fetch_latest_mrtt(&client, &state.events)
                     .await
@@ -2086,6 +2135,7 @@ async fn core_check_p(
                 .unwrap_or_default(),
             ProtocolKind::Tots => core_manager::TOTS_CORE_VERSION.to_string(),
             ProtocolKind::Wdtt => "latest".to_string(),
+            ProtocolKind::Jorey => core_manager::JOREY_CORE_VERSION.to_string(),
             ProtocolKind::Mrtt => core_manager::fetch_latest_mrtt(&client, &state.events)
                 .await
                 .unwrap_or_else(|| core_manager::MRTT_CORE_VERSION.to_string()),
@@ -2130,6 +2180,7 @@ async fn core_download_async_p(
                 ProtocolKind::Tots => state2.app_dir.join("LATEST.ToTS"),
                 ProtocolKind::Wdtt => state2.app_dir.join("LATEST.WDTToR"),
                 ProtocolKind::Mrtt => state2.app_dir.join("LATEST.MRTT"),
+                ProtocolKind::Jorey => state2.app_dir.join("LATEST.Jorey"),
             }
         };
 
@@ -2226,6 +2277,12 @@ async fn core_download_async_p(
                         state2.log(format!("[CORE] WDTToR download failed: {}", e));
                         state2.events.emit(Event::error(e.to_string()));
                     }
+                }
+            }
+            ProtocolKind::Jorey => {
+                if let Err(error) = core_manager::download_jorey(&dest, &state2.events).await {
+                    state2.log(format!("[CORE] Jorey download failed: {error}"));
+                    state2.events.emit(Event::error(error.to_string()));
                 }
             }
             ProtocolKind::Mrtt => {
@@ -2336,6 +2393,8 @@ async fn core_download_sync_p(
                 Err(e) => Err(e),
             }
         }
+        ProtocolKind::Jorey => core_manager::download_jorey(&dest, &state.events)
+            .await.map(|()| core_manager::JOREY_CORE_VERSION.to_string()),
         ProtocolKind::Mrtt => {
             match core_manager::download_mrtt(&client, &dest, &state.events).await {
                 Ok(_) => {

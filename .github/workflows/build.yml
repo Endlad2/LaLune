@@ -123,6 +123,69 @@ jobs:
           echo "build_ref=$BUILD_REF" >> "$GITHUB_OUTPUT"
           echo "All build jobs will use ref $BUILD_REF (version $VERSION)."
 
+  build-jorey-desktop:
+    name: Jorey (${{ matrix.target }})
+    needs: prepare-version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            asset: lalune-jorey-linux-x86_64
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: lalune-jorey-linux-aarch64
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            asset: lalune-jorey-windows-x86_64.zip
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            asset: lalune-jorey-macos-aarch64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: lalune-jorey-macos-x86_64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-version.outputs.build_ref }}
+          persist-credentials: false
+      - name: Build Jorey with the TUN bridge
+        shell: bash
+        run: |
+          rustup target add "${{ matrix.target }}"
+          cargo build --locked --release --manifest-path Core/Jorey/Cargo.toml --target "${{ matrix.target }}"
+      - name: Stage Unix core
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          install -m 755 "Core/Jorey/target/${{ matrix.target }}/release/lalune-jorey" "${{ matrix.asset }}"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --force --sign - "${{ matrix.asset }}"
+          fi
+      - name: Package Windows core and Wintun
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'jorey-wintun.zip'
+          Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') {
+            throw 'Wintun SHA-256 mismatch'
+          }
+          $driver = Join-Path $env:RUNNER_TEMP 'jorey-driver'
+          Expand-Archive $archive $driver
+          $stage = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'jorey-core')
+          Copy-Item 'Core/Jorey/target/${{ matrix.target }}/release/lalune-jorey.exe' $stage
+          Copy-Item "$driver/wintun/bin/amd64/wintun.dll" $stage
+          Copy-Item "$driver/wintun/LICENSE.txt" (Join-Path $stage 'WINTUN-LICENSE.txt')
+          Compress-Archive "$stage/*" '${{ matrix.asset }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jorey-${{ matrix.target }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
   # ============================================================
   #  Desktop Linux
   # ============================================================
@@ -997,6 +1060,16 @@ jobs:
           done
           install -m 644 "$staging/LATEST.ToTS" Frontend/assets/LATEST.ToTS
 
+      - name: Build Android Jorey core
+        shell: bash
+        run: |
+          set -euo pipefail
+          # LuaJIT's ARMv7 code generator is a 32-bit host executable.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+          ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+          bash scripts/build-jorey-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
+
       - name: Download WDTToR core binaries (jniLibs)
         if: steps.published_cores.outputs.cache-hit != 'true'
         env:
@@ -1091,6 +1164,7 @@ jobs:
           fi
           for abi in arm64-v8a armeabi-v7a x86_64; do
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/libjorey.so"
           done
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
@@ -1301,6 +1375,7 @@ jobs:
       - prepare-version
       - build-desktop-linux
       - build-desktop-windows
+      - build-jorey-desktop
       - build-desktop-openwrt
       - build-openwrt-ramips
       - build-openwrt-multiarch
@@ -1360,11 +1435,21 @@ jobs:
           name: LaLuneTokenFetcher-Zips
           path: release/token-fetcher
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Jorey-*
+          path: release/jorey
+          merge-multiple: true
+
       - name: Assemble and verify release files
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release/assets
+          for asset in lalune-jorey-{linux-x86_64,linux-aarch64,macos-x86_64,macos-aarch64,windows-x86_64.zip}; do
+            test -s "release/jorey/$asset"
+            cp "release/jorey/$asset" release/assets/
+          done
           # rpcd exec handlers must be executable after extraction on OpenWrt.
           chmod 0755 Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune
           tar --mode='u+rwX,go+rX' -czf release/assets/luci-app-lalune.tar.gz -C Installer/luci-app-lalune/root usr www
@@ -1458,6 +1543,7 @@ jobs:
             release/assets/Backend-Linux.zip
             release/assets/LaLune-Linux-arm64.zip
             release/assets/Backend-Linux-arm64.zip
+            release/assets/lalune-jorey-*
             release/assets/tots-client-aarch64-unknown-linux-gnu.tar.gz
             release/assets/*.deb
             release/assets/*.rpm

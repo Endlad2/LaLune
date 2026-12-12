@@ -110,16 +110,17 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
         }
       }
     }
+    if (sel.protocol.toLowerCase() == 'jorey' &&
+        (defaultTargetPlatform == TargetPlatform.iOS || kIsWeb)) {
+      Toast.show(context, 'Для подключения используйте клиент Jorey.', isError: true);
+      return;
+    }
     // Новое подключение — новый лог: стираем старые записи в момент нажатия.
     await ref.read(logsProvider.notifier).clear();
     if (!mounted) return;
     // Keep the tracker hand-off next to the synchronous transition to
     // connecting; otherwise a timer can observe the old disconnected state.
     ref.read(subscriptionsProvider.notifier).beginConnection(owner?.id, configId: sel.id);
-    if (sel.protocol.toLowerCase() == 'jorey') {
-      Toast.show(context, 'Для подключения используйте клиент Jorey.', isError: true);
-      return;
-    }
     final ok = await ref.read(vpnProvider.notifier).connect(sel.id);
     if (!mounted) return;
     if (ok) {
