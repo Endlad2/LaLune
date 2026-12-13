@@ -20,14 +20,16 @@
 
 ## Установка
 
+Выполните на роутере с OpenWrt 22.03 или новее от имени root.
+
 ```sh
-wget -O - https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh | sh
+wget -O /tmp/openwrt.sh https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh && sh /tmp/openwrt.sh
 ```
 
 или:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh | sh
+curl -fsSL -o /tmp/openwrt.sh https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh && sh /tmp/openwrt.sh
 ```
 
 Флаги:
@@ -42,9 +44,10 @@ sh openwrt.sh --status
 
 - создаёт `~/.la-lune/`;
 - выбирает `lalune-openwrt-backend[-<abi>]` по `DISTRIB_ARCH` (таблица выше);
-- проверяет/ставит `ip-full`, `kmod-tun`, `iptables-nft`/`iptables` и `nohup`;
-- скачивает backend и делает его executable;
+- проверяет `ip-full`, TUN и nftables masquerade, устанавливает зависимости через `opkg` или `apk`;
+- скачивает backend из релиза LaLune и устанавливает LuCI-панель;
 - останавливает предыдущий процесс, запускает новый через `nohup`;
+- проверяет ответ локального API на `/ping`;
 - пишет PID в `~/.la-lune/backend.pid`, лог — в
   `~/.la-lune/LaLuneManager.log`.
 
@@ -52,8 +55,8 @@ sh openwrt.sh --status
 
 ## VPN routing
 
-При подключении backend создаёт `lalune0`, маркирует основной IPv4-трафик
-через iptables и policy-routes его в отдельную таблицу через TUN. Транспорт
+При подключении backend создаёт TUN-интерфейс `lalune0`. Правила nftables
+маркируют IPv4-трафик, а отдельная таблица маршрутизации направляет его в TUN. Транспорт
 самого core исключается по отдельному UID, чтобы не возникала рекурсия VPN.
 
 ## Проверка
@@ -63,7 +66,7 @@ curl http://127.0.0.1:1062/ping
 curl http://127.0.0.1:1062/core/protocols
 ip link show lalune0            # когда VPN подключён
 ip -4 rule show                 # policy rules LaLune
-iptables -t mangle -S           # MARK rules LaLune
+nft list ruleset               # правила nftables LaLune
 ```
 
-Панель доступна в доверенной LAN по `http://<IP роутера>:1062/panel`.
+Панель доступна в LuCI в разделе **Службы → LaLune VPN**. Встроенная веб-панель backend доступна по `http://<IP роутера>:1062/panel`. Скрипт запускает backend для текущего сеанса работы роутера. После перезагрузки запустите скрипт повторно.

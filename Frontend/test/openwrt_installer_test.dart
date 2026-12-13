@@ -32,7 +32,7 @@ void main() {
 
   test('installer uses native nftables NAT and installs the LuCI API panel', () {
     final script = OpenWrtInstaller.installScript();
-    expect(script, contains('nftables kmod-nf-nat kmod-nft-nat'));
+    expect(script, contains('install_packages firewall4 rpcd luci-light'));
     expect(script, contains('luci-app-lalune.tar.gz'));
     expect(script, contains('/usr/libexec/rpcd/lalune'));
     expect(script, contains("nft -f -"));

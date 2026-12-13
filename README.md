@@ -61,13 +61,13 @@ curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/insta
 ### OpenWRT (роутер: aarch64, x86_64, i386, mips/mipsel, arm)
 
 ```
-wget -O - https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh | sh
+wget -O /tmp/openwrt.sh https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh && sh /tmp/openwrt.sh
 ```
 
 Что делает: выбирает backend под архитектуру роутера, устанавливает
 `firewall4`/`nftables` и kernel NAT modules, проверяет реальную поддержку
 `masquerade`, устанавливает API и LuCI-панель, затем запускает
-`lalune-openwrt-backend` на `0.0.0.0:1062`. В LuCI появится
+`lalune-openwrt-backend` на `0.0.0.0:1062` и проверяет ответ `/ping`. В LuCI появится
 **Службы → LaLune VPN**: профили, Connect/Disconnect/Reconnect, состояние,
 статистика и логи. LuCI обращается к локальному API через rpcd/ubus.
 Мобильный и desktop-клиенты продолжают управлять тем же API на TCP/1062.

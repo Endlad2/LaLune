@@ -692,9 +692,8 @@ if [ "$IS_KEENETIC" = "1" ]; then
   install_packages ip-full iptables curl ca-certificates ca-bundle || true
   log 'Keenetic Web UI will be available at http://<router-ip>:1062/panel'
 else
-  # firewall4 uses native nftables. Install the nft CLI and kernel NAT modules;
-  # iptables-nft alone does not guarantee that xt_MASQUERADE is available.
-  install_packages firewall4 nftables kmod-nf-nat kmod-nft-nat rpcd luci-light luci-base uhttpd uhttpd-mod-ubus uhttpd-mod-ucode uclient-fetch jsonfilter || {
+  # firewall4 pulls in nftables-json and the matching kernel NAT modules.
+  install_packages firewall4 rpcd luci-light uclient-fetch jsonfilter || {
     echo 'Could not install nftables/NAT/LuCI dependencies; check package feeds and kernel-matched kmods' >&2
     pkg_error_tail
     exit 27
