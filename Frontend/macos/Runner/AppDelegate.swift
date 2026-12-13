@@ -15,7 +15,7 @@ class AppDelegate: FlutterAppDelegate, FlutterAppLifecycleDelegate {
     addApplicationLifecycleDelegate(self)
   }
 
-  func handleOpenURLs(_ urls: [URL]) -> Bool {
+  func handleOpen(_ urls: [URL]) -> Bool {
     let matching = urls.filter { $0.scheme?.lowercased() == "lalune" }
     for url in matching {
       if configLinkReady {
