@@ -43,7 +43,7 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
     // доступен всегда, потому что его можно скачать.
     Core::ALL
         .into_iter()
-        .filter(|core| core.bundled() || *core == Core::Csqtt)
+        .filter(|core| *core != Core::Wdtt && (core.bundled() || *core == Core::Csqtt))
         .map(|core| serde_json::json!({
             "id": core.id(),
             "displayName": match core {

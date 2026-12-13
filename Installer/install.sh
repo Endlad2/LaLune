@@ -186,10 +186,25 @@ main() {
     download "https://github.com/Endlad2/RoVS/releases/download/2026.12.09.06.50/$csqtt_asset" "$rovs_exe"
     printf '%s  %s\n' "$rovs_sha" "$rovs_exe" | sha256sum --check
 
+    local jorey_asset=""
+    case "$(uname -m)" in
+        x86_64|amd64) jorey_asset=lalune-jorey-linux-x86_64 ;;
+        aarch64|arm64) jorey_asset=lalune-jorey-linux-aarch64 ;;
+    esac
+    if [ -n "$jorey_asset" ]; then
+        local release_url="https://github.com/${REPO_LALUNE}/releases/latest/download"
+        download "$release_url/$jorey_asset" "$TEMP_DIR/lalune-jorey"
+        download "$release_url/LATEST.Jorey" "$TEMP_DIR/LATEST.Jorey"
+    fi
+
     ok "файлы готовы"
 
     mkdir -p "$APPDATA_DIR" "$APP_DIR"
     cp -f "$icon_file" "$ICON_PATH"
+    if [ -n "$jorey_asset" ]; then
+        install -m 755 "$TEMP_DIR/lalune-jorey" "$APPDATA_DIR/lalune-jorey"
+        install -m 644 "$TEMP_DIR/LATEST.Jorey" "$APPDATA_DIR/LATEST.Jorey"
+    fi
 
     step "Распаковываю LaLune-Linux.zip"
     unzip_overwrite "$lalune_zip" "$APP_DIR"

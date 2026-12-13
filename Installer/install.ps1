@@ -308,6 +308,21 @@ function Main {
     # wintun.dll
     Extract-WintunDll -ZipPath $wintunZip -DestDir $APPDATA_DIR
 
+    Write-Step 'Кладу ядро Jorey'
+    $joreyZip = Join-Path $TEMP_DIR 'lalune-jorey-windows-x86_64.zip'
+    $joreyMarker = Join-Path $TEMP_DIR 'LATEST.Jorey'
+    $releaseUrl = "https://github.com/$REPO_LALUNE/releases/latest/download"
+    Download-File -Url "$releaseUrl/lalune-jorey-windows-x86_64.zip" -Dest $joreyZip
+    Download-File -Url "$releaseUrl/LATEST.Jorey" -Dest $joreyMarker
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($joreyZip)
+    try {
+        $binary = $archive.GetEntry('lalune-jorey.exe')
+        if (-not $binary) { throw 'В архиве отсутствует lalune-jorey.exe' }
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile(
+            $binary, (Join-Path $APPDATA_DIR 'lalune-jorey.exe'), $true)
+    } finally { $archive.Dispose() }
+    Copy-Item -LiteralPath $joreyMarker -Destination (Join-Path $APPDATA_DIR 'LATEST.Jorey') -Force
+
     # Ярлыки
     Write-Step 'Создаю ярлыки'
     Create-AllShortcuts -TargetExe $LAUNCHER_EXE -IconPath $iconDest

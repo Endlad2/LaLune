@@ -176,6 +176,10 @@ where F: FnMut(&str),
     write_file(&appdata.join("tots-client.exe"), TOTS_CLIENT)?;
     write_file(&appdata.join("LATEST.ToTS"), include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.ToTS")))?;
 
+    log("Кладу ядро Jorey");
+    write_file(&appdata.join("lalune-jorey.exe"), include_bytes!(concat!(env!("OUT_DIR"), "/lalune-jorey.exe")))?;
+    write_file(&appdata.join("LATEST.Jorey"), include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.Jorey")))?;
+
     // LATEST
     log("Кладу LATEST.Csqtt + LATEST.CSQTT-2.1.9 + LATEST.CSQTTR");
     write_file(&appdata.join("LATEST.Csqtt"), LATEST_CSQTT)?;

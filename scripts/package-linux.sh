@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${PACKAGE_VERSION:?}" "${PACKAGE_ARCH:?}" "${PACKAGE_BUILD:?}" "${TOTS_REVISION:?}"
 case "$PACKAGE_ARCH" in
-    amd64) rpm_arch=x86_64; asset=client-linux-x86_64; wdtt=wdtt-core-linux-x86_64; machine='Advanced Micro Devices X86-64' ;;
-    arm64) rpm_arch=aarch64; asset=client-linux-arm64; wdtt=wdtt-openwrt-aarch64; machine='AArch64' ;;
+    amd64) rpm_arch=x86_64; asset=client-linux-x86_64; machine='Advanced Micro Devices X86-64' ;;
+    arm64) rpm_arch=aarch64; asset=client-linux-arm64; machine='AArch64' ;;
     *) echo "Unsupported full desktop architecture: $PACKAGE_ARCH" >&2; exit 1 ;;
 esac
 test "$(uname -m)" = "$rpm_arch"
@@ -44,24 +44,25 @@ download() {
 csqtt=2026.10.23.20.54
 csqtt219=2026.09.17.17.36
 csqttr=2026.11.14.07.32
-wdtt_tag=2026.11.28.10.26-71dc0da
 cores="$prefix/cores"
 core_cache="$PWD/.cache/linux-package-cores/$PACKAGE_ARCH"
 if [ "${GITHUB_ACTIONS:-}" != true ]; then core_cache="$tmp/cores"; fi
 mkdir -p "$core_cache"
-for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core; do
+for core in csqtt-core csqtt-219 csqttr-core rovs-core; do
     if [ ! -s "$core_cache/$core" ]; then
         case "$core" in
             csqtt-core) download csqtt-core "$csqtt" "$asset" "$tmp/$core" ;;
             csqtt-219) download csqtt-core "$csqtt219" "$asset" "$tmp/$core" ;;
             csqttr-core) download csqttr-core "$csqttr" "$asset" "$tmp/$core" ;;
             rovs-core) python3 scripts/fetch-rovs-asset.py "$asset" "$tmp/$core" ;;
-            wdtt-core) download wdtt-rslib "$wdtt_tag" "$wdtt" "$tmp/$core" ;;
         esac
         mv "$tmp/$core" "$core_cache/$core"
     fi
     install -m 755 "$core_cache/$core" "$cores/$core"
 done
+install -m 755 "Output/lalune-jorey-linux-$rpm_arch" "$cores/lalune-jorey"
+sed -n 's/^version = "\([^"]*\)"/\1/p' Core/Jorey/Cargo.toml > "$cores/LATEST.Jorey"
+test -s "$cores/LATEST.Jorey"
 install -m 755 tots-source/target/release/tots-client "$cores/tots-client"
 printf '%s\n' "$csqtt" > "$cores/LATEST.Csqtt"
 printf '%s\n' "$csqtt219" > "$cores/LATEST.CSQTT-2.1.9"
@@ -72,7 +73,7 @@ printf '%s\n' "$TOTS_REVISION" > "$cores/LATEST.ToTS"
 chmod 755 "$cores/"*-core "$cores/csqtt-219" "$cores/tots-client"
 # Reject mixed-architecture bundles, including compressed embedded VK helper.
 gzip -dc "Backend/Desktop/assets/token-fetcher-linux-$PACKAGE_ARCH.gz" > "$tmp/token-fetcher"
-for binary in "$prefix/LaLuneManager" "$prefix/app/LaLune" "$prefix/app/lalune-wb-chat-login" "$prefix/app/lalune-max-turn" "$cores/csqtt-core" "$cores/csqtt-219" "$cores/csqttr-core" "$cores/rovs-core" "$cores/wdtt-core" "$cores/tots-client" "$tmp/token-fetcher" "$prefix/app/lib/"*.so; do
+for binary in "$prefix/LaLuneManager" "$prefix/app/LaLune" "$prefix/app/lalune-wb-chat-login" "$prefix/app/lalune-max-turn" "$cores/csqtt-core" "$cores/csqtt-219" "$cores/csqttr-core" "$cores/rovs-core" "$cores/tots-client" "$cores/lalune-jorey" "$tmp/token-fetcher" "$prefix/app/lib/"*.so; do
     test -s "$binary"
     readelf -h "$binary" | grep -F "$machine" >/dev/null || { echo "Wrong ELF architecture: $binary" >&2; exit 1; }
 done
@@ -88,7 +89,6 @@ CSQTT: https://github.com/Endlad2/csqtt-core/tree/$csqtt
 CSQTT 2.1.9: https://github.com/Endlad2/csqtt-core/tree/$csqtt219
 CSQTTR: https://github.com/Endlad2/csqttr-core/tree/$csqttr
 RoVS: https://github.com/Endlad2/RoVS/tree/$(cat "$cores/LATEST.RoVS")
-WDTToR: https://github.com/Endlad2/wdtt-rslib/tree/$wdtt_tag
 ToTS: https://github.com/Endlad2/ToTS/tree/$TOTS_REVISION
 SOURCES
 # DEB/RPM include the same complete payload and no downloading maintainer scripts.
@@ -160,7 +160,7 @@ for extracted in "$tmp/deb-extracted" "$tmp/rpm-extracted"; do
     diff -qr "$root/usr" "$extracted/usr"
     home="$(mktemp -d "$tmp/home.XXXXXX")"
     HOME="$home" "$extracted/usr/bin/lalune" --prepare-only
-    for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client; do
+    for core in csqtt-core csqtt-219 csqttr-core rovs-core tots-client lalune-jorey; do
         test -x "$home/.la-lune/$core"
         source="$prefix/cores/$core"
         cmp "$source" "$home/.la-lune/$core"

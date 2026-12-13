@@ -128,7 +128,7 @@ pub fn csqttr_local_filename() -> &'static str {
 //  ToTS: latest release archive
 // ============================================================
 
-pub const JOREY_CORE_VERSION: &str = "0.1.0";
+pub const JOREY_CORE_VERSION: &str = "0.1.1";
 
 pub fn jorey_local_filename() -> &'static str {
     if cfg!(target_os = "windows") { "lalune-jorey.exe" } else { "lalune-jorey" }

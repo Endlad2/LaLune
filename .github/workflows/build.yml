@@ -191,7 +191,7 @@ jobs:
   # ============================================================
   build-desktop-linux:
     name: Desktop Linux (${{ matrix.arch }})
-    needs: [prepare-version, build-token-fetcher, build-max-helper]
+    needs: [prepare-version, build-token-fetcher, build-max-helper, build-jorey-desktop]
     strategy:
       fail-fast: false
       matrix:
@@ -319,6 +319,12 @@ jobs:
           path: .cache/linux-package-cores
           key: linux-package-cores-${{ matrix.arch }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', 'scripts/package-linux.sh') }}
 
+      - name: Fetch Jorey for the Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: Jorey-${{ matrix.rust_arch }}-unknown-linux-gnu
+          path: Output
+
       - name: Build and verify self-contained DEB and RPM packages
         env:
           PACKAGE_VERSION: ${{ needs.prepare-version.outputs.version }}
@@ -341,7 +347,7 @@ jobs:
   # ============================================================
   build-desktop-windows:
     name: Desktop Windows
-    needs: [prepare-version, build-token-fetcher, build-max-helper]
+    needs: [prepare-version, build-token-fetcher, build-max-helper, build-jorey-desktop]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -459,6 +465,12 @@ jobs:
         with:
           path: Frontend/build/windows/x64/runner/Release
           key: desktop-frontend-windows-latest-${{ runner.arch }}-${{ needs.prepare-version.outputs.version }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/windows/**', 'Frontend/auth/**', 'Core/DeployManager/Cargo.*', 'Core/DeployManager/src/**', 'Assets/**', 'build.py', 'make_icons.py', '.github/workflows/build.yml') }}
+
+      - name: Fetch Jorey for the Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Jorey-x86_64-pc-windows-msvc
+          path: Installer/launcher
 
       - name: Build (CI mode)
         shell: cmd
@@ -661,7 +673,6 @@ jobs:
             Backend/OpenWRT/output/rovs-client-ramips
             Backend/OpenWRT/output/csqtt-219-ramips
             Backend/OpenWRT/output/tots-openwrt-ramips
-            Backend/OpenWRT/output/wdtt-core-ramips
           if-no-files-found: error
           compression-level: 0
 
@@ -945,7 +956,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for repo in csqtt-core csqttr-core wdtt-rslib; do
+          for repo in csqtt-core csqttr-core; do
             tag=$(gh api "repos/Endlad2/$repo/releases/latest" --jq .tag_name)
             test -n "$tag" && test "$tag" != null
             echo "$repo=$tag" >> "$GITHUB_OUTPUT"
@@ -959,8 +970,7 @@ jobs:
             Frontend/android/app/src/main/jniLibs/*/libcsqtt219.so
             Frontend/android/app/src/main/jniLibs/*/libcsqttr-android-*.so
             Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
-            Frontend/android/app/src/main/jniLibs/*/libwdtt.so
-          key: android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ steps.upstream.outputs.wdtt-rslib }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml') }}
+          key: android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml') }}
 
       - name: Download core binaries (jniLibs)
         if: steps.published_cores.outputs.cache-hit != 'true'
@@ -1070,22 +1080,6 @@ jobs:
           ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
           bash scripts/build-jorey-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
 
-      - name: Download WDTToR core binaries (jniLibs)
-        if: steps.published_cores.outputs.cache-hit != 'true'
-        env:
-          WDTT_TAG: ${{ steps.upstream.outputs.wdtt-rslib }}
-        run: |
-          set -euo pipefail
-          staging=$(mktemp -d)
-          trap 'rm -rf "$staging"' EXIT
-          curl -fL --retry 3 -o "$staging/wdtt.zip" \
-            "https://github.com/Endlad2/wdtt-rslib/releases/download/$WDTT_TAG/wdtt-android-multiabi.zip"
-          unzip -q "$staging/wdtt.zip" -d "$staging"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            install -m 755 "$staging/jniLibs/$abi/libwdtt.so" \
-              "Frontend/android/app/src/main/jniLibs/$abi/libwdtt.so"
-          done
-
       - uses: actions/cache@v4
         id: frontend
         with:
@@ -1158,8 +1152,8 @@ jobs:
           set -euo pipefail
           APK=Output/LaLune-Android.apk
           test -s "$APK"
-          if unzip -Z1 "$APK" | grep -E '/lib(mrtt|mdtt)\.so$'; then
-            echo "::error::Unexpected MRTT build output in the APK"
+          if unzip -Z1 "$APK" | grep -E '/lib(mrtt|mdtt|wdtt)\.so$'; then
+            echo "::error::Unexpected retired core in the APK"
             exit 1
           fi
           for abi in arm64-v8a armeabi-v7a x86_64; do
@@ -1450,6 +1444,8 @@ jobs:
             test -s "release/jorey/$asset"
             cp "release/jorey/$asset" release/assets/
           done
+          sed -n 's/^version = "\([^"]*\)"/\1/p' Core/Jorey/Cargo.toml > release/assets/LATEST.Jorey
+          test -s release/assets/LATEST.Jorey
           # rpcd exec handlers must be executable after extraction on OpenWrt.
           chmod 0755 Installer/luci-app-lalune/root/usr/libexec/rpcd/lalune
           tar --mode='u+rwX,go+rX' -czf release/assets/luci-app-lalune.tar.gz -C Installer/luci-app-lalune/root usr www
@@ -1474,7 +1470,7 @@ jobs:
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
           cp release/openwrt-ramips/lalune-openwrt-cores-ramips.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips-lean release/assets/
-          for core in csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core rovs-client; do
+          for core in csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client; do
             cp "release/openwrt-ramips/$core-ramips" release/assets/
           done
           for abi in x86_64 i386 armv7 armv5 mips; do
@@ -1544,6 +1540,7 @@ jobs:
             release/assets/LaLune-Linux-arm64.zip
             release/assets/Backend-Linux-arm64.zip
             release/assets/lalune-jorey-*
+            release/assets/LATEST.Jorey
             release/assets/tots-client-aarch64-unknown-linux-gnu.tar.gz
             release/assets/*.deb
             release/assets/*.rpm

@@ -166,22 +166,6 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             "coreAsset": crate::core_manager::tots_asset_name(),
         }),
         serde_json::json!({
-            "id": "WDTToR",
-            "displayName": "WDTToR (WDTT)",
-            "repo": "Endlad2/wdtt-rslib",
-            "realtime": true,
-            "description": "WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
-            "coreAsset": crate::core_manager::wdtt_asset_name(),
-        }),
-        serde_json::json!({
-            "id": "MRTT",
-            "displayName": "MRTT (TURN VK/MAX)",
-            "repo": "Endlad2/MRTT",
-            "realtime": true,
-            "description": "Туннель через TURN-серверы звонков VK и MAX; личный MAX или серверная привязка.",
-            "coreAsset": crate::core_manager::mrtt_asset_name(),
-        }),
-        serde_json::json!({
             "id": ProtocolKind::Jorey.id(),
             "displayName": ProtocolKind::Jorey.display_name(),
             "repo": ProtocolKind::Jorey.repo(),
@@ -1328,19 +1312,10 @@ mod mrtt_tests {
     }
 
     #[test]
-    fn mrtt_is_advertised_to_the_ui() {
-        let protocols = supported_protocols();
-        let mrtt = protocols
-            .iter()
-            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some("MRTT"))
-            .expect("MRTT must be advertised");
-        assert_eq!(mrtt.get("repo").and_then(|v| v.as_str()), Some("Endlad2/MRTT"));
-        assert!(!mrtt
-            .get("coreAsset")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .is_empty());
-        assert_eq!(link_placeholder(ProtocolKind::Mrtt), "mrtt://<base64url>");
+    fn retired_protocols_are_not_advertised() {
+        for entry in supported_protocols() {
+            assert!(!matches!(entry["id"].as_str(), Some("WDTToR" | "MRTT")));
+        }
     }
 
     #[test]
@@ -1606,34 +1581,6 @@ mod wdtt_tests {
             name: "test".into(),
             raw_link: link.into(),
         }
-    }
-
-    #[test]
-    fn wdtt_is_advertised_to_the_ui() {
-        let protocols = supported_protocols();
-        let wdtt = protocols
-            .iter()
-            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some("WDTToR"))
-            .expect("WDTToR must be advertised");
-        assert_eq!(
-            wdtt.get("displayName").and_then(|v| v.as_str()),
-            Some("WDTToR (WDTT)"),
-            "UI label must be «WDTToR (WDTT)»"
-        );
-        assert_eq!(
-            wdtt.get("repo").and_then(|v| v.as_str()),
-            Some("Endlad2/wdtt-rslib")
-        );
-        assert!(!wdtt
-            .get("coreAsset")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .is_empty());
-        // The link placeholder shown in the add-config dialog.
-        assert_eq!(
-            link_placeholder(ProtocolKind::Wdtt),
-            "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2"
-        );
     }
 
     #[test]

@@ -771,6 +771,11 @@ async fn vpn_connect(
 async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _temporary: bool) -> axum::response::Response {
     let _operation = state.vpn.operation.lock().await;
 
+    let kind = ProtocolKind::from_id(&config.protocol).unwrap_or(ProtocolKind::Csqtt);
+    if matches!(kind, ProtocolKind::Wdtt | ProtocolKind::Mrtt) {
+        return err(400, "Этот протокол больше не поддерживается");
+    }
+
     state.vpn.stop().await;
     finish_vpn(&state).await;
     state.vpn.reset_stats();
@@ -778,7 +783,6 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // are removed only after the new core proves that it is actually alive
     // (first "Активных > 0"), so failed connection attempts remain visible.
     let previous_log_count = state.logs.lock().len();
-    let kind = ProtocolKind::from_id(&config.protocol).unwrap_or(ProtocolKind::Csqtt);
     let tots_config = if kind == ProtocolKind::Tots {
         match crate::protocol::parse_tots_uri(&config.raw_link) {
             Ok(parsed) => Some(parsed),

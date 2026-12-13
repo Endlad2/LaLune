@@ -477,9 +477,6 @@ class LaLuneVpnService : VpnService() {
                 .setMtu(tunMtu)
                 .addAddress(tunIP, 32)
 
-            if (isJorey) {
-                builder.addAddress("fd00:6a6f:7265:79::2", 128)
-            }
             val configuredIps = routing.optString("ipRoutingIps", "")
                 .lines()
                 .map { it.trim() }
@@ -501,7 +498,6 @@ class LaLuneVpnService : VpnService() {
                 }
             } else {
                 builder.addRoute(InetAddress.getByName("0.0.0.0"), 0)
-                if (isJorey) builder.addRoute("::", 0)
                 configuredIps.forEach { entry ->
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

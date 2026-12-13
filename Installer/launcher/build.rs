@@ -191,6 +191,31 @@ fn main() -> Result<()> {
     }
     fs::write(out.join("LATEST.ToTS"), std::env::var("TOTS_REVISION").unwrap_or_default())?;
 
+    let jorey_asset = "lalune-jorey-windows-x86_64.zip";
+    let jorey_local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(jorey_asset);
+    let version_manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Core/Jorey/Cargo.toml");
+    println!("cargo:rerun-if-changed={}", jorey_local.display());
+    println!("cargo:rerun-if-changed={}", version_manifest.display());
+    let jorey_marker = out.join("LATEST.Jorey");
+    let jorey_zip = if jorey_local.is_file() {
+        let manifest = fs::read_to_string(version_manifest)?;
+        let version = manifest.lines().find_map(|line| {
+            line.strip_prefix("version = \"")?.strip_suffix('"')
+        }).context("missing Jorey package version")?;
+        fs::write(&jorey_marker, version)?;
+        jorey_local
+    } else {
+        const DOWNLOAD: &str = "https://github.com/Endlad2/LaLune/releases/latest/download";
+        let archive = out.join(jorey_asset);
+        download(&client, &format!("{DOWNLOAD}/{jorey_asset}"), &archive)?;
+        download(&client, &format!("{DOWNLOAD}/LATEST.Jorey"), &jorey_marker)?;
+        archive
+    };
+    let mut archive = zip::ZipArchive::new(fs::File::open(jorey_zip)?)?;
+    let mut entry = archive.by_name("lalune-jorey.exe")?;
+    let mut dest = fs::File::create(out.join("lalune-jorey.exe"))?;
+    std::io::copy(&mut entry, &mut dest)?;
+
     let zip_bytes = load_wintun_zip(&client)?;
     extract_wintun_dll(zip_bytes, &out)?;
 

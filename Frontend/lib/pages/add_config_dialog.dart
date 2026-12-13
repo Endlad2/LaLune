@@ -4,8 +4,6 @@
 // поэтому живёт столько же, сколько TextField, и корректно освобождается
 // при закрытии через кнопку, системный Back или нажатие вне модалки.
 
-import 'dart:io' show Platform;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -28,17 +26,10 @@ const _protocols = <String>[
   'RoVS',
   'ToTS',
   'Jorey',
-  'WDTToR',
-  'MRTT',
   'LaLuneSUB',
 ];
 
-/// На iOS WDTToR недоступен: клиент там работает без NetworkExtension
-/// (трафик идёт в incy через SOCKS5), а WireGuard-туннелю нужен именно
-/// системный VPN-провайдер.
-List<String> protocolsForCurrentPlatform() => _protocols.where((p) =>
-    !(Platform.isIOS && p == 'WDTToR') &&
-    true).toList();
+List<String> protocolsForCurrentPlatform() => List.of(_protocols);
 
 String _placeholderFor(String protocol) {
   switch (protocol) {
@@ -150,10 +141,6 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
         protocolsForCurrentPlatform().contains('RoVS')) {
       setState(() => _protocol = 'RoVS');
       return;
-    }
-    if (_protocol == 'MRTT') return;
-    if (link.startsWith('mrtt://')) {
-      setState(() => _protocol = 'MRTT');
     }
   }
 

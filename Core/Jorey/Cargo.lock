@@ -979,7 +979,7 @@ dependencies = [
 [[package]]
 name = "jorey"
 version = "0.1.0"
-source = "git+https://github.com/Endlad2/Jorey.git?rev=a5c7657bfa697123af73ae40983d349e6313e26c#a5c7657bfa697123af73ae40983d349e6313e26c"
+source = "git+https://github.com/Endlad2/Jorey.git?rev=669a2a06e6ab46ba4edd5e01ca63ca5fb659be75#669a2a06e6ab46ba4edd5e01ca63ca5fb659be75"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "lalune-jorey"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64",

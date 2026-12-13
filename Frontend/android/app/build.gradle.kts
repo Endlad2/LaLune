@@ -79,7 +79,7 @@ android {
             // потому что он запускается как ELF-бинарник через ProcessBuilder,
             // а не грузится через System.loadLibrary.
             useLegacyPackaging = true
-            excludes += setOf("**/libmrtt.so", "**/libmdtt.so")
+            excludes += setOf("**/libmrtt.so", "**/libmdtt.so", "**/libwdtt.so")
 
             // Явно просим не сжимать и не резать debug symbols у нашего ELF.
             // В большинстве AGP-версий этого достаточно вместе с

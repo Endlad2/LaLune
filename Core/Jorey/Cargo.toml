@@ -1,13 +1,13 @@
 [package]
 name = "lalune-jorey"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 publish = false
 
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
-jorey = { git = "https://github.com/Endlad2/Jorey.git", rev = "a5c7657bfa697123af73ae40983d349e6313e26c", default-features = false, features = ["ios-ffi"] }
+jorey = { git = "https://github.com/Endlad2/Jorey.git", rev = "669a2a06e6ab46ba4edd5e01ca63ca5fb659be75", default-features = false, features = ["ios-ffi"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util"] }
 tun2proxy = { version = "=0.8.6", default-features = false }

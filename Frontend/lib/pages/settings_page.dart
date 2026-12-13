@@ -112,6 +112,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool get _isTots => _selectedConfig?.isTots == true;
   bool get _isWdtt => _selectedConfig?.isWdtt == true;
   bool get _isMrtt => _selectedConfig?.isMrtt == true;
+  bool get _isJorey => _selectedConfig?.protocol.toLowerCase() == 'jorey';
   bool get _isRovs => _selectedConfig?.protocol.toLowerCase() == 'rovs';
   bool get _isCsqtt219 => _selectedConfig?.isCsqtt219 == true;
 
@@ -344,9 +345,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       mrttDeviceId: _mrttDeviceIdCtl.text.trim(),
       mrttTurnHosts: _mrttTurnHostsCtl.text.trim(),
     );
-    final s = _isRovs
-        ? edited.storeRovsView(ref.read(settingsProvider).data)
-        : edited;
+    final stored = ref.read(settingsProvider).data;
+    final s = _isJorey
+        ? stored.copyWith(
+            ipRoutingMode: _ipRoutingMode,
+            ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
+            androidAppRoutingMode: _androidAppRoutingMode,
+            androidVpnApps: _androidVpnApps.toList()..sort(),
+          )
+        : _isRovs
+            ? edited.storeRovsView(stored)
+            : edited;
 
     setState(() => _busy = true);
     var ok = false;
@@ -503,12 +512,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => const SizedBox(height: 18),
         // MRTT берёт привязку сервера из ссылки mrtt://, поэтому режимы
         // авторизации CSQTT (хеши/АвтоAPI/АвтоВК) к нему не применяются.
-        if (!_isTots && !_isMrtt) ...[
+        if (!_isTots && !_isMrtt && !_isJorey) ...[
           (_) => _sectionTitle('Авторизация'),
           (_) => _buildAuthBlock(vk),
           (_) => const SizedBox(height: 18),
         ],
-        if (!_isTots && defaultTargetPlatform == TargetPlatform.iOS) ...[
+        if (!_isTots && !_isJorey && defaultTargetPlatform == TargetPlatform.iOS) ...[
           (_) => _sectionTitle('ВБ Чат для ToTS'),
           (_) => const GlassCard(child: WbChatSessionActions()),
           (_) => const SizedBox(height: 18),
@@ -516,28 +525,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => _sectionTitle('Маршрутизация VPN'),
         (_) => GlassCard(child: _buildRoutingBlock()),
         (_) => const SizedBox(height: 18),
-        (_) => _sectionTitle(
-            _isTots
-                ? 'Настройки ToTS'
-                : (_isWdtt
-                    ? 'Настройки WDTToR'
-                    : (_isMrtt ? 'Настройки MRTT' : 'Продвинутые настройки'))),
-        (_) => _isTots
-            ? GlassCard(child: _buildTotsBlock(vk, forRouter: isOpenWrt))
-            : (_isWdtt
-                ? GlassCard(child: _buildWdttBlock(vk))
-                : (_isMrtt
-                    ? GlassCard(child: _buildMrttBlock(forRouter: isOpenWrt))
-                    : GlassCard(child: _buildCsqttAdvancedBlock()))),
-        (_) => const SizedBox(height: 18),
+        if (!_isJorey) ...[
+          (_) => _sectionTitle(
+              _isTots
+                  ? 'Настройки ToTS'
+                  : (_isWdtt
+                      ? 'Настройки WDTToR'
+                      : (_isMrtt ? 'Настройки MRTT' : 'Продвинутые настройки'))),
+          (_) => _isTots
+              ? GlassCard(child: _buildTotsBlock(vk, forRouter: isOpenWrt))
+              : (_isWdtt
+                  ? GlassCard(child: _buildWdttBlock(vk))
+                  : (_isMrtt
+                      ? GlassCard(child: _buildMrttBlock(forRouter: isOpenWrt))
+                      : GlassCard(child: _buildCsqttAdvancedBlock()))),
+          (_) => const SizedBox(height: 18),
+        ],
         if (_isAndroid && routerState.activeRouter == null) ...[
           (_) => _sectionTitle('Продвинутые настройки Android'),
           (_) => GlassCard(child: _buildAndroidAdvancedBlock()),
           (_) => const SizedBox(height: 18),
         ],
-        (_) => _sectionTitle('Экспериментальное'),
-        (_) => GlassCard(child: _buildExperimentalBlock(routerState: routerState)),
-        (_) => const SizedBox(height: 22),
+        if (!_isJorey) ...[
+          (_) => _sectionTitle('Экспериментальное'),
+          (_) => GlassCard(child: _buildExperimentalBlock(routerState: routerState)),
+          (_) => const SizedBox(height: 22),
+        ],
         (_) => ElevatedButton(
             onPressed: _busy ? null : _save,
             child: Text(_busy ? 'Сохранение...' : 'Сохранить настройки')),
@@ -569,7 +582,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final automaticWorkers = isOpenWrt && _s.autoWorkers;
     // Peer/password/CSQTT workers belong to the CSQTT link. MRTT keeps them
     // inside its own settings block (own workers, no peer/password).
-    final showCsqttCore = !_isTots && !_isMrtt;
+    final showCsqttCore = !_isTots && !_isMrtt && !_isJorey;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -602,6 +615,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
 
+        if (_isJorey) ...[
+          Text('Сервер WSS: ${cfg?.peer ?? ''}'),
+          const SizedBox(height: 6),
+          const Text('Параметры TLS и ключ доступа загружаются из профиля Jorey.'),
+        ],
         if (showCsqttCore) ...[
           InputRow(label: 'Peer', controller: _peerCtl, readOnly: true),
           InputRow(

@@ -778,22 +778,6 @@ class Backend(private val context: Context) {
             put("coreAsset", coreManager?.getCoreName(PROTO_TOTS) ?: "")
         })
         put(JSONObject().apply {
-            put("id", CoreManager.PROTO_WDTT)
-            put("displayName", "WDTToR (WDTT)")
-            put("repo", "Endlad2/wdtt-rslib")
-            put("realtime", true)
-            put("description", "WireGuard поверх TURN/DTLS, совместим с сервером WDTT")
-            put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_WDTT) ?: "")
-        })
-        put(JSONObject().apply {
-            put("id", PROTO_MRTT)
-            put("displayName", "MRTT")
-            put("repo", "Endlad2/MRTT")
-            put("realtime", true)
-            put("description", "Tunnel over VK/MAX call TURN servers")
-            put("coreAsset", coreManager?.getCoreName(PROTO_MRTT) ?: "")
-        })
-        put(JSONObject().apply {
             put("id", CoreManager.PROTO_JOREY)
             put("displayName", "Jorey")
             put("repo", "Endlad2/Jorey")
@@ -2000,6 +1984,10 @@ class Backend(private val context: Context) {
         val selectedId = sel.optLong("id", 0)
         if (selectedId == 0L) return 400 to jsonErr("no config selected")
         val protocol = sel.optString("protocol", PROTO_CSQTT)
+        if (protocol.equals(CoreManager.PROTO_WDTT, ignoreCase = true) ||
+            protocol.equals(PROTO_MRTT, ignoreCase = true)) {
+            return 400 to jsonErr("Этот протокол больше не поддерживается")
+        }
         val settings = CoreManager.effectiveSettings(persistedSettings, protocol)
         addLog("[VPN] connect requested: configId=$selectedId protocol=$protocol")
         val cm = coreManager ?: return 500 to jsonErr("coreManager not ready")

@@ -202,7 +202,9 @@ async fn main() -> Result<()> {
     args.proxy = format!("socks5://{socks}").parse()?;
     args.dns = ArgDns::OverTcp;
     args.dns_addr = "1.1.1.1".parse()?;
-    args.ipv6_enabled = true;
+    // Only IPv4 is configured on the desktop TUN. Filter AAAA in DNS
+    // replies so applications use the working TCP route through SOCKS5.
+    args.ipv6_enabled = false;
 
     #[cfg(not(target_os = "android"))]
     {

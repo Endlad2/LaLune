@@ -33,10 +33,22 @@ APP_SOURCE="$MOUNT_POINT/LaLune.app"
 if [ ! -d "$APP_SOURCE" ]; then APP_SOURCE="$MOUNT_POINT/lalune.app"; fi
 [ -d "$APP_SOURCE" ] || fail "В DMG не найден .app bundle."
 CORES="$APP_SOURCE/Contents/Resources/cores"
-for core in csqtt-core csqtt-219 csqttr-core rovs-core wdtt-core tots-client; do
+for core in csqtt-core csqtt-219 csqttr-core rovs-core tots-client; do
   [ -s "$CORES/$core" ] && [ -x "$CORES/$core" ] || fail "В DMG отсутствует ядро $core. Нужен новый релиз LaLune."
 done
 codesign --verify --deep --strict "$APP_SOURCE" || fail "Ошибка проверки подписи приложения."
+
+arch="$(uname -m)"
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then arch=aarch64; fi
+release_url="${URL_DMG%/*}"
+for asset in "lalune-jorey-macos-$arch" LATEST.Jorey; do
+  curl -fL --retry 3 --connect-timeout 30 --max-time 120 \
+    -o "$TMP_DIR/$asset" "$release_url/$asset"
+done
+app_data="${LALUNE_APP_DIR:-$HOME/.la-lune}"
+mkdir -p "$app_data"
+install -m 755 "$TMP_DIR/lalune-jorey-macos-$arch" "$app_data/lalune-jorey"
+install -m 644 "$TMP_DIR/LATEST.Jorey" "$app_data/LATEST.Jorey"
 
 sudo -v
 sudo rm -rf "$APP_DEST"

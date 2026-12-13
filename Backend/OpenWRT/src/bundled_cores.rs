@@ -40,7 +40,7 @@ impl Core {
     pub fn supported(id: &str) -> Option<Self> {
         // Каждый протокол доступен ровно тогда, когда его ядро есть на
         // устройстве: вшито в архив или залито в LEAN_DIR.
-        Self::parse(id).filter(|core| core.bundled())
+        Self::parse(id).filter(|core| *core != Self::Wdtt && core.bundled())
     }
 
     pub fn id(self) -> &'static str {

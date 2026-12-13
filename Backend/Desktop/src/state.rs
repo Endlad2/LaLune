@@ -292,7 +292,6 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
         ("csqtt-219", "LATEST.CSQTT-2.1.9"),
         ("csqttr-core", "LATEST.Csqttr"),
         ("rovs-core", "LATEST.RoVS"),
-        ("wdtt-core", "LATEST.WDTToR"),
         ("tots-client", "LATEST.ToTS"),
     ] {
         if name == "tots-client" && !cfg!(target_arch = "aarch64") {

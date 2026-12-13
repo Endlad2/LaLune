@@ -18,7 +18,6 @@ trap 'rm -rf -- "$work"' EXIT
 log() { printf '[openwrt-arm64-build] %s\n' "$*"; }
 fail() { printf '[openwrt-arm64-build][ERROR] %s\n' "$*" >&2; exit 1; }
 
-wdtt_asset=wdtt-openwrt-aarch64
 for cmd in curl tar zstd sha256sum cargo rustup unzip zip readelf python3; do
     command -v "$cmd" >/dev/null 2>&1 || fail "Не найдена команда: $cmd"
 done
@@ -128,16 +127,15 @@ else
 
     build_core RoVS e32ec8b2a4567270d1dac73cf50d5e7ad83d131b "" rovs-client
 
-    # ToTS и WDTToR собираются из исходников тем же тулчейном, что и ядра CSQTT:
+    # ToTS собираются из исходников тем же тулчейном, что и ядра CSQTT:
     # так на роутер попадают ядра, собранные именно под этот ABI.
     source "$backend_dir/build-thirdparty-cores.sh"
     build_tots_core "$work/tots-openwrt"
-    build_wdtt_core "$work/wdtt-core"
 
     (
         cd "$work"
         zip -9 -X openwrt-cores.zip \
-            csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core rovs-client
+            csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client
         unzip -t openwrt-cores.zip
     )
 
