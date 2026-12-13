@@ -12,6 +12,11 @@ output="$PWD/core-output"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
+if [ "$name" = rovs-core ] || [ "$name" = csqttr-core ]; then
+    # These pinned clients use Linux abstract sockets to receive Android TUN FDs.
+    # macOS uses the packet socket bridge and must compile the unsupported stub.
+    git -C "$source_dir" apply "$PWD/scripts/macos-packet-core-fd.patch"
+fi
 cd "$source_dir/$package_dir"
 
 architectures=(aarch64 x86_64)

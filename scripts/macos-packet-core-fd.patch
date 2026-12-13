@@ -1,0 +1,56 @@
+--- a/rust-client/tun.rs
++++ b/rust-client/tun.rs
+@@ -2,12 +2,12 @@
+ use std::fs::File;
+ use tokio_util::sync::CancellationToken;
+
+-#[cfg(unix)]
++#[cfg(any(target_os = "android", target_os = "linux"))]
+ pub struct FdReceiver {
+     listener: tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>,
+ }
+
+-#[cfg(unix)]
++#[cfg(any(target_os = "android", target_os = "linux"))]
+ impl FdReceiver {
+     pub fn bind(name: &str) -> Result<Self> {
+         use nix::errno::Errno;
+@@ -171,7 +171,7 @@
+     }
+ }
+
+-#[cfg(unix)]
++#[cfg(any(target_os = "android", target_os = "linux"))]
+ fn configure_nonblocking(descriptor: std::os::fd::BorrowedFd<'_>) -> Result<()> {
+     use std::os::fd::AsRawFd;
+
+@@ -186,21 +186,21 @@
+     Ok(())
+ }
+
+-#[cfg(not(unix))]
++#[cfg(not(any(target_os = "android", target_os = "linux")))]
+ pub struct FdReceiver;
+
+-#[cfg(not(unix))]
++#[cfg(not(any(target_os = "android", target_os = "linux")))]
+ impl FdReceiver {
+     pub fn bind(_name: &str) -> Result<Self> {
+-        bail!("TUN FD transport is available only on Android and Unix")
++        bail!("TUN FD transport is available only on Android and Linux")
+     }
+
+     pub async fn receive(&self, _cancel: &CancellationToken) -> Result<File> {
+-        bail!("TUN FD transport is available only on Android and Unix")
+-    }
+-}
+-
+-#[cfg(all(test, unix))]
++        bail!("TUN FD transport is available only on Android and Linux")
++    }
++}
++
++#[cfg(all(test, any(target_os = "android", target_os = "linux")))]
+ mod tests {
+     use super::FdReceiver;
+     use nix::sys::socket::{

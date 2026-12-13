@@ -574,7 +574,7 @@ jobs:
         id: core
         with:
           path: core-output
-          key: macos-core-${{ runner.arch }}-${{ matrix.name }}-${{ matrix.revision }}-${{ matrix.version || matrix.revision }}-${{ matrix.binary }}-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh') }}
+          key: macos-core-${{ runner.arch }}-${{ matrix.name }}-${{ matrix.revision }}-${{ matrix.version || matrix.revision }}-${{ matrix.binary }}-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
 
       - uses: actions/checkout@v4
         if: steps.core.outputs.cache-hit != 'true'
