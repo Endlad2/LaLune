@@ -74,7 +74,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final protocol in ['ToTS', 'MRTT']) {
+  for (final protocol in ['ToTS', 'MRTT', 'Jorey']) {
     testWidgets('$protocol controls fit a narrow screen', (tester) async {
       SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(320, 1000);
@@ -85,7 +85,7 @@ void main() {
       final client = MockClient((request) async => http.Response(
             switch (request.url.path) {
               '/settings' => jsonEncode(Settings().toJson()),
-              '/configs' => '[{"id":7,"protocol":"$protocol"}]',
+              '/configs' => '[{"id":7,"protocol":"$protocol","peer":"192.0.2.1:4141"}]',
               '/configs/selected' => '{"id":7}',
               '/vk/token/state' => '{"hasToken":false}',
               _ => '{}',
@@ -101,9 +101,17 @@ void main() {
       ));
       await tester.pumpAndSettle();
       final list = find.byType(Scrollable).first;
-      final label = find.text(protocol == 'ToTS' ? 'Провайдеры' : 'Транспорт и DNS');
-      await tester.scrollUntilVisible(label, 240, scrollable: list);
-      expect(find.text('Workers'), findsOneWidget);
+      if (protocol == 'Jorey') {
+        expect(find.text('Сервер WSS: 192.0.2.1:4141'), findsOneWidget);
+        expect(find.text('Workers'), findsNothing);
+        expect(find.text('Авторизация'), findsNothing);
+        expect(find.text('Продвинутые настройки'), findsNothing);
+      } else {
+        final label =
+            find.text(protocol == 'ToTS' ? 'Провайдеры' : 'Транспорт и DNS');
+        await tester.scrollUntilVisible(label, 240, scrollable: list);
+        expect(find.text('Workers'), findsOneWidget);
+      }
       await tester.scrollUntilVisible(
         find.text('Сохранить настройки'),
         240,

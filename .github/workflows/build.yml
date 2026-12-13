@@ -592,7 +592,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "aarch64"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS"])'
       - uses: actions/upload-artifact@v4
         with:
           name: Output-OpenWRT
@@ -605,7 +605,7 @@ jobs:
     name: OpenWRT Backend (ramips)
     needs: prepare-version
     runs-on: ubuntu-24.04
-    # Пять ядер из исходников под tier-3 цель: сборка std плюс ToTS/WDTToR.
+    # Пять ядер из исходников под tier-3 цель: сборка std плюс ToTS.
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -654,7 +654,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "mips"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS"])'
           test "$(curl -fsS -o "$test_home/panel.html" -w '%{http_code}' http://127.0.0.1:1062/panel)" = 200
           grep -F 'href="/panel/panel.css"' "$test_home/panel.html"
           grep -F 'src="/panel/panel.js"' "$test_home/panel.html"

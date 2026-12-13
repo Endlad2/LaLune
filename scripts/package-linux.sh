@@ -68,7 +68,6 @@ printf '%s\n' "$csqtt" > "$cores/LATEST.Csqtt"
 printf '%s\n' "$csqtt219" > "$cores/LATEST.CSQTT-2.1.9"
 printf '%s\n' "$csqttr" > "$cores/LATEST.CSQTTR"
 python3 -c 'import json; print(json.load(open("Core/RoVS/release.json"))["tag"])' > "$cores/LATEST.RoVS"
-printf '%s\n' latest > "$cores/LATEST.WDTToR"
 printf '%s\n' "$TOTS_REVISION" > "$cores/LATEST.ToTS"
 chmod 755 "$cores/"*-core "$cores/csqtt-219" "$cores/tots-client"
 # Reject mixed-architecture bundles, including compressed embedded VK helper.

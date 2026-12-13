@@ -303,10 +303,21 @@ struct ConfigCreateBody {
     name: Option<String>,
 }
 
+fn retired_protocol(id: &str) -> bool {
+    matches!(ProtocolKind::from_id(id), Some(ProtocolKind::Wdtt | ProtocolKind::Mrtt))
+}
+
+fn active_config(config: ConfigItem) -> Result<ConfigItem, String> {
+    if retired_protocol(&config.protocol) {
+        return Err("Этот протокол больше не поддерживается".into());
+    }
+    Ok(config)
+}
+
 fn body_to_item(body: ConfigCreateBody) -> Result<ConfigItem, String> {
     let protocol = body.protocol.unwrap_or_else(|| "CSQTT".into());
     if let Some(link) = body.link.as_ref().filter(|l| !l.trim().is_empty()) {
-        return parse_link_for_protocol(link, &protocol).map_err(|e| e.to_string());
+        return parse_link_for_protocol(link, &protocol).map_err(|e| e.to_string()).and_then(active_config);
     }
     let mut c = ConfigItem::default();
     c.protocol = protocol;
@@ -317,7 +328,7 @@ fn body_to_item(body: ConfigCreateBody) -> Result<ConfigItem, String> {
     if c.name.is_empty() {
         c.name = c.peer.clone();
     }
-    Ok(c)
+    active_config(c)
 }
 
 async fn configs_create(
@@ -386,7 +397,7 @@ struct ParseBody {
 
 async fn configs_parse(Json(body): Json<ParseBody>) -> axum::response::Response {
     let protocol = body.protocol.unwrap_or_else(|| "CSQTT".into());
-    match parse_link_for_protocol(&body.link, &protocol) {
+    match parse_link_for_protocol(&body.link, &protocol).map_err(|e| e.to_string()).and_then(active_config) {
         Ok(c) => Json(json!(c)).into_response(),
         Err(e) => err(400, e.to_string()),
     }
@@ -772,7 +783,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     let _operation = state.vpn.operation.lock().await;
 
     let kind = ProtocolKind::from_id(&config.protocol).unwrap_or(ProtocolKind::Csqtt);
-    if matches!(kind, ProtocolKind::Wdtt | ProtocolKind::Mrtt) {
+    if retired_protocol(&config.protocol) {
         return err(400, "Этот протокол больше не поддерживается");
     }
 
@@ -2159,6 +2170,9 @@ async fn core_download_async_p(
     State(state): State<Arc<AppState>>,
     Path(proto): Path<String>,
 ) -> axum::response::Response {
+    if retired_protocol(&proto) {
+        return err(400, "Этот протокол больше не поддерживается");
+    }
     if *state.core_downloading.lock() {
         return err(409, "already downloading");
     }
@@ -2317,6 +2331,9 @@ async fn core_download_sync_p(
     State(state): State<Arc<AppState>>,
     Path(proto): Path<String>,
 ) -> axum::response::Response {
+    if retired_protocol(&proto) {
+        return err(400, "Этот протокол больше не поддерживается");
+    }
     if *state.core_downloading.lock() {
         return err(409, "already downloading");
     }

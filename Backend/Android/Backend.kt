@@ -787,10 +787,16 @@ class Backend(private val context: Context) {
         })
     }
 
+    private fun retiredProtocol(protocol: String): Boolean =
+        protocol.trim().lowercase(Locale.ROOT) in setOf(
+            "wdtt", "wdtto", "wdttor", "wdttor (wdtt)", "mrtt", "mrtt (turn vk/max)"
+        )
+
     private fun routeCore(method: String, rest: String): Pair<Int, String> {
         val slash = rest.indexOf('/')
         val protoRaw = if (slash > 0) rest.substring(0, slash) else rest
         val proto = URLDecoder.decode(protoRaw, "UTF-8")
+        if (retiredProtocol(proto)) return 400 to jsonErr("Этот протокол больше не поддерживается")
         val tail = if (slash > 0) rest.substring(slash + 1) else ""
 
         val cm = coreManager ?: return 500 to jsonErr("coreManager not ready")
@@ -1420,6 +1426,9 @@ class Backend(private val context: Context) {
     private fun parseLink(link: String, protocol: String = PROTO_CSQTT): JSONObject {
         val (normalizedLink, effectiveProtocol) = normalizeConfigLink(link, protocol)
         val lower = normalizedLink.trim().lowercase(Locale.ROOT)
+        require(!retiredProtocol(effectiveProtocol) &&
+            !lower.startsWith("wdtt://") && !lower.startsWith("mrtt://") &&
+            !lower.startsWith("mrttsub://")) { "Этот протокол больше не поддерживается" }
         if (lower.startsWith("jorey://")) {
             val encoded = normalizedLink.substringAfter("://")
             require(encoded.length in 1..32768) { "Invalid Jorey config size" }
@@ -1433,12 +1442,6 @@ class Backend(private val context: Context) {
         }
         if (lower.startsWith("tots://")) {
             return parseTots(normalizedLink)
-        }
-        if (lower.startsWith("wdtt://")) {
-            return parseWdtt(normalizedLink)
-        }
-        if (lower.startsWith("mrtt://") || lower.startsWith("mrttsub://")) {
-            return parseMrtt(normalizedLink)
         }
         return parseCsqtt(normalizedLink, effectiveProtocol).apply {
             when {
@@ -1984,8 +1987,7 @@ class Backend(private val context: Context) {
         val selectedId = sel.optLong("id", 0)
         if (selectedId == 0L) return 400 to jsonErr("no config selected")
         val protocol = sel.optString("protocol", PROTO_CSQTT)
-        if (protocol.equals(CoreManager.PROTO_WDTT, ignoreCase = true) ||
-            protocol.equals(PROTO_MRTT, ignoreCase = true)) {
+        if (retiredProtocol(protocol)) {
             return 400 to jsonErr("Этот протокол больше не поддерживается")
         }
         val settings = CoreManager.effectiveSettings(persistedSettings, protocol)

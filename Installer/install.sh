@@ -126,8 +126,10 @@ main() {
     mkdir -p "$TEMP_DIR"
 
     step "Получаю файлы..."
-    local lalune_zip="${TEMP_DIR}/LaLune-Linux.zip"
-    local backend_zip="${TEMP_DIR}/Backend-Linux.zip"
+    local suffix=""
+    if [ "$csqtt_asset" = client-linux-arm64 ]; then suffix="-arm64"; fi
+    local lalune_zip="${TEMP_DIR}/LaLune-Linux$suffix.zip"
+    local backend_zip="${TEMP_DIR}/Backend-Linux$suffix.zip"
     local csqtt_exe="${TEMP_DIR}/${csqtt_asset}"
     local csqtt219_asset="${csqtt_asset}"
     local csqtt219_exe="${TEMP_DIR}/csqtt-219"
@@ -161,8 +163,8 @@ main() {
         printf '%s' '2026.09.17.17.36' > "$latest_csqtt219"
         download "https://github.com/${REPO_CSQTTR}/releases/latest/download/${csqttr_asset}" "$csqttr_exe"
         download "$URL_CSQTTR_LATEST" "$latest_csqttr"
-        download "$URL_LALUNE_ZIP"  "$lalune_zip"
-        download "$URL_BACKEND_ZIP" "$backend_zip"
+        download "${URL_LALUNE_ZIP%.zip}$suffix.zip" "$lalune_zip"
+        download "${URL_BACKEND_ZIP%.zip}$suffix.zip" "$backend_zip"
         download "$URL_LATEST_CSQTT" "$latest_csqtt"
         download "$URL_ICON"         "$icon_file"
         if [ "$tots_supported" = "1" ]; then
@@ -193,7 +195,7 @@ main() {
     esac
     if [ -n "$jorey_asset" ]; then
         local release_url="https://github.com/${REPO_LALUNE}/releases/latest/download"
-        download "$release_url/$jorey_asset" "$TEMP_DIR/lalune-jorey"
+        download "$release_url/$jorey_asset" "$TEMP_DIR/$jorey_asset"
         download "$release_url/LATEST.Jorey" "$TEMP_DIR/LATEST.Jorey"
     fi
 
@@ -202,7 +204,7 @@ main() {
     mkdir -p "$APPDATA_DIR" "$APP_DIR"
     cp -f "$icon_file" "$ICON_PATH"
     if [ -n "$jorey_asset" ]; then
-        install -m 755 "$TEMP_DIR/lalune-jorey" "$APPDATA_DIR/lalune-jorey"
+        install -m 755 "$TEMP_DIR/$jorey_asset" "$APPDATA_DIR/lalune-jorey"
         install -m 644 "$TEMP_DIR/LATEST.Jorey" "$APPDATA_DIR/LATEST.Jorey"
     fi
 
