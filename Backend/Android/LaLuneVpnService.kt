@@ -121,6 +121,7 @@ class LaLuneVpnService : VpnService() {
         @Volatile var snapshotTotsWorkers = TotsWorkers()
             private set
         private val totsWorkersPattern = Regex("""\b(workers(?:_target|_max|_vk_workspace)?)=(\d+)\b""")
+        private val totsAnsiPattern = Regex("\\u001B\\[[0-?]*[ -/]*[@-~]")
 
         @Volatile var snapshotConnected: Boolean = false
         @Volatile var snapshotTunnelSleeping: Boolean = false
@@ -236,6 +237,10 @@ class LaLuneVpnService : VpnService() {
         snapshotSessionId = ""
         tunTxBytes.set(0)
         tunRxBytes.set(0)
+        snapshotActiveSessions = 0
+        snapshotTotsWorkers = TotsWorkers()
+        activeSessions = 0
+        trafficMB = "0.00"
         snapshotSessionId = java.util.UUID.randomUUID().toString()
         flowJob?.cancel()
         flowJob = scope.launch {
@@ -654,20 +659,27 @@ class LaLuneVpnService : VpnService() {
                 if (!coreManager.startCore(protocol, args = args, joreyLink = joreyLink, onLog = { line ->
                         Log.i(TAG, line)
                         notifyLog(this, line, core = true)
-                        when {
-                            line.contains("ToTS Android TUN connected") ||
-                                line.startsWith("JOREY_TUN_READY ") -> coreTunReady.complete(true)
-                            line.contains("ToTS status") -> {
-                                val fields = totsWorkersPattern.findAll(line)
-                                    .associate { it.groupValues[1] to it.groupValues[2].toInt() }
+                        val plain = totsAnsiPattern.replace(line, "")
+                        if (joreyLink == null && (plain.contains("ToTS status", ignoreCase = true) ||
+                                plain.contains("ToTS worker pool ready", ignoreCase = true) ||
+                                plain.contains("ToTS Android TUN connected", ignoreCase = true))) {
+                            val fields = totsWorkersPattern.findAll(plain)
+                                .mapNotNull { match -> match.groupValues[2].toIntOrNull()?.let { match.groupValues[1] to it } }
+                                .toMap()
+                            fields["workers"]?.let { active ->
+                                val previous = snapshotTotsWorkers
                                 snapshotTotsWorkers = TotsWorkers(
-                                    fields["workers"] ?: 0,
-                                    fields["workers_target"] ?: 0,
-                                    fields["workers_vk_workspace"] ?: 0,
-                                    fields["workers_max"] ?: 0,
+                                    active,
+                                    fields["workers_target"] ?: active,
+                                    fields["workers_vk_workspace"] ?: previous.workspace,
+                                    fields["workers_max"] ?: previous.max,
                                 )
-                                snapshotActiveSessions = snapshotTotsWorkers.active
+                                snapshotActiveSessions = active
                             }
+                        }
+                        when {
+                            plain.contains("ToTS Android TUN connected", ignoreCase = true) ||
+                                plain.startsWith("JOREY_TUN_READY ") -> coreTunReady.complete(true)
                             line.contains("[CORE] process exited") -> {
                                 if (!coreTunReady.complete(false) && joreyLink != null && isRunning) {
                                     scope.launch(Dispatchers.Main) { stopFlow() }
@@ -929,10 +941,16 @@ class LaLuneVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val isTots = snapshotProtocol.equals(CoreManager.PROTO_TOTS, ignoreCase = true)
+        val displayedActive = if (isTots) snapshotTotsWorkers.active else activeSessions
+        val displayedTraffic = if (isTots) {
+            String.format(java.util.Locale.ROOT, "%.2f",
+                (tunTxBytes.get().toDouble() + tunRxBytes.get().toDouble()) / 1048576.0)
+        } else trafficMB
         val text = when (connectionState) {
             "checking" -> "Проверка"
             "connected" -> if (snapshotTunnelSleeping) MESSAGE_SLEEPING
-                           else "Активных: $activeSessions | Трафик: $trafficMB МБ"
+                           else "Активных: $displayedActive | Трафик: $displayedTraffic МБ"
             else -> "Подключение"
         }
 
