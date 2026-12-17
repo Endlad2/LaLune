@@ -125,3 +125,6 @@ Backend/iOS/Tests/.build-transport/
 
 # Встраиваемый VK token fetcher (генерируется Core/TokenFetcher/build.sh).
 Backend/Desktop/assets/*.gz
+
+/Frontend/ios/Soar/LaluneSoar.xcframework/
+/Installer/launcher/lalune-soar-windows-x86_64.exe

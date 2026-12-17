@@ -25,6 +25,7 @@ pub enum ProtocolKind {
     /// MRTT — Go-клиент: туннель через TURN-серверы звонков VK и MAX.
     Mrtt,
     Jorey,
+    Soar,
 }
 
 impl ProtocolKind {
@@ -38,6 +39,7 @@ impl ProtocolKind {
             "WDTTOR" | "WDTTOR (WDTT)" | "WDTTO" | "WDTT" => Some(Self::Wdtt),
             "MRTT" | "MRTT (TURN VK/MAX)" => Some(Self::Mrtt),
             "JOREY" => Some(Self::Jorey),
+            "SOAR" => Some(Self::Soar),
             _ => None,
         }
     }
@@ -59,6 +61,7 @@ impl ProtocolKind {
             Self::Wdtt => "WDTToR",
             Self::Mrtt => "MRTT",
             Self::Jorey => "Jorey",
+            Self::Soar => "Soar",
         }
     }
 
@@ -71,6 +74,7 @@ impl ProtocolKind {
             Self::Wdtt => "WDTToR (WDTT)",
             Self::Mrtt => "MRTT (TURN VK/MAX)",
             Self::Jorey => "Jorey",
+            Self::Soar => "Soar",
         }
     }
 
@@ -83,6 +87,7 @@ impl ProtocolKind {
             Self::Wdtt => "Endlad2/wdtt-rslib",
             Self::Mrtt => "Endlad2/MRTT",
             Self::Jorey => "Endlad2/Jorey",
+            Self::Soar => "getlantern/soar-rs",
         }
     }
 
@@ -95,6 +100,7 @@ impl ProtocolKind {
             Self::Wdtt => "WDTToR: WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
             Self::Mrtt => "MRTT: туннель через TURN-серверы звонков VK и MAX.",
             Self::Jorey => "Jorey: TCP-туннель через TLS.",
+            Self::Soar => "Soar: TCP-туннель через DNS.",
         }
     }
 
@@ -107,6 +113,7 @@ impl ProtocolKind {
             Self::Wdtt => crate::core_manager::wdtt_asset_name(),
             Self::Mrtt => crate::core_manager::mrtt_asset_name(),
             Self::Jorey => crate::core_manager::jorey_asset_name(),
+            Self::Soar => crate::soar::BINARY,
         }
     }
 
@@ -119,6 +126,7 @@ impl ProtocolKind {
             Self::Wdtt => crate::core_manager::wdtt_local_filename(),
             Self::Mrtt => crate::core_manager::mrtt_local_filename(),
             Self::Jorey => crate::core_manager::jorey_local_filename(),
+            Self::Soar => crate::soar::BINARY,
         }
     }
 }
@@ -173,6 +181,14 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             "description": ProtocolKind::Jorey.description(),
             "coreAsset": ProtocolKind::Jorey.core_asset(),
         }),
+        serde_json::json!({
+            "id": ProtocolKind::Soar.id(),
+            "displayName": ProtocolKind::Soar.display_name(),
+            "repo": ProtocolKind::Soar.repo(),
+            "realtime": false,
+            "description": ProtocolKind::Soar.description(),
+            "coreAsset": ProtocolKind::Soar.core_asset(),
+        }),
     ]
 }
 
@@ -196,6 +212,7 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
         ],
         ProtocolKind::Rovs => vec!["rovsSettings"],
         ProtocolKind::Jorey => vec!["ipRoutingMode", "ipRoutingIps"],
+        ProtocolKind::Soar => Vec::new(),
         ProtocolKind::Tots => vec![
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
@@ -238,6 +255,7 @@ pub fn build_args(
         ProtocolKind::Wdtt => build_wdtt_args(config, settings)?,
         ProtocolKind::Mrtt => build_mrtt_args(config, settings, listen_port, &crate::state::app_dir()?)?,
         ProtocolKind::Jorey => Vec::new(),
+        ProtocolKind::Soar => crate::soar::Profile::from_link(&config.raw_link)?.args(listen_port),
     })
 }
 
@@ -1096,6 +1114,7 @@ pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
         ProtocolKind::Wdtt => "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2",
         ProtocolKind::Mrtt => "mrtt://<base64url>",
         ProtocolKind::Jorey => "jorey://<base64url>",
+        ProtocolKind::Soar => "soar://<base64url>",
     }
 }
 

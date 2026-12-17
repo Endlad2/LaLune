@@ -13,6 +13,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+void *lalune_soar_start(const char *config_json, uint16_t listen_port);
+uint16_t lalune_soar_port(void *handle);
+void lalune_soar_stop(void *handle);
+
 typedef void (*csqtt_log_callback)(const char* message);
 
 void csqtt_set_log_callback(csqtt_log_callback callback);

@@ -23,6 +23,10 @@ import WebKit
     private var watchdogTimer: Timer?
     private var sessionExport: (directory: URL, result: FlutterResult)?
 
+    private var soarChannel: FlutterMethodChannel?
+    private let soarQueue = DispatchQueue(label: "com.lalune.soar-import")
+    // This state is owned by soarQueue and independent of the selected VPN.
+    private var soarImports: [Int: UnsafeMutableRawPointer] = [:]
     private var configLinkChannel: FlutterMethodChannel?
     private var pendingConfigLink: String?
     private var configLinkReady = false
@@ -52,6 +56,54 @@ import WebKit
         self.window = window
         backend?.attach(window: window)
         guard let controller = window.rootViewController as? FlutterViewController else { return }
+        soarChannel?.setMethodCallHandler(nil)
+        let soar = FlutterMethodChannel(name: "lalune/soar", binaryMessenger: controller.binaryMessenger)
+        soarChannel = soar
+        soar.setMethodCallHandler { [weak self] call, result in
+            guard let self else {
+                result(FlutterError(code: "soar_unavailable", message: nil, details: nil))
+                return
+            }
+            let arguments = call.arguments as? [String: Any]
+            switch call.method {
+            case "startSocks":
+                guard let config = arguments?["config"] as? String,
+                      (2...65536).contains(config.utf8.count),
+                      !config.utf8.contains(0) else {
+                    result(FlutterError(code: "invalid_config", message: "Invalid Soar configuration", details: nil))
+                    return
+                }
+                self.soarQueue.async {
+                    guard self.soarImports.count < 4,
+                          let handle = config.withCString({ lalune_soar_start($0, 0) }) else {
+                        DispatchQueue.main.async {
+                            result(FlutterError(code: "soar_start_failed", message: "Could not start Soar SOCKS5", details: nil))
+                        }
+                        return
+                    }
+                    let port = Int(lalune_soar_port(handle))
+                    guard port != 0, self.soarImports[port] == nil else {
+                        lalune_soar_stop(handle)
+                        DispatchQueue.main.async {
+                            result(FlutterError(code: "soar_start_failed", message: "Invalid Soar listener", details: nil))
+                        }
+                        return
+                    }
+                    self.soarImports[port] = handle
+                    DispatchQueue.main.async { result(port) }
+                }
+            case "stopSocks":
+                let port = arguments?["port"] as? Int
+                self.soarQueue.async {
+                    if let port, let handle = self.soarImports.removeValue(forKey: port) {
+                        lalune_soar_stop(handle)
+                    }
+                    DispatchQueue.main.async { result(nil) }
+                }
+            default:
+                result(FlutterMethodNotImplemented)
+            }
+        }
         let links = FlutterMethodChannel(
             name: "com.lalune/config-links", binaryMessenger: controller.binaryMessenger
         )

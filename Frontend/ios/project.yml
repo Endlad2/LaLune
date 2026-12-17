@@ -48,6 +48,9 @@ targets:
           - "Info.plist"
       - path: Entitlements
         buildPhase: none
+    dependencies:
+      - framework: Soar/LaluneSoar.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lalune.lalune

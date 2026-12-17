@@ -61,6 +61,14 @@ their own licenses. They are not covered by the Apache License.
      `Core/MaxTurn` is LaLune's own code (Apache 2.0); it only automates a MAX
      page in Chromium and does not include MRTT sources.
 
+  d) Soar
+     License: Apache License, Version 2.0
+     Upstream: https://github.com/getlantern/soar-rs
+     Revision: 062dab34df415db6a4abe8ace4ec4a80bb1b1128
+     The LaLune Soar wrapper is in Core/Soar.
+     The TUN bridge uses tun2proxy: https://github.com/tun2proxy/tun2proxy
+     License: MIT (LICENSES/tun2proxy-MIT.txt).
+
 3. Third-party dependencies
 ---------------------------
 Rust, Dart/Flutter, Kotlin/Android, Swift/iOS and Go dependencies are used

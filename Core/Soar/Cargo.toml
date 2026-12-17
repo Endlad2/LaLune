@@ -1,0 +1,21 @@
+[package]
+name = "lalune-soar"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+soar = { git = "https://github.com/getlantern/soar-rs", rev = "062dab34df415db6a4abe8ace4ec4a80bb1b1128" }
+base64 = "0.22"
+ed25519-dalek = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "time", "sync", "macros", "io-util", "rt", "signal"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

@@ -180,6 +180,10 @@ where F: FnMut(&str),
     write_file(&appdata.join("lalune-jorey.exe"), include_bytes!(concat!(env!("OUT_DIR"), "/lalune-jorey.exe")))?;
     write_file(&appdata.join("LATEST.Jorey"), include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.Jorey")))?;
 
+    log("Кладу ядро Soar");
+    write_file(&appdata.join("lalune-soar.exe"), include_bytes!(concat!(env!("OUT_DIR"), "/lalune-soar.exe")))?;
+    write_file(&appdata.join("LATEST.Soar"), include_bytes!(concat!(env!("OUT_DIR"), "/LATEST.Soar")))?;
+
     // LATEST
     log("Кладу LATEST.Csqtt + LATEST.CSQTT-2.1.9 + LATEST.CSQTTR");
     write_file(&appdata.join("LATEST.Csqtt"), LATEST_CSQTT)?;

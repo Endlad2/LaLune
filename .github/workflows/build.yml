@@ -156,6 +156,36 @@ jobs:
         run: |
           rustup target add "${{ matrix.target }}"
           cargo build --locked --release --manifest-path Core/Jorey/Cargo.toml --target "${{ matrix.target }}"
+      - name: Build and verify Soar
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="${{ matrix.target }}"
+          rustup target add "$target"
+          cargo test --locked --manifest-path Core/Soar/Cargo.toml --target "$target"
+          cargo build --locked --release --manifest-path Core/Soar/Cargo.toml --bin lalune-soar --target "$target"
+          mkdir -p soar-stage
+          case "$target" in
+            x86_64-unknown-linux-gnu) asset=lalune-soar-linux-x86_64 ;;
+            aarch64-unknown-linux-gnu) asset=lalune-soar-linux-aarch64 ;;
+            x86_64-pc-windows-msvc) asset=lalune-soar-windows-x86_64.exe ;;
+            aarch64-apple-darwin) asset=lalune-soar-macos-aarch64 ;;
+            x86_64-apple-darwin) asset=lalune-soar-macos-x86_64 ;;
+            *) exit 1 ;;
+          esac
+          exe=""
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
+          install -m 755 "Core/Soar/target/$target/release/lalune-soar$exe" "soar-stage/$asset"
+          "soar-stage/$asset" --help | grep -F -- "--resolver"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --force --sign - "soar-stage/$asset"
+            codesign --verify --strict "soar-stage/$asset"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Soar-${{ matrix.target }}
+          path: soar-stage/*
+          if-no-files-found: error
       - name: Stage Unix core
         if: runner.os != 'Windows'
         shell: bash
@@ -325,12 +355,23 @@ jobs:
           name: Jorey-${{ matrix.rust_arch }}-unknown-linux-gnu
           path: Output
 
+      - name: Fetch Soar for the Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: Soar-${{ matrix.rust_arch }}-unknown-linux-gnu
+          path: Output
+
       - name: Build and verify self-contained DEB and RPM packages
         env:
           PACKAGE_VERSION: ${{ needs.prepare-version.outputs.version }}
           PACKAGE_ARCH: ${{ matrix.arch }}
           PACKAGE_BUILD: ${{ needs.prepare-version.outputs.build_ref }}
         run: bash scripts/package-linux.sh
+
+      - name: Bundle Soar for portable Linux
+        run: |
+          python3 scripts/bundle-desktop-soar.py Output/LaLune-Linux.zip "Output/lalune-soar-linux-${{ matrix.rust_arch }}"
+          python3 scripts/bundle-desktop-soar.py Output/Backend-Linux.zip "Output/lalune-soar-linux-${{ matrix.rust_arch }}"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -472,6 +513,12 @@ jobs:
           name: Jorey-x86_64-pc-windows-msvc
           path: Installer/launcher
 
+      - name: Fetch Soar for the Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Soar-x86_64-pc-windows-msvc
+          path: Installer/launcher
+
       - name: Build (CI mode)
         shell: cmd
         env:
@@ -479,6 +526,14 @@ jobs:
           LALUNE_CACHED_BACKEND: ${{ steps.backend.outputs.cache-hit }}
           LALUNE_CACHED_FRONTEND: ${{ steps.frontend.outputs.cache-hit }}
         run: python build.py --ci --no-clean --target windows
+
+      - name: Bundle Soar for portable Windows
+        shell: bash
+        run: |
+          for zip in LaLune-Windows.zip Backend-Windows.zip; do
+            python scripts/bundle-desktop-soar.py "Output/$zip" Installer/launcher/lalune-soar-windows-x86_64.exe \
+              --windows-runtime Installer/launcher/lalune-jorey-windows-x86_64.zip
+          done
 
       - name: Set Windows ToTS path
         shell: pwsh
@@ -545,13 +600,13 @@ jobs:
         id: cores
         with:
           path: .cache/openwrt-ci/cores.zip
-          key: openwrt-cores-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}
+          key: openwrt-cores-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}
 
       - uses: actions/cache@v4
         id: backend
         with:
           path: Backend/OpenWRT/output/
-          key: openwrt-backend-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
+          key: openwrt-backend-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
 
       - name: Build OpenWRT backend + bundled cores
         if: steps.backend.outputs.cache-hit != 'true'
@@ -621,13 +676,13 @@ jobs:
         id: cores
         with:
           path: .cache/openwrt-ci/cores.zip
-          key: openwrt-cores-ramips-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-ramips.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}
+          key: openwrt-cores-ramips-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-ramips.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}
 
       - uses: actions/cache@v4
         id: backend
         with:
           path: Backend/OpenWRT/output/
-          key: openwrt-backend-ramips-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-ramips.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
+          key: openwrt-backend-ramips-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-ramips.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
 
       - name: Build ramips (mipsel_24kc) backend and bundled cores
         if: steps.backend.outputs.cache-hit != 'true'
@@ -673,6 +728,7 @@ jobs:
             Backend/OpenWRT/output/rovs-client-ramips
             Backend/OpenWRT/output/csqtt-219-ramips
             Backend/OpenWRT/output/tots-openwrt-ramips
+            Backend/OpenWRT/output/lalune-soar-ramips
           if-no-files-found: error
           compression-level: 0
 
@@ -758,13 +814,13 @@ jobs:
         id: cores
         with:
           path: .cache/openwrt-ci/cores.zip
-          key: openwrt-cores-${{ matrix.abi }}-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-multiarch.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}
+          key: openwrt-cores-${{ matrix.abi }}-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-multiarch.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}
 
       - uses: actions/cache@v4
         id: backend
         with:
           path: Backend/OpenWRT/output/
-          key: openwrt-backend-${{ matrix.abi }}-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-multiarch.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
+          key: openwrt-backend-${{ matrix.abi }}-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-multiarch.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
 
       - name: Build ${{ matrix.abi }} backend and bundled cores (+ smoke test)
         if: steps.backend.outputs.cache-hit != 'true'
@@ -1070,6 +1126,13 @@ jobs:
           done
           install -m 644 "$staging/LATEST.ToTS" Frontend/assets/LATEST.ToTS
 
+      - name: Build Android Soar core
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+          bash scripts/build-soar-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
+
       - name: Build Android Jorey core
         shell: bash
         run: |
@@ -1159,6 +1222,8 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/libjorey.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_soar.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_soar_tun.so"
           done
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
@@ -1435,11 +1500,23 @@ jobs:
           path: release/jorey
           merge-multiple: true
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Soar-*
+          path: release/soar
+          merge-multiple: true
+
       - name: Assemble and verify release files
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release/assets
+          for asset in lalune-soar-{linux-x86_64,linux-aarch64,macos-x86_64,macos-aarch64,windows-x86_64.exe}; do
+            test -s "release/soar/$asset"
+            cp "release/soar/$asset" release/assets/
+          done
+          awk -F '"' '/^version = "/ { print $2; exit }' Core/Soar/Cargo.toml > release/assets/LATEST.Soar
+          test -s release/assets/LATEST.Soar
           for asset in lalune-jorey-{linux-x86_64,linux-aarch64,macos-x86_64,macos-aarch64,windows-x86_64.zip}; do
             test -s "release/jorey/$asset"
             cp "release/jorey/$asset" release/assets/
@@ -1470,7 +1547,7 @@ jobs:
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
           cp release/openwrt-ramips/lalune-openwrt-cores-ramips.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips-lean release/assets/
-          for core in csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client; do
+          for core in csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client lalune-soar; do
             cp "release/openwrt-ramips/$core-ramips" release/assets/
           done
           for abi in x86_64 i386 armv7 armv5 mips; do
@@ -1493,6 +1570,17 @@ jobs:
                   entry = archive.getinfo(helper)
                   if not entry.file_size or (platform == "Linux" and not (entry.external_attr >> 16) & 0o111):
                       raise SystemExit(f"Empty or non-executable WB login helper in {platform} bundle")
+          for archive_name, core_name in [
+              ("LaLune-Windows.zip", "lalune-soar.exe"),
+              ("Backend-Windows.zip", "lalune-soar.exe"),
+              ("LaLune-Linux.zip", "lalune-soar"),
+              ("Backend-Linux.zip", "lalune-soar"),
+              ("LaLune-Linux-arm64.zip", "lalune-soar"),
+              ("Backend-Linux-arm64.zip", "lalune-soar"),
+          ]:
+              with zipfile.ZipFile(root / archive_name) as archive:
+                  entry = archive.getinfo(core_name)
+                  assert entry.file_size and (entry.external_attr >> 16) & 0o111, (archive_name, core_name)
           installer_zip = root / "Installer-Windows.zip"
           with zipfile.ZipFile(installer_zip) as archive:
               names = archive.namelist()
@@ -1505,6 +1593,8 @@ jobs:
                   raise SystemExit("Installer EXE does not embed csqtt-219.exe; refusing to publish stale/broken installer")
               if b"lalune-wb-chat-login.exe" not in data:
                   raise SystemExit("Installer EXE does not embed the WB login helper")
+              if b"lalune-soar.exe" not in data:
+                  raise SystemExit("Installer EXE does not embed Soar")
               print(f"Verified installer: {exe_names[0]}, {len(data)} bytes, sha256={hashlib.sha256(data).hexdigest()}")
           for path in sorted(root.iterdir()):
               print(f"{path.name}: {path.stat().st_size} bytes, sha256={hashlib.sha256(path.read_bytes()).hexdigest()}")

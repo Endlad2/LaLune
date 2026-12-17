@@ -261,6 +261,7 @@ function openProfile(profile) {
       profileFields.protocol.prepend(new Option("Выберите поддерживаемый протокол", ""));
     }
     profileFields.protocol.value = protocol ?? "";
+    if (protocol?.toLowerCase() === "soar") profileFields.link.value = profile.rawLink ?? "";
     for (const key of ["name", "peer", "password", "hashes"]) {
       profileFields[key].value = profile[key] ?? "";
     }
@@ -291,6 +292,10 @@ profileForm.addEventListener("submit", (event) => {
   const peer = profileFields.peer.value.trim();
   const password = profileFields.password.value;
   const hashes = profileFields.hashes.value.trim();
+  if (protocol.toLowerCase() === "soar" && !link.toLowerCase().startsWith("soar://")) {
+    message("profile-message", "Введите ссылку soar://.", true);
+    return;
+  }
   if (!link && (!peer || !password)) {
     message("profile-message", "Введите ссылку либо адрес сервера и пароль.", true);
     return;

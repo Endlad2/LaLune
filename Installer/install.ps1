@@ -323,6 +323,12 @@ function Main {
     } finally { $archive.Dispose() }
     Copy-Item -LiteralPath $joreyMarker -Destination (Join-Path $APPDATA_DIR 'LATEST.Jorey') -Force
 
+    Write-Step 'Кладу ядро Soar'
+    Download-File -Url "$releaseUrl/lalune-soar-windows-x86_64.exe" -Dest (Join-Path $TEMP_DIR 'lalune-soar.exe')
+    Download-File -Url "$releaseUrl/LATEST.Soar" -Dest (Join-Path $TEMP_DIR 'LATEST.Soar')
+    Copy-Item -LiteralPath (Join-Path $TEMP_DIR 'lalune-soar.exe') -Destination (Join-Path $APPDATA_DIR 'lalune-soar.exe') -Force
+    Copy-Item -LiteralPath (Join-Path $TEMP_DIR 'LATEST.Soar') -Destination (Join-Path $APPDATA_DIR 'LATEST.Soar') -Force
+
     # Ярлыки
     Write-Step 'Создаю ярлыки'
     Create-AllShortcuts -TargetExe $LAUNCHER_EXE -IconPath $iconDest

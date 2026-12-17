@@ -69,6 +69,7 @@ final class TunnelSession {
     private var udpNat: TunnelUdpNat?
     private var resolver: TunnelResolver?
     private var socksServer: TunnelSocks5Server?
+    private var soarProxy: UnsafeMutableRawPointer?
     private var routing: Ipv4Routing?
     private var callKeepAlive: CallKeepAlive?
     private var tickTimer: DispatchSourceTimer?
@@ -174,9 +175,13 @@ final class TunnelSession {
         let protocolName = (config["protocol"] as? String)
             ?? (settings["protocol"] as? String) ?? "CSQTT"
         let upper = protocolName.uppercased()
+        if upper == "SOAR" {
+            startSoarLocked(config: config, settings: settings, completion: completion)
+            return
+        }
         let rovs = upper == "ROVS"
         guard upper.hasPrefix("CSQTT") || rovs else {
-            fail("iOS поддерживает только CSQTT/CSQTTR/RoVS", completion: completion)
+            fail("iOS поддерживает только CSQTT/CSQTTR/RoVS/Soar", completion: completion)
             return
         }
         self.protocolName = rovs ? "RoVS" : (upper.hasPrefix("CSQTTR") ? "CSQTTR" : protocolName)
@@ -317,6 +322,64 @@ final class TunnelSession {
     }
 
     // MARK: - Core readiness
+
+    private func startSoarLocked(config: [String: Any], settings: [String: Any],
+                                 completion: @escaping (Result<StartResult, Error>) -> Void) {
+        protocolName = "Soar"
+        guard !temporary else {
+            fail("Проверка задержки Soar в iOS не поддерживается", completion: completion)
+            return
+        }
+        guard let soar = config["soarConfig"] as? [String: Any],
+              let resolvers = soar["resolvers"] as? [String], !resolvers.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: soar),
+              let json = String(data: data, encoding: .utf8) else {
+            fail("Некорректный профиль Soar", completion: completion)
+            return
+        }
+        // Incy's existing bypass list currently accepts IPv4 CIDRs only.
+        // Do not start a system tunnel whose resolver sockets could loop.
+        var bypass = Self.splitList(settings["ipRoutingIps"] as? String)
+        for resolver in resolvers {
+            let parts = resolver.split(separator: ":", omittingEmptySubsequences: false)
+            guard (1...2).contains(parts.count),
+                  let address = PacketCodec.ipv4Address(String(parts[0])),
+                  parts.count == 1 || UInt16(parts[1]).map({ $0 != 0 }) == true else {
+                fail("Soar с Incy требует IPv4-адреса DNS-резолверов", completion: completion)
+                return
+            }
+            bypass.append("\(PacketCodec.ipv4String(address))/32")
+        }
+        routesForSoar(bypass: bypass, settings: settings)
+        setPhase("starting-socks5")
+        guard let handle = json.withCString({ lalune_soar_start($0, IncyConfig.socksPort) }) else {
+            fail("Не удалось запустить SOCKS5 для Soar", completion: completion)
+            return
+        }
+        let port = lalune_soar_port(handle)
+        guard port == IncyConfig.socksPort else {
+            lalune_soar_stop(handle)
+            fail("Не удалось открыть локальный порт Soar", completion: completion)
+            return
+        }
+        soarProxy = handle
+        socksPort = port
+        rxBytes = 0
+        txBytes = 0
+        running = true
+        callModeEnabled = settings["iosCallMode"] as? Bool ?? true
+        if callModeEnabled {
+            let call = CallKeepAlive(log: { [weak self] line in self?.log(line) })
+            if call.start() { callKeepAlive = call }
+        }
+        openIncy(port: port, requireRouting: true, completion: completion)
+    }
+
+    private func routesForSoar(bypass: [String], settings: [String: Any]) {
+        routing = Ipv4Routing(localRanges: true, extraCidrs: bypass,
+                              extraDomains: Self.splitList(settings["directDomains"] as? String),
+                              includeServices: false)
+    }
 
     private func resetReadiness() {
         readinessLock.lock()
@@ -645,11 +708,20 @@ final class TunnelSession {
             }
         }
 
-        // Traffic bookkeeping for the UI.
+        openIncy(port: port, requireRouting: false, completion: completion)
+    }
+
+    private func openIncy(port: UInt16, requireRouting: Bool,
+                          completion: @escaping (Result<StartResult, Error>) -> Void) {
         setPhase("opening-incy")
         let incy = makeIncyConfig(port: port)
         guard let routingURL = incy.routingProfileURL,
               let connectURL = IncyConfig.connectURL else {
+            if requireRouting {
+                teardownLocked()
+                fail("Не удалось настроить маршруты Soar для Incy", completion: completion)
+                return
+            }
             setPhase("connected")
             setState("connected", "Прокси запущен; не удалось подготовить команду Incy")
             completion(.success(StartResult(port: port, incyOpened: false, incyURL: "")))
@@ -661,6 +733,11 @@ final class TunnelSession {
         log("[INCY] routing profile \(routingOpened ? "sent" : "could not open") " +
             "directIPs=\(incy.bypassArgument.split(separator: ",").count) " +
             "directDomains=\(incy.domainArgument.split(separator: ",").count)")
+        if requireRouting, !routingOpened {
+            teardownLocked()
+            fail("Incy не открыл настройки маршрутизации Soar", completion: completion)
+            return
+        }
         incyOpened = routingOpened
         setPhase("connecting-incy")
 
@@ -675,6 +752,11 @@ final class TunnelSession {
                 return
             }
             let connectOpened = self.openURL(connectURL)
+            if requireRouting, !connectOpened {
+                self.teardownLocked()
+                self.fail("Не удалось открыть Incy для Soar", completion: completion)
+                return
+            }
             self.incyOpened = routingOpened && connectOpened
             self.log("[INCY] automatic connect command \(connectOpened ? "sent" : "failed")")
             self.setPhase("connected")
@@ -733,6 +815,12 @@ final class TunnelSession {
             self.setPhase("stopping")
             self.setState("disconnecting", "Отключение...")
             self.teardownLocked()
+            if !self.coreStopPending {
+                self.setPhase("idle")
+                self.setState("disconnected", "")
+                completion?()
+                return
+            }
             DispatchQueue.global(qos: .userInitiated).async {
                 if self.protocolName.uppercased() == "ROVS" {
                     _ = rovs_stop()
@@ -769,6 +857,10 @@ final class TunnelSession {
         tickTimer?.cancel(); tickTimer = nil
         readyTimer?.cancel(); readyTimer = nil
         socksServer?.stop(); socksServer = nil
+        if let handle = soarProxy {
+            lalune_soar_stop(handle)
+            soarProxy = nil
+        }
         tcpStack?.closeAll(); tcpStack = nil
         udpNat?.closeAll(); udpNat = nil
         resolver?.clearCache(); resolver = nil

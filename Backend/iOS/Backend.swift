@@ -260,7 +260,7 @@ public final class Backend {
                 return (200, json(["path": CoreManager.shared.corePath() ?? ""]))
             case ("GET", "/core/protocols"):
                 return (200, """
-                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"}]
+                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"},{"id":"Soar","displayName":"Soar","repo":"getlantern/soar-rs","realtime":false,"description":"DNS-туннель для TCP через Incy","coreAsset":"embedded"}]
                 """)
             case ("DELETE", "/core"):
                 if let p = CoreManager.shared.corePath() {
@@ -637,6 +637,9 @@ public final class Backend {
         var parsed: [String: Any]
         if let link = b["link"] as? String, !link.isEmpty {
             parsed = parseLink(link, protocol: b["protocol"] as? String ?? "CSQTT")
+            if (parsed["protocol"] as? String)?.lowercased() == "soar", parsed["soarConfig"] == nil {
+                return (400, err("Invalid Soar profile link"))
+            }
         } else {
             parsed = [
                 "protocol": b["protocol"] as? String ?? "CSQTT",
@@ -670,6 +673,24 @@ public final class Backend {
 
     private func parseLink(_ link: String, protocol protocolName: String = "CSQTT") -> [String: Any] {
         let lower = link.lowercased()
+        if lower.hasPrefix("soar://") {
+            let encoded = String(link.dropFirst("soar://".count))
+            if (1...16384).contains(encoded.utf8.count),
+               encoded.range(of: "^[A-Za-z0-9_-]+={0,2}$", options: .regularExpression) != nil {
+                let base64 = encoded.replacingOccurrences(of: "-", with: "+")
+                    .replacingOccurrences(of: "_", with: "/")
+                let padding = (4 - base64.utf8.count % 4) % 4
+                if let data = Data(base64Encoded: base64 + String(repeating: "=", count: padding)),
+                   let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   let zone = config["zone"] as? String, (1...253).contains(zone.utf8.count),
+                   zone.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil,
+                   let pubkey = config["pubkey"] as? String, (43...44).contains(pubkey.utf8.count),
+                   let resolvers = config["resolvers"] as? [String], (1...16).contains(resolvers.count) {
+                    return ["protocol": "Soar", "name": zone, "peer": zone, "soarConfig": config]
+                }
+            }
+            return ["protocol": "Soar", "name": "Soar", "peer": ""]
+        }
         if lower.hasPrefix("jorey://") {
             let encoded = String(link.dropFirst("jorey://".count))
                 .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -797,9 +818,15 @@ public final class Backend {
         return .success((config, (config["id"] as? NSNumber)?.int64Value ?? 0))
     }
 
-    /// The iOS core only understands plaintext `csqtt://`/`csqttr://` links.
+    /// Profiles used by the temporary latency check are validated before use.
     private func parseLinkForTunnel(_ link: String, protocol name: String?) -> [String: Any]? {
         let lower = link.lowercased()
+        if lower.hasPrefix("soar://") {
+            var parsed = parseLink(link, protocol: "Soar")
+            guard parsed["soarConfig"] != nil else { return nil }
+            parsed["id"] = NSNumber(value: -1)
+            return parsed
+        }
         guard ["rovs://connect?", "csqttr://connect?", "csqtt://connect?"].contains(where: { lower.hasPrefix($0) }) else { return nil }
         let parsed = parseLink(link, protocol: name ?? "CSQTT")
         guard let peer = parsed["peer"] as? String,

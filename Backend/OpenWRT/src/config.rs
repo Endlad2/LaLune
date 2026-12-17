@@ -170,7 +170,7 @@ pub fn normalize_for_core(
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
     let mut best: Option<(usize, &str)> = None;
-    for scheme in ["rovs://", "csqttr://", "csqtt://", "olcrtc://", "tots://", r"tots\://"] {
+    for scheme in ["rovs://", "csqttr://", "csqtt://", "olcrtc://", "tots://", r"tots\://", "soar://"] {
         if let Some(i) = lower.find(scheme) {
             if best.map_or(true, |(b, _)| i < b) {
                 best = Some((i, scheme));
@@ -199,6 +199,8 @@ pub fn normalize_for_core(
     let opaque_csqtt = scheme == "csqtt://" && !after_scheme.to_ascii_lowercase().starts_with("connect?");
     let effective = explicit.unwrap_or(if scheme == "tots://" || scheme == r"tots\://" {
         Core::Tots
+    } else if scheme == "soar://" {
+        Core::Soar
     } else if scheme == "rovs://" {
         Core::Rovs
     } else if scheme == "csqttr://" {
@@ -222,6 +224,16 @@ pub fn parse_for_core(link: &str, core: crate::bundled_cores::Core) -> Result<Co
     let link = link.trim();
     if core == crate::bundled_cores::Core::Tots {
         return parse_tots(link);
+    }
+    if core == crate::bundled_cores::Core::Soar {
+        let profile = crate::soar::Profile::from_link(link)?;
+        return Ok(ConfigItem {
+            protocol: core.id().into(),
+            peer: profile.zone.clone(),
+            name: profile.zone,
+            raw_link: link.into(),
+            ..ConfigItem::default()
+        });
     }
     if !link.starts_with("csqtt://") {
         return Err(anyhow!("Для этого ядра нужна ссылка csqtt://"));

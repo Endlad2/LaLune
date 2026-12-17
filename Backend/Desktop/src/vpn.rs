@@ -179,6 +179,7 @@ pub struct VpnRuntime {
     pub core_tun_name: Mutex<String>,
     pub lifecycle: tokio::sync::Mutex<()>,
     pub operation: tokio::sync::Mutex<()>,
+    pub soar_tunnel: Mutex<Option<crate::soar_tunnel::Tunnel>>,
     pub watchdog: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -233,6 +234,7 @@ impl VpnRuntime {
             core_peer: Mutex::new(String::new()),
             lifecycle: tokio::sync::Mutex::new(()),
             operation: tokio::sync::Mutex::new(()),
+            soar_tunnel: Mutex::new(None),
             watchdog: Mutex::new(None),
         }
     }
@@ -359,6 +361,8 @@ impl VpnRuntime {
     }
 
     pub async fn stop_tun(&self) {
+        let soar = { self.soar_tunnel.lock().take() };
+        if let Some(soar) = soar { soar.stop().await; }
         self.running.store(false, Ordering::Release);
         self.session_id.lock().clear();
         *self.active_config_id.lock() = 0;
@@ -439,7 +443,7 @@ pub fn configure_bypass_routes(
 }
 
 #[cfg(target_os = "windows")]
-fn get_physical_gateway() -> String {
+pub(crate) fn get_physical_gateway() -> String {
     use std::process::Command;
     let out = match Command::new("cmd").args(["/c", "route", "print", "0.0.0.0"]).output() {
         Ok(o) => o,

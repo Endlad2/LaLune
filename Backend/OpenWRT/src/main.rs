@@ -19,6 +19,8 @@ mod lua_runtime;
 mod panel;
 mod settings;
 mod socks5;
+#[path = "../../soar.rs"]
+mod soar;
 mod state;
 mod tots;
 mod vk;

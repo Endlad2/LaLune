@@ -293,6 +293,7 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
         ("csqttr-core", "LATEST.Csqttr"),
         ("rovs-core", "LATEST.RoVS"),
         ("tots-client", "LATEST.ToTS"),
+        ("lalune-soar", "LATEST.Soar"),
     ] {
         if name == "tots-client" && !cfg!(target_arch = "aarch64") {
             continue; // Only the arm64 ToTS release exists.
@@ -300,7 +301,7 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
         let dest = app_dir.join(name);
         let source = bundled.join(name);
         let marker_path = app_dir.join(marker);
-        if name == "rovs-core" && !source.is_file() { continue; } // Older DMGs lack RoVS.
+        if matches!(name, "rovs-core" | "lalune-soar") && !source.is_file() { continue; } // Older DMGs lack RoVS.
         if dest.exists() && (name != "tots-client"
             || fs::read_to_string(&marker_path).is_ok_and(|version| {
                 version.trim() == crate::core_manager::TOTS_CORE_VERSION
@@ -336,6 +337,14 @@ fn seed_macos_cores(app_dir: &std::path::Path) -> Result<()> {
 /// Бэкенд и интерфейс стоят в разных каталогах: бэкенд — в `<app_dir>`
 /// (`~/.la-lune/LaLuneManager`), интерфейс — в `<app_dir>/app/LaLune`.
 /// build.py кладёт ядра в сборку интерфейса, поэтому проверяем оба места.
+pub fn soar_binary(app_dir: &std::path::Path) -> Option<PathBuf> {
+    let name = crate::soar::BINARY;
+    bundled_core(name).or_else(|| {
+        let path = app_dir.join(name);
+        path.is_file().then_some(path)
+    })
+}
+
 pub fn bundled_core(name: &str) -> Option<PathBuf> {
     let backend_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     let mut candidates = vec![backend_dir.join(name), backend_dir.join("app").join(name)];

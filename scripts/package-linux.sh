@@ -63,6 +63,9 @@ done
 install -m 755 "Output/lalune-jorey-linux-$rpm_arch" "$cores/lalune-jorey"
 sed -n 's/^version = "\([^"]*\)"/\1/p' Core/Jorey/Cargo.toml > "$cores/LATEST.Jorey"
 test -s "$cores/LATEST.Jorey"
+install -m 755 "Output/lalune-soar-linux-$rpm_arch" "$cores/lalune-soar"
+awk -F '"' '/^version = "/ { print $2; exit }' Core/Soar/Cargo.toml > "$cores/LATEST.Soar"
+test -s "$cores/LATEST.Soar"
 install -m 755 tots-source/target/release/tots-client "$cores/tots-client"
 printf '%s\n' "$csqtt" > "$cores/LATEST.Csqtt"
 printf '%s\n' "$csqtt219" > "$cores/LATEST.CSQTT-2.1.9"
@@ -72,7 +75,7 @@ printf '%s\n' "$TOTS_REVISION" > "$cores/LATEST.ToTS"
 chmod 755 "$cores/"*-core "$cores/csqtt-219" "$cores/tots-client"
 # Reject mixed-architecture bundles, including compressed embedded VK helper.
 gzip -dc "Backend/Desktop/assets/token-fetcher-linux-$PACKAGE_ARCH.gz" > "$tmp/token-fetcher"
-for binary in "$prefix/LaLuneManager" "$prefix/app/LaLune" "$prefix/app/lalune-wb-chat-login" "$prefix/app/lalune-max-turn" "$cores/csqtt-core" "$cores/csqtt-219" "$cores/csqttr-core" "$cores/rovs-core" "$cores/tots-client" "$cores/lalune-jorey" "$tmp/token-fetcher" "$prefix/app/lib/"*.so; do
+for binary in "$prefix/LaLuneManager" "$prefix/app/LaLune" "$prefix/app/lalune-wb-chat-login" "$prefix/app/lalune-max-turn" "$cores/csqtt-core" "$cores/csqtt-219" "$cores/csqttr-core" "$cores/rovs-core" "$cores/tots-client" "$cores/lalune-jorey" "$cores/lalune-soar" "$tmp/token-fetcher" "$prefix/app/lib/"*.so; do
     test -s "$binary"
     readelf -h "$binary" | grep -F "$machine" >/dev/null || { echo "Wrong ELF architecture: $binary" >&2; exit 1; }
 done
@@ -159,7 +162,7 @@ for extracted in "$tmp/deb-extracted" "$tmp/rpm-extracted"; do
     diff -qr "$root/usr" "$extracted/usr"
     home="$(mktemp -d "$tmp/home.XXXXXX")"
     HOME="$home" "$extracted/usr/bin/lalune" --prepare-only
-    for core in csqtt-core csqtt-219 csqttr-core rovs-core tots-client lalune-jorey; do
+    for core in csqtt-core csqtt-219 csqttr-core rovs-core tots-client lalune-jorey lalune-soar; do
         test -x "$home/.la-lune/$core"
         source="$prefix/cores/$core"
         cmp "$source" "$home/.la-lune/$core"

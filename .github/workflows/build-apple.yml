@@ -155,11 +155,18 @@ jobs:
             grep -Eq "[[:space:]]_${symbol}$" "$RUNNER_TEMP/rovs-ios-symbols.txt" || { echo "Missing iOS ABI symbol: $symbol"; exit 1; }
           done
 
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Build the iOS Soar XCFramework
+        run: bash scripts/build-soar-ios.sh
+
       - uses: actions/cache@v4
         id: ipa
         with:
           path: Frontend/ios/build/LaLune.ipa
-          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
+          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
 
       - uses: actions/cache@v4
         id: frameworks
@@ -511,6 +518,8 @@ jobs:
     runs-on: macos-latest
     strategy:
       fail-fast: false
+      # Avoid queuing every core build at once on constrained hosted macOS runners.
+      max-parallel: 2
       matrix:
         include:
           - name: csqtt-core
@@ -722,6 +731,18 @@ jobs:
           merge-multiple: true
           path: dist-macos/cores
 
+      - name: Build the universal macOS Soar core
+        run: |
+          set -euo pipefail
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --locked --release --manifest-path Core/Soar/Cargo.toml --bin lalune-soar --target "$target"
+          done
+          lipo -create -output dist-macos/cores/lalune-soar \
+            Core/Soar/target/aarch64-apple-darwin/release/lalune-soar \
+            Core/Soar/target/x86_64-apple-darwin/release/lalune-soar
+          codesign --force --sign - dist-macos/cores/lalune-soar
+          awk -F '"' '/^version = "/ { print $2; exit }' Core/Soar/Cargo.toml > dist-macos/cores/LATEST.Soar
+
       - name: Bundle backend and macOS cores
         run: |
           set -euo pipefail
@@ -775,11 +796,11 @@ jobs:
             codesign --verify --strict "$APP/Contents/Resources/$helper"
           done
           CORES="$APP/Contents/Resources/cores"
-          for core in csqtt-core csqtt-219 csqttr-core rovs-core tots-client; do
+          for core in csqtt-core csqtt-219 csqttr-core rovs-core tots-client lalune-soar; do
             test -s "$CORES/$core" && test -x "$CORES/$core" || exit 1
             codesign --verify --strict "$CORES/$core"
           done
-          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.RoVS LATEST.ToTS; do
+          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.RoVS LATEST.ToTS LATEST.Soar; do
             test -s "$CORES/$marker"
           done
           HOME="$WORK/home" "$APP/Contents/Resources/lalune-backend" >"$WORK/backend.log" 2>&1 &
@@ -790,7 +811,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:1062/ping >/dev/null || { cat "$WORK/backend.log"; exit 1; }
-          for core in csqtt-core csqtt-219 csqttr-core rovs-core; do
+          for core in csqtt-core csqtt-219 csqttr-core rovs-core lalune-soar; do
             test -x "$WORK/home/.la-lune/$core"
             cmp "$CORES/$core" "$WORK/home/.la-lune/$core"
           done
@@ -801,7 +822,7 @@ jobs:
           else
             test ! -e "$WORK/home/.la-lune/tots-client"
           fi
-          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.RoVS; do
+          for marker in LATEST.Csqtt LATEST.CSQTT-2.1.9 LATEST.Csqttr LATEST.RoVS LATEST.Soar; do
             cmp "$CORES/$marker" "$WORK/home/.la-lune/$marker"
           done
 

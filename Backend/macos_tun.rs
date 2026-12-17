@@ -238,6 +238,28 @@ pub fn tots_egress_env() -> Result<Vec<(&'static str, String)>> {
     Ok(vec![("TOTS_EGRESS_INTERFACE", iface), ("TOTS_EGRESS_INTERFACE_INDEX", index.to_string())])
 }
 
+pub fn install_soar_routes(
+    utun: &str, dns: &str, peers: Vec<std::net::IpAddr>, events: EventBus,
+) -> Result<Routes> {
+    let (gateway, _) = physical_default_route()?;
+    // Record successes only; a partially applied setup then rolls back
+    // without replacing macOS's system default route or deleting existing rules.
+    let mut carrier = Routes { undo: Vec::new(), dns: Vec::new(), events: events.clone() };
+    for peer in peers.into_iter().filter(|ip| !ip.is_loopback()) {
+        let peer = peer.to_string();
+        let physical = run("route", &["-n", "get", &peer])?;
+        let directly_connected = !physical.lines().any(|line| line.trim_start().starts_with("gateway:"));
+        if !directly_connected {
+            carrier.add(&["-n", "add", "-host", &peer, &gateway])?;
+        }
+    }
+    let mut route = Routes::install(utun, dns, &[], &[], true, events)?;
+    route.add(&["-n", "add", "-inet6", "-net", "::/1", "-interface", utun])?;
+    route.add(&["-n", "add", "-inet6", "-net", "8000::/1", "-interface", utun])?;
+    route.undo.splice(0..0, std::mem::take(&mut carrier.undo));
+    Ok(route)
+}
+
 pub fn install_tots_routes(
     utun: &str, dns: &str, pid: u32, peer: &str, bypass: &[String], events: EventBus,
 ) -> Result<Routes> {

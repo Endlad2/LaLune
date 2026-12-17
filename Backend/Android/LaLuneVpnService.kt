@@ -175,6 +175,10 @@ class LaLuneVpnService : VpnService() {
     private var packetReader: Job? = null
     private var coreReady = false
     private var packetRuntime: JSONObject? = null
+    // Serialized on tunnelMutex. Keep the loopback proxy alive across screen
+    // sleep/re-attach; the TUN bridge is recreated with each interface.
+    private var soarProxy: Long = 0
+    private var soarTun: Long = 0
     @Volatile private var isRunning = false
     @Volatile private var tunEstablished = false
     @Volatile private var tunnelGeneration = 0L
@@ -255,7 +259,15 @@ class LaLuneVpnService : VpnService() {
             if (packetRuntime != null) {
                 val started = tunnelMutex.withLock {
                     if (!isRunning) return@withLock false
-                    startPacketCoreLocked(packetRuntime!!).also { coreReady = it }
+                    val runtime = packetRuntime!!
+                    val soarConfig = runtime.optJSONObject("soarConfig")
+                    if (soarConfig != null) {
+                        runCatching { SoarNative.start(soarConfig.toString(), 0) }
+                            .getOrDefault(0).also { soarProxy = it; coreReady = it != 0L }
+                        coreReady
+                    } else {
+                        startPacketCoreLocked(runtime).also { coreReady = it }
+                    }
                 }
                 if (started) {
                     tunnelUpdates.trySend(Unit)
@@ -285,7 +297,10 @@ class LaLuneVpnService : VpnService() {
                 // power state with what we published makes the tunnel recover
                 // on its own instead of staying "asleep" with the screen on.
                 val shouldSleep = autoSleepEnabled && !isDeviceInteractive()
-                if (shouldSleep != snapshotTunnelSleeping) tunnelUpdates.trySend(Unit)
+                if (shouldSleep != snapshotTunnelSleeping ||
+                    snapshotProtocol.equals(Backend.PROTO_SOAR, ignoreCase = true)) {
+                    tunnelUpdates.trySend(Unit)
+                }
                 updateNotification()
             }
         }
@@ -430,6 +445,13 @@ class LaLuneVpnService : VpnService() {
             if (isRunning) publishState("connected", true, MESSAGE_REATTACHING)
         }
 
+        if (tunEstablished && soarTun != 0L && !SoarTunNative.tunRunning(soarTun)) {
+            teardownTunnelOnlyLocked("Soar TUN bridge stopped")
+            publishState("error", false, "Мост TUN для Soar завершился")
+            scope.launch(Dispatchers.Main) { stopFlow() }
+            return@withLock true
+        }
+
         if (tunEstablished) {
             if (connectionMessage.isNotEmpty() && connectionMessage != MESSAGE_CONNECTED) {
                 publishState("connected", true, MESSAGE_CONNECTED)
@@ -461,24 +483,25 @@ class LaLuneVpnService : VpnService() {
         teardownTunnelOnlyLocked("before establish")
         return try {
             val runtime = packetRuntime
-            val usesPacketCore = runtime != null
+            val isSoar = runtime?.optJSONObject("soarConfig") != null
+            val usesPacketCore = runtime != null && !isSoar
             val isJorey = snapshotProtocol.equals(CoreManager.PROTO_JOREY, ignoreCase = true)
             val tunIP = if (usesPacketCore) runtime!!.optString("virtualIp", DEFAULT_TUN_IP) else detectedTunIP ?: DEFAULT_TUN_IP
             val transport = if (usesPacketCore) checkNotNull(packetTransport) else null
             val isRovs = snapshotProtocol.equals(CoreManager.PROTO_ROVS, ignoreCase = true)
             val tunMtu = when {
-                usesPacketCore -> runtime!!.optInt("mtu", MTU).coerceIn(576, 1400)
+                runtime != null -> runtime.optInt("mtu", MTU).coerceIn(576, 1400)
                 isRovs -> minOf(MTU, ROVS_MTU)
                 else -> MTU
             }
             if (isRovs) notifyLog(this, "[VPN] RoVS TUN MTU=$tunMtu")
-            val dnsList = if (isJorey) listOf("1.1.1.1") else {
+            val dnsList = if (isSoar) listOf("198.18.0.1") else if (isJorey) listOf("1.1.1.1") else {
                 (detectedDNS ?: "$DEFAULT_DNS_1,$DEFAULT_DNS_2")
                     .split(",").map { it.trim() }.filter { it.isNotEmpty() }
             }
 
             val builder = Builder()
-                .setSession(if (usesPacketCore) "LaLune · $snapshotProtocol" else "LaLune")
+                .setSession(if (runtime != null) "LaLune · $snapshotProtocol" else "LaLune")
                 .setMtu(tunMtu)
                 .addAddress(tunIP, 32)
 
@@ -488,6 +511,9 @@ class LaLuneVpnService : VpnService() {
                 .filter { it.isNotEmpty() && !it.startsWith("#") }
                 .distinct()
             val ipMode = routing.optString("ipRoutingMode", "blacklist")
+            // The SOCKS bridge maps domain names to virtual addresses. An IP
+            // allow-list combined with this mapping would misroute traffic.
+            if (isSoar && ipMode == "whitelist") return false
             if (ipMode == "whitelist") {
                 // White list: only explicitly listed destination networks enter the VPN.
                 configuredIps.forEach { entry ->
@@ -520,7 +546,7 @@ class LaLuneVpnService : VpnService() {
             val appArray = routing.optJSONArray("androidVpnApps") ?: JSONArray()
             val selectedPackages = (0 until appArray.length())
                 .mapNotNull { appArray.optString(it).takeIf { name -> name.isNotBlank() } }
-                .filter { !usesPacketCore || it != packageName }
+                .filter { (!usesPacketCore && !isSoar) || it != packageName }
                 .distinct()
             if (appMode == "whitelist") {
                 // With an allow-list Android cannot simultaneously add the VPN
@@ -528,7 +554,7 @@ class LaLuneVpnService : VpnService() {
                 // must be allowed for ToTS; otherwise an empty allow-list means
                 // "all apps" and the native transport would recurse into
                 // its own TUN.
-                if (usesPacketCore && selectedPackages.isEmpty()) {
+                if ((usesPacketCore || isSoar) && selectedPackages.isEmpty()) {
                     Log.e(TAG, "ToTS app whitelist is empty after excluding the LaLune package")
                     notifyLog(this@LaLuneVpnService, "[VPN] $snapshotProtocol: выберите хотя бы одно приложение для whitelist")
                     return false
@@ -542,7 +568,7 @@ class LaLuneVpnService : VpnService() {
                         Log.w(TAG, "Cannot allow app '$packageName': ${e.message}")
                     }
                 }
-                if (usesPacketCore && allowedCount == 0) {
+                if ((usesPacketCore || isSoar) && allowedCount == 0) {
                     Log.e(TAG, "ToTS app whitelist has no valid applications")
                     notifyLog(this@LaLuneVpnService, "[VPN] $snapshotProtocol: whitelist не содержит доступных приложений")
                     return false
@@ -569,6 +595,8 @@ class LaLuneVpnService : VpnService() {
                     builder.addDisallowedApplication(packageName)
                 } catch (e: Exception) {
                     Log.w(TAG, "addDisallowedApplication failed: ${e.message}")
+                    // Our resolver socket must stay outside the VPN.
+                    if (isSoar) return false
                 }
             }
 
@@ -577,6 +605,25 @@ class LaLuneVpnService : VpnService() {
             val iface = builder.establish() ?: run {
                 Log.e(TAG, "establish() null — no VPN permission")
                 return false
+            }
+
+            if (isSoar) {
+                val handle = runCatching {
+                    val port = SoarNative.port(soarProxy)
+                    check(port in 1..65535)
+                    SoarTunNative.startTun(iface.fd, tunMtu, port)
+                }.getOrDefault(0L)
+                if (handle == 0L) {
+                    iface.close()
+                    return false
+                }
+                soarTun = handle
+                tunnelGeneration++
+                vpnInterface = iface
+                tunAddress = tunIP
+                tunEstablished = true
+                notifyLog(this, "[VPN] Soar TUN connected; TCP via local SOCKS5")
+                return true
             }
 
             if (transport != null) {
@@ -854,6 +901,10 @@ class LaLuneVpnService : VpnService() {
         bridgeJobs.clear()
         udpSocket?.close()
         udpSocket = null
+        if (soarTun != 0L) {
+            SoarTunNative.stopTun(soarTun)
+            soarTun = 0L
+        }
         runCatching { vpnInterface?.close() }
         vpnInterface = null
     }
@@ -890,8 +941,12 @@ class LaLuneVpnService : VpnService() {
     private fun releaseSessionLocked() {
         teardownTunnelOnlyLocked("service stop")
         if (packetRuntime != null) {
-            coreManager.stopCore()
+            if (packetRuntime?.optJSONObject("soarConfig") == null) coreManager.stopCore()
             runCatching { File(filesDir, "la-lune/tots_runtime.json").delete() }
+        }
+        if (soarProxy != 0L) {
+            SoarNative.stop(soarProxy)
+            soarProxy = 0L
         }
         closePacketTransportLocked()
         packetRuntime = null

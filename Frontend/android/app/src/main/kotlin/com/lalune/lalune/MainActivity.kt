@@ -217,6 +217,39 @@ class MainActivity : FlutterActivity() {
 
     private var methodChannel: MethodChannel? = null
     private var configLinkChannel: MethodChannel? = null
+    private var soarChannel: MethodChannel? = null
+    private val soarImports = mutableMapOf<Int, Long>()
+    private var soarChannelClosed = false
+
+    @Synchronized
+    private fun startSoarImport(config: String): Int {
+        require(!soarChannelClosed && config.length in 2..65536 && soarImports.size < 4)
+        val handle = SoarNative.start(config, 0)
+        check(handle != 0L)
+        val port = SoarNative.port(handle)
+        if (port !in 1..65535 || port in soarImports) {
+            SoarNative.stop(handle)
+            error("Invalid Soar listener")
+        }
+        soarImports[port] = handle
+        return port
+    }
+
+    @Synchronized
+    private fun stopSoarImport(port: Int) {
+        soarImports.remove(port)?.let(SoarNative::stop)
+    }
+
+    private fun closeSoarImports() {
+        val handles = synchronized(this) {
+            soarChannelClosed = true
+            soarImports.values.toList().also { soarImports.clear() }
+        }
+        if (handles.isNotEmpty()) {
+            Thread({ handles.forEach(SoarNative::stop) }, "lalune-soar-cleanup").start()
+        }
+    }
+
     private var configLinkReady = false
     private var pendingConfigLink: String? = null
 
@@ -247,6 +280,34 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        synchronized(this) { soarChannelClosed = false }
+        soarChannel = MethodChannel(
+            messenger, "lalune/soar", io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()
+        ).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startSocks" -> {
+                        val config = call.argument<String>("config")
+                        if (config == null) {
+                            result.error("invalid_config", "Invalid Soar configuration", null)
+                        } else {
+                            runCatching { startSoarImport(config) }.fold(
+                                { result.success(it) },
+                                { result.error("soar_start_failed", "Could not start Soar SOCKS5", null) }
+                            )
+                        }
+                    }
+                    "stopSocks" -> {
+                        call.argument<Int>("port")?.let(::stopSoarImport)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
 
         configLinkChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger, "com.lalune/config-links"
@@ -592,6 +653,13 @@ private val maxSessionProbe = """
      */
     private suspend fun ensureBackend(reason: String) {
         ensureBackendImpl(applicationContext, this, reason)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        soarChannel?.setMethodCallHandler(null)
+        soarChannel = null
+        closeSoarImports()
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onDestroy() {

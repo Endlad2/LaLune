@@ -3,6 +3,7 @@
 import 'dart:convert';
 
 import '../models/subscription.dart';
+import '../models/soar_config.dart';
 
 class DetectedConfigInput {
   final String protocol;
@@ -34,7 +35,7 @@ DetectedConfigInput? detectConfigInput(String raw) {
     }
     if (input.contains(RegExp(r'[\r\n]')) ||
         !RegExp(
-          r'^(rovs|csqttr|csqtt|tots|jorey|wdtt|mrtt)://',
+          r'^(rovs|csqttr|csqtt|tots|jorey|soar|wdtt|mrtt)://',
           caseSensitive: false,
         ).hasMatch(input)) {
       return null;
@@ -54,6 +55,7 @@ DetectedConfigInput? detectConfigInput(String raw) {
   const schemes = <String>[
     'rovs://',
     'jorey://',
+    'soar://',
     'csqttr://',
     'csqtt://',
     'tots://',
@@ -80,6 +82,18 @@ DetectedConfigInput? detectConfigInput(String raw) {
       .toLowerCase()
       .replaceAll(RegExp(r'\s+'), ' ');
   final uri = input.substring(schemeIndex).split('\n').first.trim();
+
+  if (scheme == 'soar://') {
+    try {
+      return DetectedConfigInput(
+        protocol: 'Soar',
+        payload: SoarConfig.parse(uri).toLink(),
+        isSubscription: false,
+      );
+    } on SubscriptionFormatException {
+      return null;
+    }
+  }
 
   String protocol;
   switch (label) {

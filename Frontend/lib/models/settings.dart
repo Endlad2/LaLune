@@ -266,6 +266,16 @@ class Settings {
       totsVkCallLinks: (j['totsVkCallLinks'] ?? '') as String,
       totsVkWorkspaceEnabled: (j['totsVkWorkspaceEnabled'] ?? true) as bool,
       totsVkWorkspacePercent: ((j['totsVkWorkspacePercent'] ?? 100) as num).toInt().clamp(0, 100).toInt(),
+      totsDionEnabled: j['totsDionEnabled'] == true,
+      totsDionPercent: (j['totsDionPercent'] is num
+              ? (j['totsDionPercent'] as num).toInt()
+              : 0)
+          .clamp(0, 100)
+          .toInt(),
+      totsDionUseSrtp: j['totsDionUseSrtp'] == true,
+      totsDionCustomTurn: j['totsDionCustomTurn'] is String
+          ? j['totsDionCustomTurn'] as String
+          : '',
       totsJazzRoomName: (j['totsJazzRoomName'] ?? '') as String,
       totsJazzRandomName: (j['totsJazzRandomName'] ?? true) as bool,
       totsJazzData: (j['totsJazzData'] ?? '') as String,

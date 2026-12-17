@@ -54,6 +54,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/shutdown", post(shutdown))
         .route("/configs", get(configs_list).post(configs_create))
         .route("/configs/parse", post(configs_parse))
+        .route("/subscriptions/soar", post(subscriptions_soar))
         .route("/configs/selected", get(selected_get).put(selected_set))
         .route(
             "/configs/:id",
@@ -161,6 +162,41 @@ async fn version() -> Json<Value> {
         "core": "unknown",
         "ui": version,
     }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SoarSubscriptionRequest {
+    config: crate::soar::Profile,
+    url: String,
+}
+
+async fn subscriptions_soar(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<SoarSubscriptionRequest>,
+) -> impl IntoResponse {
+    // Desktop binds 127.0.0.1. Reject browser Origins and DNS-rebinding Hosts.
+    if headers.contains_key(axum::http::header::ORIGIN) ||
+        !headers.get(axum::http::header::HOST).and_then(|host| host.to_str().ok())
+            .is_some_and(|host| host.parse::<std::net::SocketAddr>().is_ok_and(|addr| addr.ip().is_loopback())
+                || host == "localhost" || host.strip_prefix("localhost:").is_some_and(|port| port.parse::<u16>().is_ok()))
+    {
+        return err(403, "Soar subscription fetch requires the local LaLune client");
+    }
+    if request.config.validate().is_err() {
+        return err(400, "Invalid Soar profile");
+    }
+    let Ok(url) = crate::soar::subscription_url(&request.url) else {
+        return err(400, "Invalid subscription URL");
+    };
+    let Some(binary) = state::soar_binary(&state.app_dir) else {
+        return err(503, "Soar helper not installed");
+    };
+    match crate::soar::fetch(&binary, &request.config, url).await {
+        Ok(text) => Json(json!({ "text": text })).into_response(),
+        Err(error) => err(502, error.to_string()),
+    }
 }
 
 async fn shutdown(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -790,6 +826,37 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     state.vpn.stop().await;
     finish_vpn(&state).await;
     state.vpn.reset_stats();
+    if kind == ProtocolKind::Soar {
+        let Ok(profile) = crate::soar::Profile::from_link(&config.raw_link) else {
+            return err(400, "Invalid Soar profile");
+        };
+        let Some(binary) = state::soar_binary(&state.app_dir) else {
+            return err(503, "Soar helper not installed");
+        };
+        state.vpn.set_phase("connecting", "Подключение Soar");
+        state.events.emit(Event::status_detail(false, "connecting", "Подключение Soar"));
+        let (child, listen) = match crate::soar::start(&binary, &profile).await {
+            Ok(session) => session,
+            Err(error) => {
+                state.vpn.set_phase("error", "Не удалось запустить Soar");
+                return err(502, error.to_string());
+            }
+        };
+        *state.vpn.active_config_id.lock() = config.id;
+        let tunnel = match crate::soar_tunnel::Tunnel::spawn(
+            child, listen, &profile.resolvers, state.vpn.clone(), state.events.clone(),
+        ) {
+            Ok(tunnel) => tunnel,
+            Err(error) => {
+                *state.vpn.active_config_id.lock() = 0;
+                state.vpn.set_phase("error", "Не удалось создать TUN Soar");
+                return err(502, error.to_string());
+            }
+        };
+        *state.vpn.soar_tunnel.lock() = Some(tunnel);
+        if !_temporary { *state.selected_config.write() = Some(config); }
+        return Json(json!({ "ok": true, "status": "connecting" })).into_response();
+    }
     // Remember how many backend log lines belonged to earlier sessions. They
     // are removed only after the new core proves that it is actually alive
     // (first "Активных > 0"), so failed connection attempts remain visible.
@@ -819,7 +886,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             ProtocolKind::Rovs => None,
             // WDTToR и ToTS создают интерфейс сами и качаются как отдельные
             // ядра, поэтому рядом с исполняемым файлом их не ищем.
-            ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt | ProtocolKind::Jorey => None,
+            ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt | ProtocolKind::Jorey | ProtocolKind::Soar => None,
         };
         filename
             .and_then(|name| std::env::current_exe().ok()?.parent().map(|p| p.join(name)))
@@ -939,6 +1006,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                     return err(500, format!("download WDTToR failed: {}", e));
                 }
             }
+            ProtocolKind::Soar => unreachable!("Soar uses its bundled helper"),
             ProtocolKind::Jorey => {
                 if let Err(error) = core_manager::download_jorey(&core_path, &state.events).await {
                     state.vpn.set_phase("error", "Не удалось скачать ядро Jorey");
@@ -1467,6 +1535,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                 // событием READY от ядра либо первым активным воркером.
                 ProtocolKind::Wdtt => wdtt_ready || consecutive_active_ticks >= 3,
                 ProtocolKind::Jorey => jorey_tun.is_some(),
+                ProtocolKind::Soar => false,
                 // MRTT работает в packet-режиме: LaLune сама поднимает TUN,
                 // готовность — первые активные потоки.
                 ProtocolKind::Mrtt => consecutive_active_ticks >= 3,
@@ -2071,6 +2140,7 @@ fn latest_file_for(state: &AppState, protocol: &str) -> std::path::PathBuf {
             ProtocolKind::Wdtt => "LATEST.WDTToR",
             ProtocolKind::Mrtt => "LATEST.MRTT",
             ProtocolKind::Jorey => "LATEST.Jorey",
+            ProtocolKind::Soar => "LATEST.Soar",
         })
     }
 }
@@ -2113,6 +2183,7 @@ async fn core_latest_p(
             ProtocolKind::Tots => Some(core_manager::TOTS_CORE_VERSION.to_string()),
             ProtocolKind::Wdtt => Some("latest".to_string()),
             ProtocolKind::Jorey => Some(core_manager::JOREY_CORE_VERSION.to_string()),
+            ProtocolKind::Soar => Some(crate::soar::VERSION.to_string()),
             ProtocolKind::Mrtt => Some(
                 core_manager::fetch_latest_mrtt(&client, &state.events)
                     .await
@@ -2151,6 +2222,7 @@ async fn core_check_p(
             ProtocolKind::Tots => core_manager::TOTS_CORE_VERSION.to_string(),
             ProtocolKind::Wdtt => "latest".to_string(),
             ProtocolKind::Jorey => core_manager::JOREY_CORE_VERSION.to_string(),
+            ProtocolKind::Soar => crate::soar::VERSION.to_string(),
             ProtocolKind::Mrtt => core_manager::fetch_latest_mrtt(&client, &state.events)
                 .await
                 .unwrap_or_else(|| core_manager::MRTT_CORE_VERSION.to_string()),
@@ -2199,6 +2271,7 @@ async fn core_download_async_p(
                 ProtocolKind::Wdtt => state2.app_dir.join("LATEST.WDTToR"),
                 ProtocolKind::Mrtt => state2.app_dir.join("LATEST.MRTT"),
                 ProtocolKind::Jorey => state2.app_dir.join("LATEST.Jorey"),
+                ProtocolKind::Soar => state2.app_dir.join("LATEST.Soar"),
             }
         };
 
@@ -2295,6 +2368,13 @@ async fn core_download_async_p(
                         state2.log(format!("[CORE] WDTToR download failed: {}", e));
                         state2.events.emit(Event::error(e.to_string()));
                     }
+                }
+            }
+            ProtocolKind::Soar => {
+                if state::soar_binary(&state2.app_dir).is_some() {
+                    state2.events.emit(Event::progress("core_download", 100));
+                } else {
+                    state2.events.emit(Event::error("Soar helper not installed; reinstall LaLune".to_string()));
                 }
             }
             ProtocolKind::Jorey => {
@@ -2414,6 +2494,9 @@ async fn core_download_sync_p(
                 Err(e) => Err(e),
             }
         }
+        ProtocolKind::Soar => state::soar_binary(&state.app_dir)
+            .map(|_| crate::soar::VERSION.to_string())
+            .ok_or_else(|| anyhow::anyhow!("Soar helper not installed; reinstall LaLune")),
         ProtocolKind::Jorey => core_manager::download_jorey(&dest, &state.events)
             .await.map(|()| core_manager::JOREY_CORE_VERSION.to_string()),
         ProtocolKind::Mrtt => {

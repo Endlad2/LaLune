@@ -43,7 +43,7 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
     // доступен всегда, потому что его можно скачать.
     Core::ALL
         .into_iter()
-        .filter(|core| *core != Core::Wdtt && (core.bundled() || *core == Core::Csqtt))
+        .filter(|core| core.connect_supported() && (core.bundled() || *core == Core::Csqtt))
         .map(|core| serde_json::json!({
             "id": core.id(),
             "displayName": match core {
@@ -54,11 +54,13 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
                 Core::Csqttr => "Endlad2/csqttr-core",
                 Core::Rovs => "Endlad2/RoVS",
                 Core::Wdtt => "Endlad2/wdtt-rslib",
+                Core::Soar => "getlantern/soar-rs",
                 _ => "Endlad2/csqtt-core",
             },
             "realtime": true,
             "description": match core {
                 Core::Wdtt => "WireGuard поверх TURN/DTLS, совместим с сервером WDTT",
+                Core::Soar => "Soar: TCP-туннель через DNS.",
                 _ => "VK Calls, TURN и WRAP",
             },
             "coreAsset": if bundled { core.filename() } else { core_asset_name() },

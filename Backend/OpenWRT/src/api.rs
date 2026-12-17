@@ -228,6 +228,7 @@ fn config_from_body(body: ConfigCreateBody) -> anyhow::Result<ConfigItem> {
         let (link, core) = crate::config::normalize_for_core(&link, core);
         parse_for_core(&link, core)?
     } else {
+        if core == Core::Soar { anyhow::bail!("Введите ссылку soar://"); }
         ConfigItem {
             protocol: core.id().into(),
             peer: body.peer.unwrap_or_default().trim().into(),
@@ -554,6 +555,39 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     let Some(kind) = Core::supported(&config.protocol) else {
         return err(400, "Протокол не поддерживается этой сборкой");
     };
+    #[cfg(target_has_atomic = "64")]
+    if kind == Core::Soar {
+        let Ok(profile) = crate::soar::Profile::from_link(&config.raw_link) else {
+            return err(400, "Invalid Soar profile");
+        };
+        state.vpn.stop().await;
+        finish_vpn(state).await;
+        let _connecting = Connecting::new(&state.vpn.connecting);
+        let bundle = match bundled_cores::extract(Core::Soar).await {
+            Ok(Some(core)) => core,
+            _ => return err(503, "Soar helper not installed"),
+        };
+        let user = match crate::linux_core::CoreUser::prepare(bundle.path()) {
+            Ok(user) => user,
+            Err(error) => return err(502, error.to_string()),
+        };
+        let mut command = tokio::process::Command::new(user.executable());
+        if let Err(error) = user.configure(&mut command, &profile.args(0)) {
+            return err(502, error.to_string());
+        }
+        let (child, listen) = match crate::soar::start_command(command).await {
+            Ok(session) => session,
+            Err(error) => return err(502, error.to_string()),
+        };
+        *state.vpn.active_config_id.lock() = config.id;
+        if let Err(error) = vpn::start_soar_tun(state.vpn.clone(), child, user, listen, state.events.clone()) {
+            *state.vpn.active_config_id.lock() = 0;
+            return err(502, error.to_string());
+        }
+        if !temporary { *state.selected_config.write() = Some(config); }
+        state.events.emit(Event::status(true));
+        return Json(json!({ "ok": true, "status": "connected" })).into_response();
+    }
     let tots_config = if kind == Core::Tots {
         match crate::tots::parse_uri(&config.raw_link) {
             Ok(parsed) => Some(parsed),

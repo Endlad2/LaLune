@@ -112,14 +112,25 @@ class ApiClient {
     String path,
     Map<String, dynamic> body, {
     Duration timeout = _timeout,
+    bool localOnly = false,
   }) async {
     try {
+      if (!localOnly) {
+        final resp = await _http.post(
+          _uri(path),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(body),
+        ).timeout(timeout);
+        return _decode(resp);
+      }
+      final uri = Uri(scheme: 'http', host: _defaultHost, port: _localPort, path: path);
+      final request = http.Request('POST', uri)
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode(body);
+      request.followRedirects = false;
       final resp = await _http
-          .post(
-            _uri(path),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(body),
-          )
+          .send(request)
+          .then(http.Response.fromStream)
           .timeout(timeout);
       return _decode(resp);
     } on TimeoutException {

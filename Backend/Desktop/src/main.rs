@@ -14,6 +14,9 @@ mod mrtt;
 mod protocol;
 mod settings;
 mod socks5;
+#[path = "../../soar.rs"]
+mod soar;
+mod soar_tunnel;
 mod state;
 mod vk;
 mod vpn;

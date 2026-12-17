@@ -75,3 +75,13 @@ Network Extension entitlement больше не нужен.
   `http://127.0.0.1:1062/vpn/incy-subscription` только пока LaLune подключена.
 - Ядро iOS понимает только незашифрованные `csqtt://connect?...` ссылки.
 - Замер задержки идёт TCP-рукопожатием до `1.1.1.1:443` через туннель.
+
+### Soar
+
+`soar://` profiles use an embedded local TCP SOCKS5 listener. As for the
+existing iOS profiles, Incy provides the system-wide tunnel; LaLune does not
+include a NetworkExtension target. Soar's IPv4 DNS resolvers are included in
+Incy's direct IP rules to avoid feeding the transport back through itself.
+Profiles with IPv6 DNS resolvers cannot start this system tunnel; subscription
+import may still use them through its separate temporary SOCKS5 listener.
+Arbitrary UDP is not carried through Soar.

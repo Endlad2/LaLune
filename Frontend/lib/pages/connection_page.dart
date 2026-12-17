@@ -271,7 +271,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
     if (detected == null) {
       Toast.show(
         context,
-        'QR не похож на CSQTT, CSQTTR, ToTS, WDTToR, MRTT или ссылку подписки',
+        'QR не похож на CSQTT, CSQTTR, ToTS, WDTToR, MRTT, Soar или ссылку подписки',
         isError: true,
         duration: const Duration(seconds: 5),
       );

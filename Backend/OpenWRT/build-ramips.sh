@@ -124,11 +124,17 @@ else
     # ToTS собираются из исходников тем же тулчейном, что и ядра CSQTT.
     source "$backend_dir/build-thirdparty-cores.sh"
     build_tots_core "$work/tots-openwrt"
+    (
+        export CARGO_TARGET_DIR="$cache/target-soar"
+        build --manifest-path "$backend_dir/../../Core/Soar/Cargo.toml" --bin lalune-soar
+        install -m 755 "$CARGO_TARGET_DIR/$rust_target/release/lalune-soar" "$work/lalune-soar"
+    )
+    verify_mipsel "$work/lalune-soar"
 
     (
         cd "$work"
         zip -9 -X openwrt-cores.zip \
-            csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client
+            csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client lalune-soar
         unzip -t openwrt-cores.zip
     )
 
@@ -159,6 +165,6 @@ cp "$LALUNE_OPENWRT_CORES" output/lalune-openwrt-cores-ramips.zip
     verify_mipsel "$lean_binary"
     install -m 755 "$lean_binary" output/lalune-openwrt-backend-ramips-lean
 )
-for core in csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client; do
+for core in csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client lalune-soar; do
     install -m 755 "$work/$core" "output/$core-ramips"
 done

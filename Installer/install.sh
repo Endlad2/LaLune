@@ -197,6 +197,9 @@ main() {
         local release_url="https://github.com/${REPO_LALUNE}/releases/latest/download"
         download "$release_url/$jorey_asset" "$TEMP_DIR/$jorey_asset"
         download "$release_url/LATEST.Jorey" "$TEMP_DIR/LATEST.Jorey"
+        local soar_asset="${jorey_asset/lalune-jorey/lalune-soar}"
+        download "$release_url/$soar_asset" "$TEMP_DIR/$soar_asset"
+        download "$release_url/LATEST.Soar" "$TEMP_DIR/LATEST.Soar"
     fi
 
     ok "файлы готовы"
@@ -206,6 +209,8 @@ main() {
     if [ -n "$jorey_asset" ]; then
         install -m 755 "$TEMP_DIR/$jorey_asset" "$APPDATA_DIR/lalune-jorey"
         install -m 644 "$TEMP_DIR/LATEST.Jorey" "$APPDATA_DIR/LATEST.Jorey"
+        install -m 755 "$TEMP_DIR/$soar_asset" "$APPDATA_DIR/lalune-soar"
+        install -m 644 "$TEMP_DIR/LATEST.Soar" "$APPDATA_DIR/LATEST.Soar"
     fi
 
     step "Распаковываю LaLune-Linux.zip"

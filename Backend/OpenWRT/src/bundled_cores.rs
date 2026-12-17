@@ -19,11 +19,12 @@ pub enum Core {
     Tots,
     /// WDTToR — Rust-клиент WDTT (WireGuard поверх TURN/DTLS).
     Wdtt,
+    Soar,
 }
 
 impl Core {
-    pub const ALL: [Self; 6] =
-        [Self::Csqtt, Self::Csqttr, Self::Rovs, Self::Legacy, Self::Tots, Self::Wdtt];
+    pub const ALL: [Self; 7] =
+        [Self::Csqtt, Self::Csqttr, Self::Rovs, Self::Legacy, Self::Tots, Self::Wdtt, Self::Soar];
 
     pub fn parse(id: &str) -> Option<Self> {
         match id.trim().to_ascii_uppercase().as_str() {
@@ -32,6 +33,7 @@ impl Core {
             "ROVS" => Some(Self::Rovs),
             "CSQTT 2.1.9" => Some(Self::Legacy),
             "TOTS" => Some(Self::Tots),
+            "SOAR" => Some(Self::Soar),
             "WDTTOR" | "WDTT" | "WDTTO" => Some(Self::Wdtt),
             _ => None,
         }
@@ -40,7 +42,11 @@ impl Core {
     pub fn supported(id: &str) -> Option<Self> {
         // Каждый протокол доступен ровно тогда, когда его ядро есть на
         // устройстве: вшито в архив или залито в LEAN_DIR.
-        Self::parse(id).filter(|core| *core != Self::Wdtt && core.bundled())
+        Self::parse(id).filter(|core| core.connect_supported() && core.bundled())
+    }
+
+    pub fn connect_supported(self) -> bool {
+        self != Self::Wdtt && (self != Self::Soar || cfg!(target_has_atomic = "64"))
     }
 
     pub fn id(self) -> &'static str {
@@ -51,6 +57,7 @@ impl Core {
             Self::Legacy => "CSQTT 2.1.9",
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR",
+            Self::Soar => "Soar",
         }
     }
 
@@ -62,6 +69,7 @@ impl Core {
             Self::Legacy => "csqtt-219",
             Self::Tots => "tots-openwrt",
             Self::Wdtt => "wdtt-core",
+            Self::Soar => crate::soar::BINARY,
         }
     }
 

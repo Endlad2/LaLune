@@ -243,11 +243,17 @@ else
     # что и ядра CSQTT.
     source "$backend_dir/build-thirdparty-cores.sh"
     build_tots_core "$work/tots-openwrt"
+    (
+        export CARGO_TARGET_DIR="$cache/target-soar"
+        build --manifest-path "$backend_dir/../../Core/Soar/Cargo.toml" --bin lalune-soar
+        install -m 755 "$CARGO_TARGET_DIR/$rust_target/release/lalune-soar" "$work/lalune-soar"
+    )
+    verify_elf "$work/lalune-soar"
 
     (
         cd "$work"
         zip -9 -X openwrt-cores.zip \
-            csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client
+            csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client lalune-soar
         unzip -t openwrt-cores.zip
     )
 
@@ -294,8 +300,8 @@ assert ping.get("ok") and ping.get("platform") == "openwrt", ping
 protocols = json.load(open(home + "/protocols.json"))
 ids = sorted(p["id"] for p in protocols)
 assert all(p.get("bundled") for p in protocols), protocols
-# Все пять ядер собираются из исходников для каждого ABI.
-expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS"])
+# Ядра собираются из исходников для каждого ABI.
+expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "Soar", "ToTS"])
 assert ids == expected, (ids, expected)
 print("smoke OK:", ping.get("arch"), ids)
 PY

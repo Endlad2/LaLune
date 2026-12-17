@@ -32,7 +32,8 @@ bool looksLikeSubscription(String input) {
   final lower = s.toLowerCase();
   return lower.startsWith('http://') ||
       lower.startsWith('https://') ||
-      lower.startsWith('data:');
+      lower.startsWith('data:') ||
+      lower.startsWith('dns://');
 }
 
 /// Убирает необязательный префикс `LaLuneSUB:` и пробелы.
@@ -68,6 +69,8 @@ String normalizeSubProtocol(String raw) {
       return 'WDTToR';
     case 'MRTT':
       return 'MRTT';
+    case 'SOAR':
+      return 'Soar';
     case 'JOREY':
       return 'Jorey';
   }
@@ -448,12 +451,12 @@ Object _decodeSubscriptionPayload(String input) {
 
   // Некоторые сервисы заворачивают JSON/base64 ещё в JSON-строку.
   for (var i = 0; i < 2 && decoded is String; i++) {
-    final inner = _maybeBase64(decoded).trim();
+    final inner = decodeSubscriptionBody(decoded).trim();
     decoded = _tryJson(inner) ?? _tryJson(_extractJsonEnvelope(inner) ?? '');
   }
 
   if (decoded == null) {
-    final base = _maybeBase64(text);
+    final base = decodeSubscriptionBody(text);
     decoded = _tryJson(base) ?? _tryJson(_extractJsonEnvelope(base) ?? '');
   }
 
@@ -599,6 +602,8 @@ Future<String> fetchSubscriptionText(
   String input, {
   http.Client? client,
   Duration timeout = const Duration(seconds: 15),
+  bool followRedirects = true,
+  bool describeNetworkErrors = true,
 }) async {
   final src = stripSubscriptionPrefix(input);
   const maxBytes = 2 * 1024 * 1024;
@@ -614,7 +619,7 @@ Future<String> fetchSubscriptionText(
         throw const SubscriptionFormatException('Подписка слишком большая');
       }
       // contentAsString() падает на не-ASCII без charset: декодируем сами в UTF-8.
-      return _maybeBase64(utf8.decode(bytes, allowMalformed: true));
+      return decodeSubscriptionBody(utf8.decode(bytes, allowMalformed: true));
     } on SubscriptionFormatException {
       rethrow;
     } catch (_) {
@@ -630,7 +635,9 @@ Future<String> fetchSubscriptionText(
   }
   final c = client ?? http.Client();
   try {
-    final request = http.Request('GET', uri)..headers.addAll(const {
+    final request = http.Request('GET', uri)
+      ..followRedirects = followRedirects
+      ..headers.addAll(const {
       'Accept': 'application/json, text/plain, */*',
       'User-Agent': 'LaLune',
     });
@@ -648,11 +655,13 @@ Future<String> fetchSubscriptionText(
       }
       bytes.addAll(chunk);
     }
-    return _maybeBase64(utf8.decode(bytes, allowMalformed: true));
+    return decodeSubscriptionBody(utf8.decode(bytes, allowMalformed: true));
   } on SubscriptionFormatException {
     rethrow;
   } catch (e) {
-    throw SubscriptionFormatException('Не удалось получить подписку: ${_short(e)}');
+    throw SubscriptionFormatException(describeNetworkErrors
+        ? 'Не удалось получить подписку: ${_short(e)}'
+        : 'Не удалось получить подписку через Soar');
   } finally {
     if (client == null) c.close();
   }
@@ -664,7 +673,7 @@ String _short(Object e) {
 }
 
 /// Некоторые серверы отдают JSON в base64: если текст не JSON, пробуем декодировать.
-String _maybeBase64(String text) {
+String decodeSubscriptionBody(String text) {
   var t = text.trim();
   if (t.startsWith('\uFEFF')) t = t.substring(1).trimLeft();
   if (t.startsWith('{') || t.startsWith('[') || t.startsWith('"')) return t;

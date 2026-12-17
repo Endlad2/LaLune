@@ -189,6 +189,17 @@ pub fn parse_link_for_protocol(link: &str, protocol: &str) -> Result<ConfigItem>
     }
     let lower = link.to_ascii_lowercase();
 
+    if lower.starts_with("soar://") {
+        let parsed = crate::soar::Profile::from_link(link)?;
+        return Ok(ConfigItem {
+            protocol: "Soar".into(),
+            peer: parsed.zone.clone(),
+            name: parsed.zone,
+            raw_link: link.into(),
+            ..ConfigItem::default()
+        });
+    }
+
     if lower.starts_with("jorey://") {
         use base64::{engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD}, Engine};
         let payload = &link["jorey://".len()..];

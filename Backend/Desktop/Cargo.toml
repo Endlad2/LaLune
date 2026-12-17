@@ -45,7 +45,12 @@ async-stream = "0.3"
 parking_lot = "0.12"
 
 # HTTP client
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "socks"] }
+
+# Soar TUN-to-SOCKS with virtual DNS (no SOCKS UDP transport).
+tun2proxy = { version = "=0.8.10", default-features = false }
+tun-soar = { package = "tun", version = "0.8.17", features = ["async"] }
+tproxy-config = { version = "8.0.0", default-features = false }
 
 # SQLite
 rusqlite = { version = "0.31", features = ["bundled"] }

@@ -8,14 +8,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -51,20 +49,17 @@ class DionWebViewFetcher(
         private val DION_AUTH_URL = "https://dion.ru/auth?client_id=$CLIENT_ID&redirect_uri=" + Uri.encode(REDIRECT_URI) + "&scope=$SCOPE&response_type=code&state=lalune_tots"
         private const val DION_TOKEN_URL = "https://api.dion.ru/oauth/token"
         private const val DION_TURN_URL = "https://api.dion.ru/v1/turn/allocate"
-        private const val TIMEOUT_MS = 5 * 60 * 1000L
     }
 
     private var dialog: Dialog? = null
     private var webView: WebView? = null
     private val handler = Handler(Looper.getMainLooper())
     private val finished = AtomicBoolean(false)
-    private var deadlineMs = 0L
 
     fun start() {
         if (activity.isFinishing || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed)) {
             onError("Activity недоступна"); return
         }
-        deadlineMs = System.currentTimeMillis() + TIMEOUT_MS
         showDialogAndLoad()
     }
 
@@ -91,52 +86,49 @@ class DionWebViewFetcher(
         val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleLarge)
         progressBar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         progressBar.isIndeterminate = true
-        val progressContainer = FrameLayout(activity)
+        val progressContainer = FrameLayout(activity).apply { id = android.R.id.progress }
         progressContainer.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         progressContainer.addView(progressBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
         container.addView(wv); container.addView(progressContainer)
         d.setContentView(container)
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        try { d.show() } catch (e: Exception) { finishWithError("не удалось открыть окно: ${e.message}"); return }
+        try { d.show() } catch (_: Exception) { finishWithError("Не удалось открыть окно Dion"); return }
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         dialog = d; webView = wv
         wv.loadUrl(DION_AUTH_URL)
-        Log.d(TAG, "Loading Dion auth URL: $DION_AUTH_URL")
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildWebView(): WebView {
         val wv = WebView(activity).apply {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.databaseEnabled = true
-            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             settings.setSupportMultipleWindows(true); settings.javaScriptCanOpenWindowsAutomatically = true
         }
         CookieManager.getInstance().removeAllCookies(null)
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val url = request.url.toString(); Log.d(TAG, "Navigation: $url")
+                val url = request.url.toString()
                 if (url.startsWith(REDIRECT_URI)) { handleRedirect(url, peer); return true }
                 return false
             }
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) { super.onPageStarted(view, url, favicon); Log.d(TAG, "Page started: $url") }
             override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url); Log.d(TAG, "Page finished: $url")
-                (dialog?.findViewById<ProgressBar>(android.R.id.progress) ?: return).visibility = android.view.View.GONE
+                super.onPageFinished(view, url)
+                dialog?.findViewById<FrameLayout>(android.R.id.progress)?.visibility = android.view.View.GONE
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-                super.onReceivedError(view, request, error); Log.e(TAG, "WebView error: ${error.description}")
+                super.onReceivedError(view, request, error)
+                if (request.isForMainFrame) Log.e(TAG, "WebView error code: ${error.errorCode}")
             }
         }
         return wv
     }
 
     private fun handleRedirect(url: String, peer: String) {
-        Log.d(TAG, "Handling redirect: $url")
         val uri = Uri.parse(url)
         val code = uri.getQueryParameter("code")
         val error = uri.getQueryParameter("error")
-        val errorDescription = uri.getQueryParameter("error_description")
-        if (error != null) { finishWithError("Ошибка авторизации: $error - ${errorDescription ?: ""}"); return }
+        if (error != null) { finishWithError("Ошибка авторизации Dion"); return }
         if (code == null || code.isEmpty()) { finishWithError("Не получен код авторизации"); return }
         exchangeCodeForToken(code, peer)
     }
@@ -210,7 +202,7 @@ class DionWebViewFetcher(
                 val responseCode = conn.responseCode
                 val inputStream = if (responseCode in 200..299) conn.inputStream else conn.errorStream
                 val response = inputStream?.bufferedReader()?.use { it.readText() } ?: ""
-                Log.d(TAG, "Token response: $responseCode - $response")
+                Log.d(TAG, "Token response status: $responseCode")
                 if (responseCode in 200..299) {
                     val json = JSONObject(response)
                     val result = DionAuthResult(authorizationId = json.optString("authorization_id", ""), token = json.optString("access_token", ""), expiresIn = json.optLong("expires_in", 3600), userId = json.optString("user_id", ""))
@@ -221,13 +213,14 @@ class DionWebViewFetcher(
                         writeTurnFile(allocation)
                         finished.set(true); cleanup(); handler.post { onSuccess(result) }
                     }
-                    else { finishWithError("Неверный ответ от сервера: $response") }
+                    else { finishWithError("Неверный ответ от сервера Dion") }
                 } else {
-                    val errorJson = try { JSONObject(response) } catch (_: Exception) { JSONObject() }
-                    val errorMsg = errorJson.optString("error_description", errorJson.optString("error", "Unknown error"))
-                    finishWithError("Ошибка получения токена: $errorMsg")
+                    finishWithError("Ошибка получения токена Dion (HTTP $responseCode)")
                 }
-            } catch (e: Exception) { Log.e(TAG, "Token exchange error: ${e.message}", e); finishWithError("Ошибка обмена кода: ${e.message}") }
+            } catch (e: Exception) {
+                Log.e(TAG, "Dion request failed: ${e.javaClass.simpleName}")
+                finishWithError("Не удалось завершить авторизацию Dion")
+            }
         }.start()
     }
 

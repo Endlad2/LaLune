@@ -93,6 +93,7 @@ class Backend(private val context: Context) {
         const val PROTO_CSQTT_219 = "CSQTT 2.1.9"
         const val PROTO_CSQTT_251 = "CSQTT 2.5.1"
         const val PROTO_TOTS = "ToTS"
+        const val PROTO_SOAR = "Soar"
         const val PROTO_MRTT = "MRTT"
 
         /** Ключ шифрования ссылок MRTT (AES-256-GCM, как в клиенте MRTT). */
@@ -797,6 +798,14 @@ class Backend(private val context: Context) {
             put("coreAsset", coreManager?.getCoreName(PROTO_TOTS) ?: "")
         })
         put(JSONObject().apply {
+            put("id", PROTO_SOAR)
+            put("displayName", "Soar")
+            put("repo", "getlantern/soar-rs")
+            put("realtime", false)
+            put("description", "DNS-туннель для TCP")
+            put("coreAsset", "embedded")
+        })
+        put(JSONObject().apply {
             put("id", CoreManager.PROTO_JOREY)
             put("displayName", "Jorey")
             put("repo", "Endlad2/Jorey")
@@ -1400,7 +1409,7 @@ class Backend(private val context: Context) {
             .replaceFirst("tots\\://", "tots://", ignoreCase = true)
             .replaceFirst("mrtt\\://", "mrtt://", ignoreCase = true)
             .replaceFirst("mrttsub\\://", "mrttsub://", ignoreCase = true)
-        val schemes = listOf("rovs://", "jorey://", "csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
+        val schemes = listOf("rovs://", "jorey://", "soar://", "csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
         val match = schemes.mapNotNull { scheme ->
             val index = trimmed.indexOf(scheme, ignoreCase = true)
             if (index >= 0) index to scheme else null
@@ -1427,6 +1436,7 @@ class Backend(private val context: Context) {
             !uri.substringAfter("://").startsWith("connect?", ignoreCase = true)
         val effectiveProtocol = explicitProtocol ?: when {
             normalizedScheme == "jorey://" -> "Jorey"
+            normalizedScheme == "soar://" -> PROTO_SOAR
             normalizedScheme == "rovs://" -> CoreManager.PROTO_ROVS
             normalizedScheme == "csqttr://" -> CoreManager.PROTO_CSQTTR
             normalizedScheme == "tots://" -> PROTO_TOTS
@@ -1449,6 +1459,20 @@ class Backend(private val context: Context) {
         require(!retiredProtocol(effectiveProtocol) &&
             !lower.startsWith("wdtt://") && !lower.startsWith("mrtt://") &&
             !lower.startsWith("mrttsub://")) { "Этот протокол больше не поддерживается" }
+        if (lower.startsWith("soar://")) {
+            val encoded = normalizedLink.substringAfter("://")
+            require(encoded.length in 1..16_384 && Regex("[A-Za-z0-9_-]+={0,2}").matches(encoded)) {
+                "Invalid Soar profile link"
+            }
+            val config = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), Charsets.UTF_8))
+            val zone = config.getString("zone")
+            val resolvers = config.getJSONArray("resolvers")
+            require(zone.length in 1..253 && zone.matches(Regex("[A-Za-z0-9.-]+")) &&
+                config.getString("pubkey").length in 43..44 && resolvers.length() in 1..16 &&
+                (0 until resolvers.length()).all { resolvers.opt(it) is String }) { "Invalid Soar configuration" }
+            return JSONObject().put("protocol", PROTO_SOAR).put("peer", zone)
+                .put("name", zone).put("rawLink", normalizedLink).put("soarConfig", config)
+        }
         if (lower.startsWith("jorey://")) {
             val encoded = normalizedLink.substringAfter("://")
             require(encoded.length in 1..32768) { "Invalid Jorey config size" }
@@ -2012,6 +2036,20 @@ class Backend(private val context: Context) {
         }
         val settings = CoreManager.effectiveSettings(persistedSettings, protocol)
         addLog("[VPN] connect requested: configId=$selectedId protocol=$protocol")
+        if (protocol.equals(PROTO_SOAR, ignoreCase = true)) {
+            if (settings.optString("ipRoutingMode") == "whitelist") {
+                return 400 to jsonErr("Soar не поддерживает белый список IP: DNS работает через виртуальные адреса")
+            }
+            val config = runCatching { parseLink(sel.optString("rawLink"), PROTO_SOAR).optJSONObject("soarConfig") }
+                .getOrNull() ?: return 400 to jsonErr("Invalid Soar configuration")
+            val runtime = JSONObject().put("soarConfig", config).put("mtu", 1300)
+            try { totsRuntimeFile.writeText(runtime.toString()) }
+            catch (_: Exception) { return 500 to jsonErr("Cannot prepare Soar runtime") }
+            return beginVpnService(
+                selectedId, temporary = temporaryProfile != null,
+                fromTile = tileProfile != null, protocolOverride = PROTO_SOAR,
+            )
+        }
         val cm = coreManager ?: return 500 to jsonErr("coreManager not ready")
 
         if (cm.getCorePath(protocol) == null) {
@@ -2441,10 +2479,6 @@ class Backend(private val context: Context) {
         require(available.isNotEmpty()) { "ToTS: no enabled provider data" }
         if (providerData.has("wb-chat")) {
             require(File(appDir, "session.wb-session").isFile) { "Войдите в ВБ Чат или импортируйте сессию в настройках ToTS" }
-        }
-        if (providerData.has("dion")) {
-            // The Dion allocation is prepared by the app before the tunnel starts,
-            // the native core reads it through TOTS_DION_TURN_FILE.
         }
         var primary = primaryFromConfig
         if (available.none { it.name == primary }) primary = available.first().name

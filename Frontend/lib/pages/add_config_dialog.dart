@@ -26,6 +26,7 @@ const _protocols = <String>[
   'RoVS',
   'ToTS',
   'Jorey',
+  'Soar',
   'LaLuneSUB',
 ];
 
@@ -34,9 +35,11 @@ List<String> protocolsForCurrentPlatform() => List.of(_protocols);
 String _placeholderFor(String protocol) {
   switch (protocol) {
     case 'LaLuneSUB':
-      return 'http(s)://… или data:application/json;base64,…';
+      return 'http(s)://…, dns://… или data:application/json;base64,…';
     case 'ToTS':
       return 'tots://eyJ2ZXJzaW9uIjoxLC4uLn0';
+    case 'Soar':
+      return 'soar://<base64url>';
     case 'Jorey':
       return 'jorey://<base64url>';
     case 'WDTToR':
@@ -116,10 +119,10 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
           .showSnackBar(const SnackBar(content: Text('Введите ссылку')));
       return;
     }
-    if (_protocol == 'Jorey') {
+    if (_protocol == 'Jorey' || _protocol == 'Soar') {
       final config = detectConfigInput(link);
-      if (config == null || config.protocol != 'Jorey') {
-        Toast.show(context, 'Введите корректную ссылку jorey://', isError: true);
+      if (config == null || config.protocol != _protocol) {
+        Toast.show(context, 'Введите корректную ссылку ${_protocol.toLowerCase()}://', isError: true);
         return;
       }
       link = config.payload;
@@ -133,6 +136,14 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
   /// Выбираем протокол при вставке ссылки с узнаваемой схемой.
   void _onLinkChanged(String value) {
     final link = value.trimLeft().toLowerCase();
+    if (link.startsWith('dns://') || link.startsWith('lalunesub:')) {
+      if (_protocol != 'LaLuneSUB') setState(() => _protocol = 'LaLuneSUB');
+      return;
+    }
+    if (link.startsWith('soar://')) {
+      if (_protocol != 'Soar') setState(() => _protocol = 'Soar');
+      return;
+    }
     if (link.startsWith('jorey://')) {
       if (_protocol != 'Jorey') setState(() => _protocol = 'Jorey');
       return;

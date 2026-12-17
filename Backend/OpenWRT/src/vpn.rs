@@ -119,6 +119,8 @@ pub struct VpnRuntime {
     pub core_uid: AtomicU32,
     pub lifecycle: tokio::sync::Mutex<()>,
     pub operation: tokio::sync::Mutex<()>,
+    #[cfg(target_has_atomic = "64")]
+    soar_tunnel: Mutex<Option<(tun2proxy::CancellationToken, tokio::task::JoinHandle<()>)>>,
     pub watchdog: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -138,6 +140,8 @@ impl VpnRuntime {
             core_uid: AtomicU32::new(0),
             lifecycle: tokio::sync::Mutex::new(()),
             operation: tokio::sync::Mutex::new(()),
+            #[cfg(target_has_atomic = "64")]
+            soar_tunnel: Mutex::new(None),
             watchdog: Mutex::new(None),
         }
     }
@@ -175,6 +179,14 @@ impl VpnRuntime {
     }
 
     pub async fn stop_tun(&self) {
+        #[cfg(target_has_atomic = "64")]
+        {
+            let session = { self.soar_tunnel.lock().take() };
+            if let Some((cancel, task)) = session {
+                cancel.cancel();
+                let _ = task.await;
+            }
+        }
         self.running.store(false, Ordering::Release);
         self.session_id.lock().clear();
         *self.active_config_id.lock() = 0;
@@ -208,6 +220,60 @@ pub fn latency_socket(_runtime: &VpnRuntime, source: std::net::Ipv4Addr) -> Resu
     if result != 0 { return Err(std::io::Error::last_os_error().into()); }
     socket.bind(std::net::SocketAddr::new(source.into(), 0))?;
     Ok(socket)
+}
+
+/// Same OpenWrt-specific LAN policy/NAT as the other cores, but the
+/// TUN driver hands TCP and virtual DNS to SOCKS instead of a UDP packet core.
+#[cfg(target_has_atomic = "64")]
+pub fn start_soar_tun(
+    runtime: Arc<VpnRuntime>,
+    mut child: tokio::process::Child,
+    user: crate::linux_core::CoreUser,
+    listener: std::net::SocketAddr,
+    events: EventBus,
+) -> Result<()> {
+    use tun2proxy::{ArgDns, Args, CancellationToken};
+    const IP: &str = "10.66.67.12";
+    const DNS: &str = "198.18.0.1";
+    let mut args = Args::default();
+    args.proxy(format!("socks5://{listener}").as_str().try_into()
+        .map_err(|_| anyhow::anyhow!("invalid local Soar listener"))?);
+    args.dns(ArgDns::Virtual).dns_addr(DNS.parse()?);
+    let mut cfg = tun::Configuration::default();
+    cfg.name(TUN_NAME).address(IP.parse::<std::net::Ipv4Addr>()?)
+        .netmask(std::net::Ipv4Addr::new(255,255,255,255))
+        .mtu(i32::from(TUN_MTU)).up();
+    let dev = tun::create_as_async(&cfg)?;
+    let routing = OpenWrtRouting::install(TUN_NAME, DNS, user.uid, TUN_MTU, events.clone())?;
+    *runtime.started_at.lock() = Some(Instant::now());
+    *runtime.session_id.lock() = uuid::Uuid::new_v4().to_string();
+    *runtime.tun_conf.lock() = Some(TunConf { ip: IP.into(), dns: DNS.into(), mtu: TUN_MTU });
+    runtime.running.store(true, Ordering::Release);
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    let task_runtime = runtime.clone();
+    let task = tokio::spawn(async move {
+        let bridge = tun2proxy::run(dev, TUN_MTU, args, stop.clone());
+        tokio::pin!(bridge);
+        let failure = tokio::select! {
+            result = &mut bridge => result.err().map(|error| error.to_string()),
+            _ = child.wait() => {
+                stop.cancel();
+                let _ = (&mut bridge).await;
+                Some("Soar stopped".to_string())
+            }
+        };
+        drop(routing);
+        let _ = child.kill().await;
+        drop(user);
+        *task_runtime.started_at.lock() = None;
+        *task_runtime.tun_conf.lock() = None;
+        task_runtime.running.store(false, Ordering::Release);
+        events.emit(Event::status(false));
+        if let Some(error) = failure { events.emit(Event::error(error)); }
+    });
+    *runtime.soar_tunnel.lock() = Some((cancel, task));
+    Ok(())
 }
 
 pub fn start_tun(runtime: Arc<VpnRuntime>, tun_ip: String, tun_dns: String, mtu: u16, events: EventBus) -> Result<()> {

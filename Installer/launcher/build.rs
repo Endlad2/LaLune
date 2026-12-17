@@ -216,6 +216,26 @@ fn main() -> Result<()> {
     let mut dest = fs::File::create(out.join("lalune-jorey.exe"))?;
     std::io::copy(&mut entry, &mut dest)?;
 
+    let soar_asset = "lalune-soar-windows-x86_64.exe";
+    let soar_local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(soar_asset);
+    let soar_manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Core/Soar/Cargo.toml");
+    println!("cargo:rerun-if-changed={}", soar_local.display());
+    println!("cargo:rerun-if-changed={}", soar_manifest.display());
+    let soar_dest = out.join("lalune-soar.exe");
+    let soar_marker = out.join("LATEST.Soar");
+    if soar_local.is_file() {
+        let manifest = fs::read_to_string(soar_manifest)?;
+        let version = manifest.lines().find_map(|line| {
+            line.strip_prefix("version = \"")?.strip_suffix('"')
+        }).context("missing Soar package version")?;
+        fs::copy(soar_local, &soar_dest)?;
+        fs::write(soar_marker, version)?;
+    } else {
+        const DOWNLOAD: &str = "https://github.com/Endlad2/LaLune/releases/latest/download";
+        download(&client, &format!("{DOWNLOAD}/{soar_asset}"), &soar_dest)?;
+        download(&client, &format!("{DOWNLOAD}/LATEST.Soar"), &soar_marker)?;
+    }
+
     let zip_bytes = load_wintun_zip(&client)?;
     extract_wintun_dll(zip_bytes, &out)?;
 

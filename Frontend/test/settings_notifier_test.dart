@@ -35,6 +35,25 @@ void main() {
     expect(decoded.androidAutoSleepTunnel, isFalse);
   });
 
+  test('Dion preferences survive reload and validate values', () {
+    final defaults = Settings.fromJson({});
+    expect(defaults.totsDionEnabled, isFalse);
+    expect(defaults.totsDionPercent, 0);
+    expect(defaults.totsDionUseSrtp, isFalse);
+    expect(defaults.totsDionCustomTurn, isEmpty);
+
+    final updated = defaults.copyWith(
+      totsDionEnabled: true,
+      totsDionPercent: 37,
+      totsDionUseSrtp: true,
+      totsDionCustomTurn: 'turn.example.test:3478',
+    );
+    expect(Settings.fromJson(updated.toJson()).toJson(), updated.toJson());
+    expect(Settings.fromJson({'totsDionPercent': 101}).totsDionPercent, 100);
+    expect(Settings.fromJson({'totsDionPercent': -1}).totsDionPercent, 0);
+    expect(Settings.fromJson({'totsDionPercent': 'invalid'}).totsDionPercent, 0);
+  });
+
   final desired = Settings(
     desktopSocks5Mode: true,
     ipRoutingMode: 'blacklist',

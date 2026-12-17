@@ -17,6 +17,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_exception.dart';
+import '../api/soar_subscription.dart';
+import '../models/soar_config.dart';
 import '../models/subscription.dart';
 import 'configs_notifier.dart';
 import 'providers.dart';
@@ -128,7 +130,7 @@ class SubscriptionsNotifier extends StateNotifier<SubscriptionsState> {
   Future<String?> add(String input) async {
     final source = stripSubscriptionPrefix(input);
     try {
-      final text = await fetchSubscriptionText(source, client: _httpClient);
+      final text = await _fetch(source);
       final sub = parseLaLuneSub(text,
           source: source, previous: _byId(subscriptionIdFor(source)));
       final others =
@@ -153,7 +155,7 @@ class SubscriptionsNotifier extends StateNotifier<SubscriptionsState> {
     final initial = List<Subscription>.of(state.items);
     for (final old in initial) {
       try {
-        final text = await fetchSubscriptionText(old.source, client: _httpClient);
+        final text = await _fetch(old.source);
         if (!mounted) return;
         // Traffic or configuration mappings may have changed while the request
         // was in flight. Never overwrite those changes with the old snapshot.
@@ -411,6 +413,16 @@ class SubscriptionsNotifier extends StateNotifier<SubscriptionsState> {
   }
 
   // ----------------------------------------------------------------- helpers
+
+  Future<String> _fetch(String source) {
+    if (SoarSubscription.matches(source)) {
+      return fetchSoarSubscription(
+        SoarSubscription.parse(source),
+        _ref.read(apiClientProvider),
+      );
+    }
+    return fetchSubscriptionText(source, client: _httpClient);
+  }
 
   Subscription? _byId(String id) {
     for (final s in state.items) {
