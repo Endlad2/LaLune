@@ -950,6 +950,7 @@ class LaLuneVpnService : VpnService() {
         val text = when (connectionState) {
             "checking" -> "Проверка"
             "connected" -> if (snapshotTunnelSleeping) MESSAGE_SLEEPING
+                           else if (isTots && displayedActive == 0) "Подключение"
                            else "Активных: $displayedActive | Трафик: $displayedTraffic МБ"
             else -> "Подключение"
         }

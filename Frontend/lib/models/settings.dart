@@ -92,6 +92,11 @@ class Settings {
   final String totsYaDocsData;
   final String totsMailDocsData;
   final String totsCupsData;
+  // Dion
+  final bool totsDionEnabled;
+  final int totsDionPercent;
+  final bool totsDionUseSrtp;
+  final String totsDionCustomTurn;
 
 
   // WDTToR (WDTT)
@@ -176,6 +181,10 @@ class Settings {
     this.totsYaDocsData = '',
     this.totsMailDocsData = '',
     this.totsCupsData = '',
+    this.totsDionEnabled = false,
+    this.totsDionPercent = 0,
+    this.totsDionUseSrtp = false,
+    this.totsDionCustomTurn = '',
     this.wdttWorkers = 9,
     this.wdttObfs = 'audio',
     this.wdttVkAuthMode = 'manual',
@@ -335,6 +344,10 @@ class Settings {
         'totsVkCallLinks': totsVkCallLinks,
         'totsVkWorkspaceEnabled': totsVkWorkspaceEnabled,
         'totsVkWorkspacePercent': totsVkWorkspacePercent,
+        'totsDionEnabled': totsDionEnabled,
+        'totsDionPercent': totsDionPercent,
+        'totsDionUseSrtp': totsDionUseSrtp,
+        'totsDionCustomTurn': totsDionCustomTurn,
         'totsJazzRoomName': totsJazzRoomName,
         'totsJazzRandomName': totsJazzRandomName,
         'totsJazzData': totsJazzData,
@@ -411,6 +424,10 @@ class Settings {
     String? totsVkCallLinks,
     bool? totsVkWorkspaceEnabled,
     int? totsVkWorkspacePercent,
+    bool? totsDionEnabled,
+    int? totsDionPercent,
+    bool? totsDionUseSrtp,
+    String? totsDionCustomTurn,
     String? totsJazzRoomName,
     bool? totsJazzRandomName,
     String? totsJazzData,
@@ -487,6 +504,10 @@ class Settings {
         totsVkCallLinks: totsVkCallLinks ?? this.totsVkCallLinks,
         totsVkWorkspaceEnabled: totsVkWorkspaceEnabled ?? this.totsVkWorkspaceEnabled,
         totsVkWorkspacePercent: totsVkWorkspacePercent ?? this.totsVkWorkspacePercent,
+        totsDionEnabled: totsDionEnabled ?? this.totsDionEnabled,
+        totsDionPercent: totsDionPercent ?? this.totsDionPercent,
+        totsDionUseSrtp: totsDionUseSrtp ?? this.totsDionUseSrtp,
+        totsDionCustomTurn: totsDionCustomTurn ?? this.totsDionCustomTurn,
         totsJazzRoomName: totsJazzRoomName ?? this.totsJazzRoomName,
         totsJazzRandomName: totsJazzRandomName ?? this.totsJazzRandomName,
         totsJazzData: totsJazzData ?? this.totsJazzData,

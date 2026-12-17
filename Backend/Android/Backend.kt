@@ -144,6 +144,11 @@ class Backend(private val context: Context) {
     @Volatile private var vkLoginInProgress = false
     @Volatile private var vkLoginMessage = ""
 
+    // Dion login state
+    @Volatile private var dionLoginInProgress = false
+    @Volatile private var dionLoginMessage = ""
+    private var currentDionFetcher: DionWebViewFetcher? = null
+
     /** Порт SOCKS5 (0 = не запущен). */
     @Volatile var socks5Port: Int = 0
         private set
@@ -638,6 +643,20 @@ class Backend(private val context: Context) {
                     tokenFile.delete(); 200 to jsonOk("ok" to true)
                 }
 
+                // Dion auth endpoints
+                path == "/dion/auth/state" && method == "GET" -> 200 to readDionState().toString()
+                path == "/dion/auth/login" && method == "POST" -> dionLogin()
+                path == "/dion/auth/cancel" && method == "POST" -> {
+                    mainHandler.post { currentDionFetcher?.cancel() }
+                    200 to jsonOk("ok" to true)
+                }
+                path == "/dion/auth/logout" && method == "POST" -> {
+                    // Clear Dion session
+                    val dionSessionFile = File(appDir, "dion-session.json")
+                    dionSessionFile.delete()
+                    200 to jsonOk("ok" to true)
+                }
+
                 path == "/vk/calls/start" && method == "POST" -> vkCallsStart(body)
                 path == "/vk/calls/stop" && method == "POST" -> {
                     val b = JSONObject(body); val arr = b.optJSONArray("callIds") ?: JSONArray()
@@ -908,6 +927,7 @@ class Backend(private val context: Context) {
                     "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
                     "totsMailDocsEnabled", "totsCupsEnabled", "totsWbChatEnabled",
                     "totsMaxEnabled", "totsVkWorkspaceEnabled", "totsVkWorkspacePercent",
+                    "totsDionEnabled", "totsDionPercent", "totsDionUseSrtp", "totsDionCustomTurn",
                     "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
                     "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
                     "totsMaxPercent",
@@ -2298,6 +2318,7 @@ class Backend(private val context: Context) {
             ProviderSetting("wb-chat", "totsWbChatEnabled", "totsWbChatPercent", 100),
             ProviderSetting("max", "totsMaxEnabled", "totsMaxPercent", 100),
             ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
+            ProviderSetting("dion", "totsDionEnabled", "totsDionPercent", 0),
         )
         val rawProviderData = JSONObject((cfg.optJSONObject("provider_data") ?: JSONObject()).toString())
         val isKeyedProviderData = providers.any { rawProviderData.has(it.name) }
@@ -2326,6 +2347,7 @@ class Backend(private val context: Context) {
         overrideProvider("ya-docs", "totsYaDocsData")
         overrideProvider("mail-docs", "totsMailDocsData")
         overrideProvider("cups", "totsCupsData")
+        overrideProvider("dion", "totsDionData")
 
         // MAX: аккаунт и группа привязываются один раз (WebView), затем сессия
         // переиспользуется. Без привязки провайдер просто не включается.
@@ -2337,6 +2359,22 @@ class Backend(private val context: Context) {
             providerData.put("max", JSONObject().put("group_id", group))
         } else {
             providerData.remove("max")
+        }
+
+        // Dion: TURN credentials получены через dion-auth бинарник или WebView.
+        // Если включен и есть данные — добавляем конфигурацию.
+        if (providerData.has("dion") && settings.optBoolean("totsDionEnabled", false)) {
+            val dion = JSONObject((providerData.optJSONObject("dion") ?: JSONObject()).toString())
+            if (settings.optBoolean("totsDionUseSrtp", false)) {
+                dion.put("use_srtp", true)
+            }
+            val customTurn = settings.optString("totsDionCustomTurn", "").trim()
+            if (customTurn.isNotEmpty()) {
+                dion.put("custom_turn_server", customTurn)
+            }
+            providerData.put("dion", dion)
+        } else {
+            providerData.remove("dion")
         }
 
         // ToTS treats every configured provider as a possible fallback. Remove
@@ -2402,6 +2440,11 @@ class Backend(private val context: Context) {
         require(available.isNotEmpty()) { "ToTS: no enabled provider data" }
         if (providerData.has("wb-chat")) {
             require(File(appDir, "session.wb-session").isFile) { "Войдите в ВБ Чат или импортируйте сессию в настройках ToTS" }
+        }
+        if (providerData.has("dion")) {
+            // Dion credentials are obtained via dion-auth binary or WebView login.
+            // The session is stored locally and used to fetch TURN credentials.
+            // No additional check needed here - the native core handles it.
         }
         var primary = primaryFromConfig
         if (available.none { it.name == primary }) primary = available.first().name
@@ -2699,6 +2742,73 @@ class Backend(private val context: Context) {
                 },
             )
             currentVkFetcher = fetcher
+            fetcher.start()
+        }
+        return 200 to jsonOk("ok" to true, "needsUi" to false)
+    }
+
+    private fun readDionState(): JSONObject {
+        val dionSessionFile = File(appDir, "dion-session.json")
+        val hasSession = dionSessionFile.exists()
+        var authId = ""
+        var expiresAt = 0L
+        if (hasSession) {
+            try {
+                val json = JSONObject(dionSessionFile.readText())
+                authId = json.optString("authorization_id", "")
+                expiresAt = json.optLong("expires_at", 0)
+            } catch (_: Exception) {}
+        }
+        val now = System.currentTimeMillis() / 1000
+        val isValid = hasSession && authId.isNotEmpty() && expiresAt > now
+        return JSONObject().apply {
+            put("hasSession", isValid)
+            put("fetching", dionLoginInProgress)
+            put("progress", if (isValid) 100 else if (dionLoginInProgress) 40 else 0)
+            put("message", if (isValid) "Dion session active"
+                else if (dionLoginInProgress) dionLoginMessage else "")
+            put("authorizationId", authId)
+        }
+    }
+
+    private fun dionLogin(): Pair<Int, String> {
+        if (dionLoginInProgress) return 200 to jsonOk(
+            "ok" to true, "needsUi" to false, "message" to "already in progress"
+        )
+        val act = activity ?: return 500 to jsonErr("activity not attached")
+        dionLoginInProgress = true
+        dionLoginMessage = "Открываю окно авторизации Dion..."
+        addLog("[DION] opening WebView...")
+
+        mainHandler.post {
+            val fetcher = DionWebViewFetcher(
+                activity = act,
+                context = context,
+                onSuccess = { result ->
+                    dionLoginInProgress = false
+                    dionLoginMessage = ""
+                    // Save Dion session
+                    val dionSessionFile = File(appDir, "dion-session.json")
+                    val sessionJson = JSONObject().apply {
+                        put("authorization_id", result.authorizationId)
+                        put("token", result.token)
+                        put("expires_at", System.currentTimeMillis() / 1000 + result.expiresIn)
+                        put("user_id", result.userId)
+                    }
+                    dionSessionFile.writeText(sessionJson.toString())
+                    addLog("[DION] session saved successfully")
+                    emit("progress", JSONObject().apply {
+                        put("kind", "dion_auth"); put("percent", 100)
+                    })
+                },
+                onError = { message ->
+                    dionLoginInProgress = false
+                    dionLoginMessage = message
+                    addLog("[DION] error: $message")
+                    emit("error", JSONObject().put("message", "DION: $message"))
+                },
+            )
+            currentDionFetcher = fetcher
             fetcher.start()
         }
         return 200 to jsonOk("ok" to true, "needsUi" to false)
