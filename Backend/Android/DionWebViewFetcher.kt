@@ -29,6 +29,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import org.json.JSONObject
+import java.io.File
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
@@ -47,7 +48,7 @@ class DionWebViewFetcher(
         private const val CLIENT_ID = "tots"
         private const val REDIRECT_URI = "lalune://dion-callback"
         private const val SCOPE = "openid profile email turn"
-        private const val DION_AUTH_URL = "https://dion.ru/auth?client_id=$CLIENT_ID&redirect_uri=" + Uri.encode(REDIRECT_URI) + "&scope=$SCOPE&response_type=code&state=lalune_tots"
+        private val DION_AUTH_URL = "https://dion.ru/auth?client_id=$CLIENT_ID&redirect_uri=" + Uri.encode(REDIRECT_URI) + "&scope=$SCOPE&response_type=code&state=lalune_tots"
         private const val DION_TOKEN_URL = "https://api.dion.ru/oauth/token"
         private const val DION_TURN_URL = "https://api.dion.ru/v1/turn/allocate"
         private const val TIMEOUT_MS = 5 * 60 * 1000L
