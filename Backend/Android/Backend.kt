@@ -645,7 +645,7 @@ class Backend(private val context: Context) {
 
                 // Dion auth endpoints
                 path == "/dion/auth/state" && method == "GET" -> 200 to readDionState().toString()
-                path == "/dion/auth/login" && method == "POST" -> dionLogin()
+                path == "/dion/auth/login" && method == "POST" -> dionLogin(body)
                 path == "/dion/auth/cancel" && method == "POST" -> {
                     mainHandler.post { currentDionFetcher?.cancel() }
                     200 to jsonOk("ok" to true)
@@ -2361,8 +2361,9 @@ class Backend(private val context: Context) {
             providerData.remove("max")
         }
 
-        // Dion: TURN credentials получены через dion-auth бинарник или WebView.
-        // Если включен и есть данные — добавляем конфигурацию.
+        // Dion: назначение TURN получается приложением (WebView) до подключения
+        // и передаётся ядру через TOTS_DION_TURN_FILE, поэтому провайдер несёт
+        // только настройки аккаунта.
         if (providerData.has("dion") && settings.optBoolean("totsDionEnabled", false)) {
             val dion = JSONObject((providerData.optJSONObject("dion") ?: JSONObject()).toString())
             if (settings.optBoolean("totsDionUseSrtp", false)) {
@@ -2442,9 +2443,8 @@ class Backend(private val context: Context) {
             require(File(appDir, "session.wb-session").isFile) { "Войдите в ВБ Чат или импортируйте сессию в настройках ToTS" }
         }
         if (providerData.has("dion")) {
-            // Dion credentials are obtained via dion-auth binary or WebView login.
-            // The session is stored locally and used to fetch TURN credentials.
-            // No additional check needed here - the native core handles it.
+            // The Dion allocation is prepared by the app before the tunnel starts,
+            // the native core reads it through TOTS_DION_TURN_FILE.
         }
         var primary = primaryFromConfig
         if (available.none { it.name == primary }) primary = available.first().name
@@ -2749,6 +2749,7 @@ class Backend(private val context: Context) {
 
     private fun readDionState(): JSONObject {
         val dionSessionFile = File(appDir, "dion-session.json")
+        val dionTurnFile = File(appDir, "dion-turn.json")
         val hasSession = dionSessionFile.exists()
         var authId = ""
         var expiresAt = 0L
@@ -2763,6 +2764,7 @@ class Backend(private val context: Context) {
         val isValid = hasSession && authId.isNotEmpty() && expiresAt > now
         return JSONObject().apply {
             put("hasSession", isValid)
+            put("hasTurn", dionTurnFile.isFile)
             put("fetching", dionLoginInProgress)
             put("progress", if (isValid) 100 else if (dionLoginInProgress) 40 else 0)
             put("message", if (isValid) "Dion session active"
@@ -2771,7 +2773,7 @@ class Backend(private val context: Context) {
         }
     }
 
-    private fun dionLogin(): Pair<Int, String> {
+    private fun dionLogin(body: String): Pair<Int, String> {
         if (dionLoginInProgress) return 200 to jsonOk(
             "ok" to true, "needsUi" to false, "message" to "already in progress"
         )
@@ -2781,9 +2783,12 @@ class Backend(private val context: Context) {
         addLog("[DION] opening WebView...")
 
         mainHandler.post {
+            val requestPeer = runCatching { JSONObject(body) }.getOrNull()
+            val requesterPeer = (requestPeer?.optString("peer") ?: "").substringBefore(':')
             val fetcher = DionWebViewFetcher(
                 activity = act,
                 context = context,
+                peer = requesterPeer,
                 onSuccess = { result ->
                     dionLoginInProgress = false
                     dionLoginMessage = ""

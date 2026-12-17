@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class DionWebViewFetcher(
     private val activity: Activity,
     private val context: Context,
+    private val peer: String = "",
     private val onSuccess: (DionAuthResult) -> Unit,
     private val onError: (String) -> Unit,
 ) {
@@ -48,6 +49,7 @@ class DionWebViewFetcher(
         private const val SCOPE = "openid profile email turn"
         private const val DION_AUTH_URL = "https://dion.ru/auth?client_id=$CLIENT_ID&redirect_uri=" + Uri.encode(REDIRECT_URI) + "&scope=$SCOPE&response_type=code&state=lalune_tots"
         private const val DION_TOKEN_URL = "https://api.dion.ru/oauth/token"
+        private const val DION_TURN_URL = "https://api.dion.ru/v1/turn/allocate"
         private const val TIMEOUT_MS = 5 * 60 * 1000L
     }
 
@@ -112,7 +114,7 @@ class DionWebViewFetcher(
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString(); Log.d(TAG, "Navigation: $url")
-                if (url.startsWith(REDIRECT_URI)) { handleRedirect(url); return true }
+                if (url.startsWith(REDIRECT_URI)) { handleRedirect(url, peer); return true }
                 return false
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) { super.onPageStarted(view, url, favicon); Log.d(TAG, "Page started: $url") }
@@ -127,7 +129,7 @@ class DionWebViewFetcher(
         return wv
     }
 
-    private fun handleRedirect(url: String) {
+    private fun handleRedirect(url: String, peer: String) {
         Log.d(TAG, "Handling redirect: $url")
         val uri = Uri.parse(url)
         val code = uri.getQueryParameter("code")
@@ -135,10 +137,66 @@ class DionWebViewFetcher(
         val errorDescription = uri.getQueryParameter("error_description")
         if (error != null) { finishWithError("Ошибка авторизации: $error - ${errorDescription ?: ""}"); return }
         if (code == null || code.isEmpty()) { finishWithError("Не получен код авторизации"); return }
-        exchangeCodeForToken(code)
+        exchangeCodeForToken(code, peer)
     }
 
-    private fun exchangeCodeForToken(code: String) {
+    private fun allocateTurn(result: DionAuthResult, peer: String): JSONObject {
+        val connection = (URL(DION_TURN_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 10000; readTimeout = 30000
+            setRequestProperty("Content-Type", "application/json"); setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer ${result.token}")
+        }
+        val payload = JSONObject().put("authorization_id", result.authorizationId).put("peer", peer)
+        connection.outputStream.use { it.write(payload.toString().toByteArray()) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) {
+            val message = runCatching { JSONObject(body).optString("error_description") }.getOrNull()
+                ?: runCatching { JSONObject(body).optString("error") }.getOrNull()
+                ?: "HTTP $code"
+            throw IllegalStateException("Dion не выдал TURN: $message")
+        }
+        val json = JSONObject(body)
+        val servers = json.optJSONArray("turn_servers")
+            ?: throw IllegalStateException("Dion не выдал TURN-реле")
+        val server = servers.optJSONObject(0)
+            ?: throw IllegalStateException("Dion не выдал TURN-реле")
+        val username = server.optString("username", "")
+        val password = server.optString("password", "")
+        if (username.isEmpty() || password.isEmpty()) {
+            throw IllegalStateException("Dion: у TURN-реле нет логина или пароля")
+        }
+        val urls = org.json.JSONArray()
+        val addresses = server.optJSONArray("addresses")
+        if (addresses != null) {
+            for (index in 0 until addresses.length()) {
+                val address = addresses.optString(index, "").trim()
+                if (address.isNotEmpty()) urls.put("turn:$address")
+            }
+        }
+        val address = server.optString("address", "").trim()
+        if (address.isNotEmpty()) urls.put("turn:$address")
+        if (urls.length() == 0) throw IllegalStateException("Dion: TURN-ответ без адресов")
+        val refreshAfter = json.optLong("refresh_after", 0)
+        val expiresAt = if (refreshAfter > 0) refreshAfter else System.currentTimeMillis() / 1000 + 600
+        val assignment = JSONObject().put("username", username).put("password", password).put("urls", urls).put("expires_at", expiresAt)
+        return JSONObject().put("username", username).put("password", password).put("urls", urls).put("expires_at", expiresAt)
+            .put("assignments", org.json.JSONArray().put(assignment))
+    }
+
+    private fun writeTurnFile(document: JSONObject) {
+        val dir = File(context.filesDir, "la-lune").apply { mkdirs() }
+        val target = File(dir, "dion-turn.json")
+        val staging = File(dir, ".dion-turn.${System.nanoTime()}.json")
+        staging.writeText(document.toString())
+        if (!staging.renameTo(target)) {
+            target.writeText(document.toString())
+            staging.delete()
+        }
+    }
+
+    private fun exchangeCodeForToken(code: String, peer: String) {
         Log.d(TAG, "Exchanging code for token...")
         Thread {
             try {
@@ -155,7 +213,13 @@ class DionWebViewFetcher(
                 if (responseCode in 200..299) {
                     val json = JSONObject(response)
                     val result = DionAuthResult(authorizationId = json.optString("authorization_id", ""), token = json.optString("access_token", ""), expiresIn = json.optLong("expires_in", 3600), userId = json.optString("user_id", ""))
-                    if (result.authorizationId.isNotEmpty() && result.token.isNotEmpty()) { finished.set(true); cleanup(); handler.post { onSuccess(result) } }
+                    if (result.authorizationId.isNotEmpty() && result.token.isNotEmpty()) {
+                        // TURN allocation happens before the VPN is up, the core
+                        // only reads the prepared file afterwards.
+                        val allocation = allocateTurn(result, peer)
+                        writeTurnFile(allocation)
+                        finished.set(true); cleanup(); handler.post { onSuccess(result) }
+                    }
                     else { finishWithError("Неверный ответ от сервера: $response") }
                 } else {
                     val errorJson = try { JSONObject(response) } catch (_: Exception) { JSONObject() }

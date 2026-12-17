@@ -646,6 +646,12 @@ class CoreManager(private val context: Context) {
                 // всегда: файл может появиться позже, а воркеры повторяют bootstrap.
                 pb.environment()["TOTS_MAX_TURN_FILE"] =
                     File(context.filesDir, "la-lune/max-turn.json").absolutePath
+                // Dion отдаёт TURN через аккаунт пользователя. WebView входит в
+                // Dion и заранее получает назначение, ядро только читает файл.
+                pb.environment()["TOTS_DION_TURN_FILE"] =
+                    File(context.filesDir, "la-lune/dion-turn.json").absolutePath
+                pb.environment()["TOTS_DION_SESSION_FILE"] =
+                    File(context.filesDir, "la-lune/dion-session.json").absolutePath
             }
             if (protocol.equals(PROTO_MRTT, ignoreCase = true)) {
                 // Серверная привязка VK/MAX: Go-клиент читает ключ доступа из
