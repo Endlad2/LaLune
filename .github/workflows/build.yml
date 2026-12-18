@@ -647,7 +647,7 @@ jobs:
           done
           jq -e '.ok and .platform == "openwrt" and .arch == "aarch64"' "$test_home/ping.json"
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
-            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS"])'
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "Soar", "ToTS"])'
       - uses: actions/upload-artifact@v4
         with:
           name: Output-OpenWRT
@@ -809,6 +809,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends curl xz-utils zip unzip python3 qemu-user binutils
+
+      # Same pinned compiler for all five target ABIs; cache only the verified archive.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/openwrt-multiarch/zig-linux-x86_64-0.13.0.tar.xz
+          key: openwrt-zig-v1-linux-x86_64-0.13.0-d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
 
       - uses: actions/cache@v4
         id: cores

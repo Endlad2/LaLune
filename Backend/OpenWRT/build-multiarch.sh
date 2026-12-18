@@ -69,8 +69,10 @@ fetch() {
     local -a sources=("$url")
 
     if [ -f "$destination" ]; then
-        printf '%s  %s\n' "$expected_sha" "$destination" | sha256sum --check
-        return
+        if printf '%s  %s\n' "$expected_sha" "$destination" | sha256sum --check; then
+            return
+        fi
+        log "Replacing invalid cached archive: ${destination##*/}"
     fi
 
     if [ -n "$fallback" ]; then
@@ -80,7 +82,7 @@ fetch() {
         log "Downloading ${destination##*/} from $source"
         if curl --fail --location --silent --show-error \
             --proto '=https' --proto-redir '=https' \
-            --connect-timeout 15 --max-time 180 --retry 3 --retry-delay 3 --retry-max-time 60 \
+            --connect-timeout 15 --max-time 360 --retry 2 --retry-delay 3 --retry-max-time 420 \
             --output "$work/download" "$source" &&
             printf '%s  %s\n' "$expected_sha" "$work/download" | sha256sum --check; then
             mv -- "$work/download" "$destination"
@@ -95,8 +97,11 @@ fetch() {
 # ---- pinned zig --------------------------------------------------------
 zig_version=0.13.0
 zig_archive="zig-linux-x86_64-$zig_version.tar.xz"
-fetch "https://ziglang.org/download/$zig_version/$zig_archive" "$cache/$zig_archive" \
-    d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
+# Use a listed Zig mirror first. The pinned release digest is checked for
+# downloads and cache hits alike, regardless of which host supplied the file.
+fetch "https://pkg.hexops.org/zig/$zig_archive?source=lalune-ci" "$cache/$zig_archive" \
+    d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea \
+    "https://ziglang.org/download/$zig_version/$zig_archive"
 zig_dir="$cache/zig-linux-x86_64-$zig_version"
 if [ ! -d "$zig_dir" ]; then
     tar -xJf "$cache/$zig_archive" -C "$cache"
@@ -292,6 +297,11 @@ if [ "$ok" != 1 ]; then
     fail "backend did not answer /ping"
 fi
 curl -fsS http://127.0.0.1:1062/core/protocols -o "$smoke_home/protocols.json"
+# The Soar SOCKS5 binary ships for every ABI. The backend advertises the
+# integrated TUN mode only on targets with Rust's 64-bit atomics.
+unzip -p "$LALUNE_OPENWRT_CORES" lalune-soar > "$smoke_home/lalune-soar"
+verify_elf "$smoke_home/lalune-soar"
+rustc "+$rust_toolchain" --print cfg --target "$rust_target" > "$smoke_home/target-cfg"
 python3 - "$smoke_home" <<'PY'
 import json, sys
 home = sys.argv[1]
@@ -300,8 +310,11 @@ assert ping.get("ok") and ping.get("platform") == "openwrt", ping
 protocols = json.load(open(home + "/protocols.json"))
 ids = sorted(p["id"] for p in protocols)
 assert all(p.get("bundled") for p in protocols), protocols
-# Ядра собираются из исходников для каждого ABI.
-expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "Soar", "ToTS"])
+expected = ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS"]
+with open(home + "/target-cfg") as cfg:
+    if 'target_has_atomic="64"' in cfg.read().splitlines():
+        expected.append("Soar")
+expected.sort()
 assert ids == expected, (ids, expected)
 print("smoke OK:", ping.get("arch"), ids)
 PY
