@@ -887,12 +887,23 @@ jobs:
             target=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .target_commitish)
             test "$target" = "$BUILD_REF"
           fi
+          shopt -s nullglob
           assets=()
           if [[ "$IOS_RESULT" == success ]]; then
-            assets+=(release/ios/LaLune.ipa)
+            test -s release/ios/LaLune.ipa
+            assets+=(release/ios/*)
           fi
           if [[ "$MACOS_RESULT" == success ]]; then
-            assets+=(release/macos/LaLune-macOS.zip release/macos/LaLune-macOS.dmg release/macos/MacOS-core.zip release/macos/tots-client-aarch64-apple-darwin.tar.gz)
+            for name in LaLune-macOS.zip LaLune-macOS.dmg MacOS-core.zip tots-client-aarch64-apple-darwin.tar.gz; do
+              test -s "release/macos/$name"
+            done
+            assets+=(release/macos/*)
           fi
-          for asset in "${assets[@]}"; do test -s "$asset"; done
+          test "${#assets[@]}" -gt 0
+          for asset in "${assets[@]}"; do test -f "$asset" && test -s "$asset" || exit 1; done
+          duplicates=$(printf '%s\n' "${assets[@]##*/}" | LC_ALL=C sort | uniq -d)
+          if [ -n "$duplicates" ]; then
+            printf 'Duplicate Apple release asset names:\n%s\n' "$duplicates"
+            exit 1
+          fi
           gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber

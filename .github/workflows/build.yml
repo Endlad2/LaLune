@@ -1627,51 +1627,41 @@ jobs:
           target_commitish: ${{ needs.prepare-version.outputs.build_ref }}
           name: LaLune ${{ steps.version.outputs.tag }}
           make_latest: true
-          files: |
-            release/assets/LaLune-Windows.zip
-            release/assets/Backend-Windows.zip
-            release/assets/Installer-Windows.zip
-            release/assets/LaLune-Linux.zip
-            release/assets/Backend-Linux.zip
-            release/assets/LaLune-Linux-arm64.zip
-            release/assets/Backend-Linux-arm64.zip
-            release/assets/lalune-jorey-*
-            release/assets/LATEST.Jorey
-            release/assets/tots-client-aarch64-unknown-linux-gnu.tar.gz
-            release/assets/*.deb
-            release/assets/*.rpm
-            release/assets/tots-client-x86_64-unknown-linux-gnu.tar.gz
-            release/assets/tots-client-x86_64-pc-windows-msvc.zip
-            release/assets/tots-android-multiabi.zip
-            release/assets/lalune-openwrt-backend
-            release/assets/lalune-openwrt-cores-aarch64.zip
-            release/assets/lalune-openwrt-backend-ramips
-            release/assets/lalune-openwrt-cores-ramips.zip
-            release/assets/lalune-openwrt-backend-ramips-lean
-            release/assets/csqtt-client-ramips
-            release/assets/csqttr-client-ramips
-            release/assets/rovs-client-ramips
-            release/assets/csqtt-219-ramips
-            release/assets/lalune-openwrt-backend-x86_64
-            release/assets/lalune-openwrt-cores-x86_64.zip
-            release/assets/lalune-openwrt-backend-i386
-            release/assets/lalune-openwrt-cores-i386.zip
-            release/assets/lalune-openwrt-backend-armv7
-            release/assets/lalune-openwrt-cores-armv7.zip
-            release/assets/lalune-openwrt-backend-armv5
-            release/assets/lalune-openwrt-cores-armv5.zip
-            release/assets/lalune-openwrt-backend-mips
-            release/assets/lalune-openwrt-cores-mips.zip
-            release/assets/luci-app-lalune.tar.gz
-            release/assets/LaLune-Android.apk
-            release/assets/LaLuneTokenFetcher_Windows.zip
-            release/assets/LaLuneTokenFetcher_Linux.zip
+          # Publish every assembled asset, not a second hand-maintained list.
+          files: release/assets/*
           fail_on_unmatched_files: true
           draft: false
           prerelease: ${{ steps.version.outputs.prerelease }}
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+
+      - name: Verify all assembled assets were published
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          find release/assets -maxdepth 1 -type f -printf '%f\n' | sort -u > "$RUNNER_TEMP/lalune-release-expected"
+          test -s "$RUNNER_TEMP/lalune-release-expected"
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .id)
+          for attempt in 1 2 3 4 5; do
+            if gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" \
+                --jq '.[] | select(.state == "uploaded") | .name' > "$RUNNER_TEMP/lalune-release-uploaded"; then
+              sort -u -o "$RUNNER_TEMP/lalune-release-uploaded" "$RUNNER_TEMP/lalune-release-uploaded"
+              missing=$(comm -23 "$RUNNER_TEMP/lalune-release-expected" "$RUNNER_TEMP/lalune-release-uploaded")
+              if [ -z "$missing" ]; then exit 0; fi
+            else
+              missing="GitHub release asset list could not be read"
+            fi
+            if [ "$attempt" -lt 5 ]; then sleep 5; fi
+          done
+          echo "::error::Release $RELEASE_TAG is missing assembled assets"
+          printf '%s\n' "$missing"
+          exit 1
 
 
   build-apple-for-manual-release:
