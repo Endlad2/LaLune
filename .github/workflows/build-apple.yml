@@ -332,7 +332,7 @@ jobs:
           # modules. A missing one fails later with a confusing
           # "Module '<plugin>' not found", so check here instead.
           MISSING=0
-          for fw in Flutter App file_picker url_launcher_ios mobile_scanner share_plus shared_preferences_foundation; do
+          for fw in Flutter App file_picker url_launcher_ios mobile_scanner sensors_plus share_plus shared_preferences_foundation; do
             if [ ! -d "ios/Flutter/Release/${fw}.xcframework" ]; then
               echo "::error::ios/Flutter/Release/${fw}.xcframework is missing"
               MISSING=1
@@ -483,6 +483,13 @@ jobs:
           fi
           echo "LALUNE_IOS_APP=$APP" >> "$GITHUB_ENV"
           echo "Using $APP"
+          # Detect a newly registered plugin that compiles but was omitted from
+          # XcodeGen’s embed phase. Verify the device binary, not just its folder.
+          test -s Runner/GeneratedPluginRegistrant.m
+          { printf '%s\n' Flutter App; sed -nE 's/^[[:space:]]*@import ([[:alnum:]_]+);.*/\1/p' Runner/GeneratedPluginRegistrant.m; } |
+            while IFS= read -r fw; do
+              test -s "$APP/Frameworks/$fw.framework/$fw" || { echo "::error::Missing bundled framework: $fw"; exit 1; }
+            done
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
           file "$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
           if [ -d "$APP/Contents" ]; then
