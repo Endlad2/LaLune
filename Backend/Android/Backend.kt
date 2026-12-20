@@ -2368,7 +2368,7 @@ class Backend(private val context: Context) {
             JSONObject().apply { put(primaryFromConfig, rawProviderData) }
         }
 
-        if (providerData.has("vk-workspace")) {
+        if (primaryFromConfig == "vk-workspace" || providerData.has("vk-workspace")) {
             providerData.put("vk-workspace", JSONObject())
         }
 

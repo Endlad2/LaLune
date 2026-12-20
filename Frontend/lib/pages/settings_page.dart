@@ -834,13 +834,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost',
       'wb-chat', 'max', 'vk-workspace', 'mine-turns',
     };
-    if (fields.keys.any(providerKeys.contains)) return fields;
     final primary = (decoded['provider'] ?? 'vk').toString();
+    const workspace = {'vk-workspace', 'workspace', 'vk-teams', 'myteam'};
+    final normalized = fields.keys.any(providerKeys.contains)
+        ? fields
+        : {primary: fields};
     return {
-      if (const {'workspace', 'vk-teams', 'myteam'}.contains(primary))
-        'vk-workspace': fields
-      else
-        primary: fields,
+      ...normalized,
+      // Workspace needs no fields, but only offer it if the profile names it.
+      if (workspace.contains(primary)) 'vk-workspace': <String, dynamic>{},
     };
   }
 
@@ -859,7 +861,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   void _missingTotsProviderData(String provider) {
-    Toast.show(context, 'Для $provider не указаны provider data', isError: true);
+    final message = provider == 'vk-workspace'
+        ? 'VK Workspace не предусмотрен в этом профиле ToTS'
+        : 'Для $provider не указаны provider data';
+    Toast.show(context, message, isError: true);
   }
 
   void _setTotsProviderEnabled(String provider, bool value) {

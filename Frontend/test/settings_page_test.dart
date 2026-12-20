@@ -21,8 +21,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final config = base64Url.encode(utf8.encode(jsonEncode({
-      'provider': 'vk-workspace',
-      'provider_data': {'vk-workspace': <String, dynamic>{}, 'max': <String, dynamic>{}},
+      'provider': 'workspace',
+      // A server can select Workspace without sending any fields for it.
+      'provider_data': {'max': <String, dynamic>{}},
       'mtu': 1320,
     })));
     Map<String, dynamic>? saved;
@@ -56,17 +57,29 @@ void main() {
     final label = find.text('VK Workspace');
     await tester.scrollUntilVisible(label, 240, scrollable: scroll);
     expect(find.text('VK Workspace · ссылка на звонок'), findsNothing);
-    final frame = tester.element(label).findAncestorWidgetOfExactType<Column>()!;
-    final field = find.descendant(
-      of: find.byWidget(frame),
-      matching: find.byType(TextField),
+    Finder inWorkspace(Finder matcher) => find.descendant(
+      of: find.byWidget(
+        tester.element(label).findAncestorWidgetOfExactType<Column>()!,
+      ),
+      matching: matcher,
     );
+    Finder toggle() => inWorkspace(find.byType(Switch));
+    expect(tester.widget<Switch>(toggle()).value, isTrue);
+    tester.widget<Switch>(toggle()).onChanged!(false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle()).value, isFalse);
+    tester.widget<Switch>(toggle()).onChanged!(true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle()).value, isTrue);
+    final field = inWorkspace(find.byType(TextField));
+    expect(tester.widget<TextField>(field).readOnly, isFalse);
     await tester.ensureVisible(field);
     await tester.enterText(field, '50');
     final save = find.text('Сохранить настройки');
     await tester.scrollUntilVisible(save, 280, scrollable: scroll);
     await tester.tap(save);
     await tester.pumpAndSettle();
+    expect(saved?['totsVkWorkspaceEnabled'], isTrue);
     expect(saved?['totsVkWorkspacePercent'], 50);
     expect(saved?.containsKey('totsVkWorkspaceCallLink'), isFalse);
     await tester.pump(const Duration(seconds: 4));

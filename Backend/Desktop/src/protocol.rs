@@ -632,10 +632,14 @@ pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
     if !(576..=1400).contains(&cfg.mtu) { return Err(anyhow!("invalid ToTS MTU")); }
     if matches!(cfg.provider.as_str(), "vk-workspace" | "workspace" | "vk-teams" | "myteam") {
         cfg.provider = "vk-workspace".into();
-        if cfg.provider_data.as_object().is_some_and(|fields| fields.is_empty())
-            || ["call_links", "links", "join_link", "call_link", "url"]
-                .iter().any(|&key| cfg.provider_data.get(key).is_some())
-        {
+        if let Some(fields) = cfg.provider_data.as_object_mut() {
+            if ["call_links", "links", "join_link", "call_link", "url"]
+                .iter().any(|&key| fields.contains_key(key))
+            {
+                fields.clear(); // Flat legacy Workspace invitation.
+            }
+            fields.insert("vk-workspace".into(), serde_json::json!({}));
+        } else {
             cfg.provider_data = serde_json::json!({"vk-workspace": {}});
         }
     }
@@ -1123,6 +1127,29 @@ pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
 mod tots_tests {
     use super::*;
     use base64::Engine as _;
+
+    #[test]
+    fn imports_workspace_when_provider_data_omits_its_block() {
+        let mut data = serde_json::json!({
+            "version": 1,
+            "peer": "203.0.113.1",
+            "webrtc_port": 7800,
+            "turn_port": 7801,
+            "password": "fixture-password",
+            "device_id": "00000000-0000-4000-8000-000000000001",
+            "provider": "workspace"
+        });
+        let encode = |data: &Value| format!("tots://{}", URL_SAFE_NO_PAD.encode(data.to_string()));
+        let parsed = parse_tots_uri(&encode(&data)).unwrap();
+        assert_eq!(parsed.provider, "vk-workspace");
+        assert_eq!(parsed.provider_data, serde_json::json!({"vk-workspace": {}}));
+
+        let fallback = serde_json::json!({"jazz": {"name": "fixture"}});
+        data["provider_data"] = fallback.clone();
+        let parsed = parse_tots_uri(&encode(&data)).unwrap();
+        assert_eq!(parsed.provider_data["vk-workspace"], serde_json::json!({}));
+        assert_eq!(parsed.provider_data["jazz"], fallback["jazz"]);
+    }
 
     #[test]
     fn imports_workspace_and_ignores_legacy_invitation() {

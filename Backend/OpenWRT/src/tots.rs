@@ -59,13 +59,12 @@ pub fn parse_uri(link: &str) -> Result<TotsUri> {
     }
     if matches!(uri.provider.as_str(), "vk-workspace" | "workspace" | "vk-teams" | "myteam") {
         uri.provider = "vk-workspace".into();
-        if uri.provider_data.is_empty()
-            || ["call_links", "links", "join_link", "call_link", "url"]
-                .iter().any(|&key| uri.provider_data.contains_key(key))
+        if ["call_links", "links", "join_link", "call_link", "url"]
+            .iter().any(|&key| uri.provider_data.contains_key(key))
         {
-            uri.provider_data.clear();
-            uri.provider_data.insert("vk-workspace".into(), serde_json::json!({}));
+            uri.provider_data.clear(); // Flat legacy Workspace invitation.
         }
+        uri.provider_data.insert("vk-workspace".into(), serde_json::json!({}));
     }
     if uri.provider == "telemost" && uri.provider_data.contains_key("join_link") {
         let data = Value::Object(std::mem::take(&mut uri.provider_data));
@@ -258,6 +257,21 @@ mod tests {
         assert_eq!(uri.turn_port, 56001);
         assert_eq!(uri.provider, "vk");
         assert!(uri.provider_data.contains_key("vk"));
+    }
+
+    #[test]
+    fn normalizes_workspace_and_keeps_other_provider_data() {
+        let mut config: Value = serde_json::from_str(valid_json()).unwrap();
+        config["provider"] = serde_json::json!("vk-teams");
+        config.as_object_mut().unwrap().remove("provider_data");
+        let profile = parse_uri(&link(&config.to_string())).unwrap();
+        assert_eq!(profile.provider, "vk-workspace");
+        assert_eq!(profile.provider_data["vk-workspace"], serde_json::json!({}));
+
+        config["provider_data"] = serde_json::json!({"jazz": {"name": "fixture"}});
+        let profile = parse_uri(&link(&config.to_string())).unwrap();
+        assert_eq!(profile.provider_data["vk-workspace"], serde_json::json!({}));
+        assert_eq!(profile.provider_data["jazz"], config["provider_data"]["jazz"]);
     }
 
     #[test]
