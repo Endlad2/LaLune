@@ -111,11 +111,15 @@ class SeasonalTheme extends InheritedWidget {
     required this.pack,
     required this.changing,
     required this.onSelect,
+    this.drifts = true,
+    this.onDrifts,
     required super.child,
   });
 
   final LaLuneSeason season;
   final ThemePack? pack;
+  final bool drifts;
+  final ValueChanged<bool>? onDrifts;
   final bool changing;
   final Future<bool> Function(LaLuneSeason) onSelect;
 
@@ -126,6 +130,7 @@ class SeasonalTheme extends InheritedWidget {
   bool updateShouldNotify(SeasonalTheme oldWidget) =>
       season != oldWidget.season ||
       pack != oldWidget.pack ||
+      drifts != oldWidget.drifts ||
       changing != oldWidget.changing;
 }
 

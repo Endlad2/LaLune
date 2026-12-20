@@ -10,7 +10,7 @@ FROM python:3.13-slim
 WORKDIR /app
 COPY server/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt && mkdir /data && chown 10001:10001 /data
-COPY server/panel.py ./
+COPY server/panel.py server/host_info.py ./
 COPY --from=web /src/build/web /app/web
 USER 10001:10001
 VOLUME ["/data"]

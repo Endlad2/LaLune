@@ -54,7 +54,7 @@ class Backend(private val context: Context) {
         // next to the original app (1062) without a bind conflict.
         const val LALUNE_TEST_PORT = 1064
         const val HOST = "127.0.0.1"
-        const val VERSION = "1.1.6"
+        const val VERSION = "1.1.15"
 
         /**
          * Куда пишут те, кто не является бэкендом, но обязан быть виден в
@@ -1445,7 +1445,7 @@ class Backend(private val context: Context) {
             isOpaqueCsqtt && selectedProtocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> PROTO_CSQTT_251
             else -> selectedProtocol
         }
-        val canonicalUri = if (normalizedScheme == "csqttr://" || normalizedScheme == "rovs://") {
+        val canonicalUri = if (normalizedScheme == "csqttr://") {
             "csqtt://" + uri.substringAfter("://")
         } else {
             uri
@@ -1813,14 +1813,14 @@ class Backend(private val context: Context) {
         Log.i(TAG, "[PARSE][CSQTT] start, link_len=${link.length}")
 
         // ---- 1. csqtt-link (libcsqtt-link.so через ProcessBuilder) ----
-        Log.i(TAG, "[PARSE][CSQTT] trying csqtt-link (ProcessBuilder)...")
-        val json = CsqttLink.parse(context, link)
+        val isRovsLink = link.startsWith("rovs://", ignoreCase = true)
+        val json = if (isRovsLink) CsqttLink.parseRovs(link) else CsqttLink.parse(context, link)
         if (json != null) {
             try {
                 val host = json.optString("host", "")
                 val port = json.optInt("port", 0)
                 if (host.isNotEmpty() && port > 0) {
-                    val peer = "$host:$port"
+                    val peer = if (':' in host) "[$host]:$port" else "$host:$port"
                     val hashesArr = json.optJSONArray("hashes")
                     val hashesStr = StringBuilder()
                     if (hashesArr != null) {
@@ -1847,6 +1847,8 @@ class Backend(private val context: Context) {
         } else {
             Log.w(TAG, "[PARSE][CSQTT] csqtt-link returned null (not available or failed)")
         }
+
+        if (isRovsLink) throw IllegalArgumentException("Некорректная ссылка RoVS")
 
         // ---- 2. Lua ----
         val lua = luaRuntime

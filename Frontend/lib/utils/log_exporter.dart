@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -49,6 +50,23 @@ String _timestampForFileName() {
   String two(int v) => v.toString().padLeft(2, '0');
   return '${now.year}${two(now.month)}${two(now.day)}_'
       '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+}
+
+Future<bool> saveLogAsTxtFile({
+  required String content,
+  required String prefix,
+}) async {
+  final fileName = '${prefix}_${_timestampForFileName()}.txt';
+  final writeLocally = Platform.isLinux || Platform.isMacOS;
+  final path = await FilePicker.platform.saveFile(
+    dialogTitle: 'Сохранить лог LaLune',
+    fileName: fileName,
+    bytes: writeLocally ? null : Uint8List.fromList(utf8.encode(content)),
+    lockParentWindow: true,
+  );
+  if (path == null) return false;
+  if (writeLocally) await File(path).writeAsString(content, flush: true);
+  return true;
 }
 
 /// Создаёт .txt файл во временной директории и открывает системное меню

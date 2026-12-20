@@ -30,6 +30,7 @@ dependencies:
   share_plus: ^10.1.4
   file_picker: ^10.3.10
   url_launcher: ^6.3.2
+  sensors_plus: ^7.1.1
   
 dev_dependencies:
   flutter_test:
@@ -79,6 +80,7 @@ flutter:
 
   # Сюда build.py копирует корневой Assets/.
   assets:
+    - updater/
     - auth/wb_chat_session.js
     - auth/deploy_panel.sh
     - assets/themes/Default.zip

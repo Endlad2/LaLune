@@ -23,7 +23,9 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -102,6 +104,36 @@ object CsqttLink {
         return parseBuiltin(link)
     }
 
+    /** RoVS now has its own AES-GCM seed, while older links use the CSQTT seed. */
+    fun parseRovs(link: String): JSONObject? {
+        val payload = link.substringAfter("://", "").trim()
+        if (payload.length !in 1..32768) return null
+        return runCatching {
+            val body = when {
+                payload.startsWith("connect?", ignoreCase = true) || '@' in payload -> payload
+                else -> runCatching { decryptPayload(payload, "rovs-chiper-key") }.getOrNull()
+                    ?: runCatching { decryptPayload(payload) }.getOrNull()
+                    ?: return null
+            }.trim().replace(Regex("^(rovs|csqtt)://", RegexOption.IGNORE_CASE), "")
+
+            val query = when {
+                body.startsWith("connect?", ignoreCase = true) -> body.substringAfter('?')
+                '@' in body -> {
+                    val password = decodeQueryPart(body.substringBeforeLast('@'))
+                    val peer = URI("https://" + body.substringAfterLast('@'))
+                    val host = peer.host?.removePrefix("[")?.removeSuffix("]") ?: return null
+                    if (password.isEmpty() || peer.rawUserInfo != null ||
+                        !peer.rawPath.isNullOrEmpty() || peer.rawQuery != null || peer.rawFragment != null
+                    ) return null
+                    "v=2&host=${URLEncoder.encode(host, "UTF-8")}&peer=${peer.port}&password=${URLEncoder.encode(password, "UTF-8")}"
+                }
+                body.contains("host=") -> body
+                else -> return null
+            }
+            parseBuiltin("csqtt://connect?$query")
+        }.getOrNull()
+    }
+
     /** AES-GCM fallback works on every supported Android ABI without an NDK binary. */
     private fun parseBuiltin(rawLink: String): JSONObject? {
         return try {
@@ -172,7 +204,7 @@ object CsqttLink {
         }
     }
 
-    private fun decryptPayload(payload: String): String? {
+    private fun decryptPayload(payload: String, seed: String = "csqtt-chiper-key"): String? {
         val compact = payload.filterNot(Char::isWhitespace)
         if (compact.isEmpty()) return null
         val standardBase64 = compact.replace('-', '+').replace('_', '/')
@@ -185,7 +217,7 @@ object CsqttLink {
         if (encrypted.size < 28) return null
 
         val key = MessageDigest.getInstance("SHA-256")
-            .digest("csqtt-chiper-key".toByteArray(Charsets.UTF_8))
+            .digest(seed.toByteArray(Charsets.UTF_8))
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
             Cipher.DECRYPT_MODE,

@@ -5,6 +5,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'theme/effect_budget.dart';
+
 enum _Season { standard, christmas, halloween }
 
 /// A decorative, non-interactive layer to place above the wallpaper and behind
@@ -20,7 +22,7 @@ class SeasonalEffects extends StatefulWidget {
 
 class _SeasonalEffectsState extends State<SeasonalEffects>
     with WidgetsBindingObserver {
-  static const _framePeriod = Duration(milliseconds: 40);
+  static final _framePeriod = Duration(milliseconds: compactEffects ? 80 : 40);
   static const _pumpkinPeriod = Duration(seconds: 5);
   final _time = ValueNotifier<double>(0);
   final _seed = math.Random().nextInt(0x7fffffff);

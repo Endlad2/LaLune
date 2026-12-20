@@ -10,9 +10,65 @@ import 'package:lalune/models/settings.dart';
 import 'package:lalune/pages/settings_page.dart';
 import 'package:lalune/state/configs_notifier.dart';
 import 'package:lalune/state/providers.dart';
+import 'package:lalune/state/saved_servers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('server installation opens before selecting a profile', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final client = MockClient((request) async => http.Response(
+      switch (request.url.path) {
+        '/settings' => jsonEncode(Settings().toJson()),
+        '/configs' => '[]',
+        '/vk/token/state' => '{"hasToken":false}',
+        _ => '{}',
+      },
+      200,
+    ));
+    addTearDown(client.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        apiClientProvider.overrideWithValue(ApiClient(httpClient: client)),
+        savedServersProvider.overrideWith((_) async => [
+          {
+            'key': 'tots:192.0.2.10:22',
+            'protocol': 'ToTS',
+            'host': '192.0.2.10',
+            'port': 22,
+            'sshUser': 'root',
+            'sshAccess': {'fingerprint': 'SHA256:fixture', 'password': 'test-only'},
+          },
+        ]),
+      ],
+      child: const MaterialApp(home: Scaffold(body: SettingsPage())),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Основные настройки'), findsNothing);
+    await tester.tap(find.text('Панель'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Установить на сервер'));
+    await tester.pumpAndSettle();
+    expect(find.text('Установка сервера'), findsOneWidget);
+    expect(find.text('Скопировать команду'), findsOneWidget);
+    await tester.tap(find.text('CSQTT 2.5 / 2.1.9'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RoVS').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Установить по SSH'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрать VPS'), findsOneWidget);
+    await tester.tap(find.text('root@192.0.2.10:22'));
+    await tester.pumpAndSettle();
+    expect(find.text('Установка RoVS'), findsOneWidget);
+    expect(find.text('Установить'), findsOneWidget);
+    expect(find.text('Пароль SSH'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('ToTS reads the Workspace profile and saves its worker share', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(800, 1400);

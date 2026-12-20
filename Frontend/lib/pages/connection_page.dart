@@ -23,6 +23,7 @@ import '../utils/vpn_label.dart';
 import '../widgets/config_selector.dart';
 import '../widgets/ios_socks_notice.dart';
 import '../widgets/moon_button.dart';
+import '../widgets/snow_drifts.dart';
 import '../widgets/qr_scanner_dialog.dart';
 import '../widgets/toast.dart';
 import '../widgets/theme_picker_button.dart';
@@ -53,6 +54,7 @@ class ConnectionPage extends ConsumerStatefulWidget {
 }
 
 class _ConnectionPageState extends ConsumerState<ConnectionPage> {
+  final _snow = SnowSurfaces();
   final Map<String, int> _profilePings = <String, int>{};
   Set<String> _attemptedPings = {};
   bool _measuringPings = false;
@@ -453,207 +455,12 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
         (activeConfig?.isTots == true || vpn.rxBytes > 0 || vpn.txBytes > 0 ||
             vpn.rxRate > 0 || vpn.txRate > 0);
 
-    final content = Stack(
+    final content = Column(
       children: [
-        Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                MoonButton(connected: visuallyConnected, onTap: _toggle),
-                const SizedBox(height: 20),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  switchInCurve: Curves.easeOut,
-                  switchOutCurve: Curves.easeIn,
-                  child: Column(
-                    key: ValueKey('${vpn.state}:${vpn.message}'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (!tunChecking &&
-                              (vpn.state == 'connecting' ||
-                                  vpn.state == 'checking' ||
-                                  vpn.state == 'disconnecting')) ...[
-                            SizedBox(
-                              width: 13,
-                              height: 13,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  vpn.state == 'disconnecting'
-                                      ? Colors.white70
-                                      : const Color(0xFFE5484D),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 9),
-                          ],
-                          Text(
-                            visuallyConnected
-                                // Android auto-sleep keeps the core alive with
-                                // the TUN detached and reports it through
-                                // `message` ("Туннель спит", "Возвращаю
-                                // туннель"); show whatever the backend says
-                                // instead of a misleading "Подключено".
-                                ? vpnConnectedLabel(vpn.message)
-                                : (vpn.state == 'checking'
-                                    ? 'Проверка...'
-                                    : (vpn.state == 'connecting'
-                                            ? 'Подключение'
-                                            : (vpn.state == 'disconnecting'
-                                                ? 'Отключение...'
-                                                : 'Отключено'))),
-                            style: TextStyle(
-                              fontSize: 16,
-                              color: visuallyConnected
-                                  ? const Color(0xFF7CFF9A)
-                                  : Colors.white.withOpacity(0.6),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (tunChecking) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Проверка TUN',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.white.withOpacity(0.5),
-                            fontWeight: FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (showTraffic) ...[
-                  const SizedBox(height: 14),
-                  Container(
-                    width: double.infinity,
-                    constraints: const BoxConstraints(maxWidth: 400),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.045),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.white.withOpacity(0.08)),
-                    ),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _TrafficValue(
-                                icon: Icons.south,
-                                label: 'Входящий',
-                                value: _formatTrafficRate(vpn.rxRate),
-                                color: const Color(0xFF7CFF9A),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _TrafficValue(
-                                icon: Icons.north,
-                                label: 'Исходящий',
-                                value: _formatTrafficRate(vpn.txRate),
-                                color: const Color(0xFF91B8FF),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 9),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '↓ ${_formatTrafficBytes(vpn.rxBytes)}',
-                                style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.58)),
-                              ),
-                            ),
-                            Expanded(
-                              child: Text(
-                                '↑ ${_formatTrafficBytes(vpn.txBytes)}',
-                                textAlign: TextAlign.end,
-                                style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.58)),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (activeConfig?.isTots == true) ...[
-                          const SizedBox(height: 7),
-                          Divider(height: 1, color: Colors.white.withOpacity(0.08)),
-                          const SizedBox(height: 7),
-                          Row(
-                            children: [
-                              Icon(Icons.hub_outlined, size: 13, color: Colors.white.withOpacity(0.55)),
-                              const SizedBox(width: 6),
-                              Text(
-                                'ToTS Workers: ${vpn.workers}/${vpn.workersTarget}',
-                                style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.62)),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 5),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 3,
-                            children: [
-                              _ProviderWorkers(label: 'VK', count: vpn.workersVk),
-                              _ProviderWorkers(label: 'VK Workspace', count: vpn.workersVkWorkspace),
-                              _ProviderWorkers(label: 'MAX', count: vpn.workersMax),
-                              _ProviderWorkers(label: 'Jazz', count: vpn.workersJazz),
-                              _ProviderWorkers(label: 'Ya Docs', count: vpn.workersYaDocs),
-                              _ProviderWorkers(label: 'Mail', count: vpn.workersMailDocs),
-                              _ProviderWorkers(label: 'Cups', count: vpn.workersCups),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 22),
-                ConfigSelector(
-                  configs: plainConfigs,
-                  selectedId: configsState.selectedId,
-                  subscriptions: subsState.items,
-                  expandedSubs: subsState.expanded,
-                  refreshingSubs: subsState.refreshing,
-                  onRefreshSubs: _refreshSubscriptions,
-                  measuringPings: _measuringPings,
-                  attemptedPings: _attemptedPings,
-                  activeProfileOnly: vpn.connected,
-                  pings: _profilePings,
-                  onMeasurePings: _measureAllPings,
-                  onToggleSub: (s) => ref
-                      .read(subscriptionsProvider.notifier)
-                      .toggleExpanded(s.id),
-                  onOpenSubControl: _openSubControl,
-                  onDeleteSub: _confirmDeleteSub,
-                  onSelectSubConfig: _selectSubConfig,
-                  onSelect: (cfg) =>
-                      ref.read(configsProvider.notifier).select(cfg.id),
-                  onDelete: _confirmDelete,
-                  loaded: configsState.loaded,
-                  loading: configsState.loading,
-                  error: configsState.loadError,
-                  onRetry: () =>
-                      ref.read(configsProvider.notifier).reload(),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Positioned(
-          top: 12,
-          right: 16,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
               if (!kIsWeb &&
                   (defaultTargetPlatform == TargetPlatform.android ||
@@ -671,6 +478,210 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
             ],
           ),
         ),
+        Expanded(
+          child: SnowDrifts(surfaces: _snow, child: Center(
+            child: SingleChildScrollView(
+              clipBehavior: Clip.hardEdge,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  MoonButton(key: _snow.moon, connected: visuallyConnected, onTap: _toggle),
+                  const SizedBox(height: 20),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOut,
+                    switchOutCurve: Curves.easeIn,
+                    child: Column(
+                      key: ValueKey('${vpn.state}:${vpn.message}'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (!tunChecking &&
+                                (vpn.state == 'connecting' ||
+                                    vpn.state == 'checking' ||
+                                    vpn.state == 'disconnecting')) ...[
+                              SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    vpn.state == 'disconnecting'
+                                        ? Colors.white70
+                                        : const Color(0xFFE5484D),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 9),
+                            ],
+                            Text(
+                              visuallyConnected
+                                  // Android auto-sleep keeps the core alive with
+                                  // the TUN detached and reports it through
+                                  // `message` ("Туннель спит", "Возвращаю
+                                  // туннель"); show whatever the backend says
+                                  // instead of a misleading "Подключено".
+                                  ? vpnConnectedLabel(vpn.message)
+                                  : (vpn.state == 'checking'
+                                      ? 'Проверка...'
+                                      : (vpn.state == 'connecting'
+                                              ? 'Подключение'
+                                              : (vpn.state == 'disconnecting'
+                                                  ? 'Отключение...'
+                                                  : 'Отключено'))),
+                              style: TextStyle(
+                                fontSize: 16,
+                                color: visuallyConnected
+                                    ? const Color(0xFF7CFF9A)
+                                    : Colors.white.withOpacity(0.6),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (tunChecking) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Проверка TUN',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.white.withOpacity(0.5),
+                              fontWeight: FontWeight.w400,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (showTraffic) ...[
+                    const SizedBox(height: 14),
+                    SnowCard.traffic(
+                      child: Container(
+                        key: _snow.traffic,
+                        width: double.infinity,
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.045),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.white.withOpacity(0.08)),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _TrafficValue(
+                                    icon: Icons.south,
+                                    label: 'Входящий',
+                                    value: _formatTrafficRate(vpn.rxRate),
+                                    color: const Color(0xFF7CFF9A),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _TrafficValue(
+                                    icon: Icons.north,
+                                    label: 'Исходящий',
+                                    value: _formatTrafficRate(vpn.txRate),
+                                    color: const Color(0xFF91B8FF),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 9),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '↓ ${_formatTrafficBytes(vpn.rxBytes)}',
+                                    style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.58)),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    '↑ ${_formatTrafficBytes(vpn.txBytes)}',
+                                    textAlign: TextAlign.end,
+                                    style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.58)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (activeConfig?.isTots == true) ...[
+                              const SizedBox(height: 7),
+                              Divider(height: 1, color: Colors.white.withOpacity(0.08)),
+                              const SizedBox(height: 7),
+                              Row(
+                                children: [
+                                  Icon(Icons.hub_outlined, size: 13, color: Colors.white.withOpacity(0.55)),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'ToTS Workers: ${vpn.workers}/${vpn.workersTarget}',
+                                    style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.62)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 5),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 3,
+                                children: [
+                                  _ProviderWorkers(label: 'VK', count: vpn.workersVk),
+                                  _ProviderWorkers(label: 'VK Workspace', count: vpn.workersVkWorkspace),
+                                  _ProviderWorkers(label: 'MAX', count: vpn.workersMax),
+                                  _ProviderWorkers(label: 'Jazz', count: vpn.workersJazz),
+                                  _ProviderWorkers(label: 'Ya Docs', count: vpn.workersYaDocs),
+                                  _ProviderWorkers(label: 'Mail', count: vpn.workersMailDocs),
+                                  _ProviderWorkers(label: 'Cups', count: vpn.workersCups),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 22),
+                  SnowCard.profiles(
+                    child: ConfigSelector(
+                      key: _snow.profiles,
+                      configs: plainConfigs,
+                      selectedId: configsState.selectedId,
+                      subscriptions: subsState.items,
+                      expandedSubs: subsState.expanded,
+                      refreshingSubs: subsState.refreshing,
+                      onRefreshSubs: _refreshSubscriptions,
+                      measuringPings: _measuringPings,
+                      attemptedPings: _attemptedPings,
+                      activeProfileOnly: vpn.connected,
+                      pings: _profilePings,
+                      onMeasurePings: _measureAllPings,
+                      onToggleSub: (s) => ref
+                          .read(subscriptionsProvider.notifier)
+                          .toggleExpanded(s.id),
+                      onOpenSubControl: _openSubControl,
+                      onDeleteSub: _confirmDeleteSub,
+                      onSelectSubConfig: _selectSubConfig,
+                      onSelect: (cfg) =>
+                          ref.read(configsProvider.notifier).select(cfg.id),
+                      onDelete: _confirmDelete,
+                      loaded: configsState.loaded,
+                      loading: configsState.loading,
+                      error: configsState.loadError,
+                      onRetry: () =>
+                          ref.read(configsProvider.notifier).reload(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )),
+        ),
+        const SizedBox(height: 8),
       ],
     );
     // Child controls win taps; the remaining page acts as the background.

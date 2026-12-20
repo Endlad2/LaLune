@@ -7,5 +7,6 @@ dependencies:
   flutter:
     sdk: flutter
   http: ^1.2.2
+  web: ^1.1.2
 flutter:
   uses-material-design: true

@@ -154,6 +154,19 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                 _kv('Установлено', installedRelease),
                 _kv('Доступно', result?.latestTag.isNotEmpty == true
                     ? result!.latestTag : '—'),
+                if (update != null) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => showReleaseUpdate(
+                        context, update, startInstallation: true,
+                      ),
+                      icon: const Icon(Icons.system_update_alt),
+                      label: const Text('Обновить'),
+                    ),
+                  ),
+                ],
               ]),
               _actionButton(
                 label: check.isLoading
@@ -165,12 +178,7 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                 const SizedBox(height: 8),
                 if (check.hasError)
                   const Text('Не удалось проверить обновления. Попробуйте ещё раз.')
-                else if (update != null)
-                  _updateHint(
-                    'Доступно обновление LaLune: ${update.tag}',
-                    onTap: () => showReleaseUpdate(context, update),
-                  )
-                else
+                else if (update == null)
                   const Text('Новых обновлений не найдено'),
               ],
               const SizedBox(height: 18),
@@ -351,20 +359,4 @@ class _InfoPageState extends ConsumerState<InfoPage> {
     );
   }
 
-  Widget _updateHint(String text, {VoidCallback? onTap}) {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton(
-        onPressed: onTap,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFFE5484D),
-          foregroundColor: Colors.black,
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10)),
-        ),
-        child: Text(text, textAlign: TextAlign.center),
-      ),
-    );
-  }
 }
