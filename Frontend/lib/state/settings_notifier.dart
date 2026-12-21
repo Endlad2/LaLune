@@ -77,7 +77,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     final api = _ref.read(apiClientProvider);
     final baseUrl = api.baseUrl;
     try {
-      await api.putJson('/settings', s.toJson());
+      await api.putJson('/settings', s.toJson()..remove('dns_supported_types')..remove('dns_supported_protocols'));
       if (_disposed || revision != _revision || api.baseUrl != baseUrl) {
         return false;
       }

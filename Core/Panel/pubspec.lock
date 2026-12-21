@@ -5,6 +5,7 @@ packages:
     dependency: transitive
     description:
       name: async
+      sha256: e2eb0491ba5ddb6177742d2da23904574082139b07c1e33b8503b9f46f3e1a37
       url: "https://pub.dev"
     source: hosted
     version: "2.13.1"
@@ -12,6 +13,7 @@ packages:
     dependency: transitive
     description:
       name: characters
+      sha256: faf38497bda5ead2a8c7615f4f7939df04333478bf32e4173fcb06d428b5716b
       url: "https://pub.dev"
     source: hosted
     version: "1.4.1"
@@ -19,6 +21,7 @@ packages:
     dependency: transitive
     description:
       name: collection
+      sha256: "2f5709ae4d3d59dd8f7cd309b4e023046b57d8a6c82130785d2b0e5868084e76"
       url: "https://pub.dev"
     source: hosted
     version: "1.19.1"
@@ -31,6 +34,7 @@ packages:
     dependency: "direct main"
     description:
       name: http
+      sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"
       url: "https://pub.dev"
     source: hosted
     version: "1.6.0"
@@ -38,6 +42,7 @@ packages:
     dependency: transitive
     description:
       name: http_parser
+      sha256: "178d74305e7866013777bab2c3d8726205dc5a4dd935297175b19a23a2e66571"
       url: "https://pub.dev"
     source: hosted
     version: "4.1.2"
@@ -45,6 +50,7 @@ packages:
     dependency: transitive
     description:
       name: material_color_utilities
+      sha256: "9c337007e82b1889149c82ed242ed1cb24a66044e30979c44912381e9be4c48b"
       url: "https://pub.dev"
     source: hosted
     version: "0.13.0"
@@ -52,6 +58,7 @@ packages:
     dependency: transitive
     description:
       name: meta
+      sha256: "307249ce4ff29d58a18e97f6345f539382eb9c9c29ecda628900f31de0443dd9"
       url: "https://pub.dev"
     source: hosted
     version: "1.19.0"
@@ -59,6 +66,7 @@ packages:
     dependency: transitive
     description:
       name: path
+      sha256: "75cca69d1490965be98c73ceaea117e8a04dd21217b37b292c9ddbec0d955bc5"
       url: "https://pub.dev"
     source: hosted
     version: "1.9.1"
@@ -71,6 +79,7 @@ packages:
     dependency: transitive
     description:
       name: source_span
+      sha256: "56a02f1f4cd1a2d96303c0144c93bd6d909eea6bee6bf5a0e0b685edbd4c47ab"
       url: "https://pub.dev"
     source: hosted
     version: "1.10.2"
@@ -78,6 +87,7 @@ packages:
     dependency: transitive
     description:
       name: string_scanner
+      sha256: "921cd31725b72fe181906c6a94d987c78e3b98c2e205b397ea399d4054872b43"
       url: "https://pub.dev"
     source: hosted
     version: "1.4.1"
@@ -85,6 +95,7 @@ packages:
     dependency: transitive
     description:
       name: term_glyph
+      sha256: "7f554798625ea768a7518313e58f83891c7f5024f88e46e7182a4558850a4b8e"
       url: "https://pub.dev"
     source: hosted
     version: "1.2.2"
@@ -92,6 +103,7 @@ packages:
     dependency: transitive
     description:
       name: typed_data
+      sha256: f9049c039ebfeb4cf7a7104a675823cd72dba8297f264b6637062516699fa006
       url: "https://pub.dev"
     source: hosted
     version: "1.4.0"
@@ -99,13 +111,15 @@ packages:
     dependency: transitive
     description:
       name: vector_math
+      sha256: fa49e1674cb84acb900141714e6c6e1f9ae099827c24d141430ff6819db4e1bc
       url: "https://pub.dev"
     source: hosted
     version: "2.4.4"
   web:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: web
+      sha256: e119e82ac4795c7925103b7cf3768191f33941b99e7ccffbd6c645201d9f606b
       url: "https://pub.dev"
     source: hosted
     version: "1.1.2"

@@ -1132,6 +1132,14 @@ jobs:
           done
           install -m 644 "$staging/LATEST.ToTS" Frontend/assets/LATEST.ToTS
 
+      - name: Build Android local DNS resolver
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+          cargo test --locked --manifest-path Core/lalune-dns/Cargo.toml
+          bash scripts/build-lalune-dns-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
+
       - name: Build Android Soar core
         shell: bash
         run: |
@@ -1228,12 +1236,38 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/libjorey.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_dns.so"
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_soar.so"
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_soar_tun.so"
           done
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+      - name: Build separate Android preview APK
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'integration/')
+        working-directory: Frontend
+        env:
+          LALUNE_CI_UNSIGNED: "true"
+          LALUNE_ANDROID_PREVIEW: "true"
+        run: |
+          set -euo pipefail
+          flutter build apk --release --target-platform android-arm64
+          tools_dir=$(dirname "$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)")
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$tools_dir/aapt" dump badging "$apk" | grep -F "package: name='com.lalune.lalune.test'"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/lalune-preview.jks" -storepass android             -keypass android -alias test -dname "CN=LaLune CI Preview" -keyalg RSA -keysize 2048 -validity 30
+          "$tools_dir/zipalign" -f -P 16 4 "$apk" "$RUNNER_TEMP/lalune-preview-aligned.apk"
+          mkdir -p ../Output
+          "$tools_dir/apksigner" sign --ks "$RUNNER_TEMP/lalune-preview.jks" --ks-pass pass:android             --out ../Output/LaLune-Test.apk "$RUNNER_TEMP/lalune-preview-aligned.apk"
+          "$tools_dir/apksigner" verify ../Output/LaLune-Test.apk
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'integration/')
+        with:
+          name: LaLune-Android-Test
+          path: Output/LaLune-Test.apk
+          if-no-files-found: error
 
       - name: Stage Android core archive
         run: cp tots-android-multiabi.zip Output/

@@ -6,13 +6,14 @@ import 'package:http/http.dart' as http;
 import '../api/release_updates.dart';
 import '../models/update_info.dart';
 
-final releaseUpdatesProvider = Provider<ReleaseUpdates>((ref) {
+final releaseUpdatesProvider = FutureProvider<ReleaseUpdates>((ref) async {
   final client = http.Client();
   ref.onDispose(client.close);
   return ReleaseUpdates(client);
 });
 
 final updateCheckProvider =
-    FutureProvider<({String latestTag, UpdateInfo? update})>((ref) {
-      return ref.watch(releaseUpdatesProvider).check();
+    FutureProvider<({String latestTag, UpdateInfo? update})>((ref) async {
+      final updates = await ref.watch(releaseUpdatesProvider.future);
+      return updates.check();
     });

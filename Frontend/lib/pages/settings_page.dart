@@ -16,10 +16,12 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import '../widgets/glass_dialog.dart';
 import '../widgets/glass_select.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/dns_profile.dart';
 import '../models/config_item.dart';
 import '../models/router_info.dart';
 import '../models/settings.dart';
@@ -33,6 +35,12 @@ import '../widgets/confirm_dialog.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/input_row.dart';
 import '../widgets/openwrt_install_modal.dart';
+import '../widgets/server_install_dialog.dart';
+import '../api/server_ssh_install.dart';
+import '../widgets/server_ssh_dialog.dart';
+import '../state/server_install_job.dart';
+import '../widgets/saved_servers_dialog.dart';
+import '../state/saved_servers.dart';
 import '../widgets/router_modal.dart';
 import '../widgets/toast.dart';
 import '../widgets/vk_login_dialog.dart';
@@ -48,7 +56,164 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
+  bool _panelTab = false;
   Settings _s = Settings();
+  final _dnsAddressCtl = TextEditingController();
+  final _autoDnsAddress = {
+    for (final type in const ['doq', 'doh', 'dot', 'dns'])
+      type: TextEditingController(),
+  };
+  final _disabledAutoDns = <String>{};
+
+  String _dnsType = 'dns';
+  bool _dnsDirty = false;
+
+  void _loadDnsProfile(Settings settings, ConfigItem? config) {
+    final entry = settings.dnsProfiles[config?.id.toString()];
+    final rawType = entry is Map ? entry['dns_type'] : null;
+    final type = rawType is String && dnsTypeNames.containsKey(rawType)
+        ? rawType : 'dns';
+    final rawAddress = entry is Map ? entry['dns_address'] : null;
+    _dnsType = type;
+    _dnsAddressCtl.text = rawAddress is String && rawAddress.isNotEmpty
+        ? rawAddress : defaultDnsAddress(type);
+    final auto = entry is Map ? entry['dns_auto'] : null;
+    _disabledAutoDns.clear();
+    for (final option in _autoDnsAddress.entries) {
+      final value = auto is Map ? auto[option.key] : null;
+      if (value is String && value.isEmpty) _disabledAutoDns.add(option.key);
+      option.value.text = value is String && value.isNotEmpty
+          ? value : defaultDnsAddress(option.key);
+    }
+    _dnsDirty = false;
+  }
+
+  bool _supportsDns(Settings settings) {
+    var protocol = _selectedConfig?.protocol.toLowerCase();
+    if (protocol?.startsWith('csqtt ') == true) protocol = 'csqtt';
+    final protocols = settings.dnsSupportedProtocols;
+    return protocol != null &&
+        (protocols == null || protocols.any((p) => p.toLowerCase() == protocol)) &&
+        settings.dnsSupportedTypes.any(dnsTypeNames.containsKey);
+  }
+
+  Widget _buildDnsBlock(List<String> supported) {
+    final available = dnsTypeNames.keys.where(supported.contains).toList();
+    final selectedType = available.contains(_dnsType) ? _dnsType : available.first;
+    final presets = dnsPresets[selectedType] ?? const <String, String>{};
+    final savedAvailable = selectedType == _dnsType;
+    final address = savedAvailable ? _dnsAddressCtl.text.trim() : '';
+    final options = [...presets.keys, 'Свой адрес'];
+    final presetLabel = presets.entries
+        .where((entry) => entry.value == address)
+        .map((entry) => entry.key)
+        .firstOrNull ?? options.last;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('DNS для выбранного профиля'),
+        if (!savedAvailable)
+          const Text('Сохранённый тип DNS недоступен для этого подключения.'),
+        const SizedBox(height: 8),
+        GlassSelectField(
+          title: 'Тип DNS',
+          value: dnsTypeNames[selectedType]!,
+          items: available.map((type) => dnsTypeNames[type]!).toList(),
+          onChanged: (label) {
+            final type = available.firstWhere((type) => dnsTypeNames[type] == label);
+            setState(() {
+              _dnsType = type;
+              _dnsAddressCtl.text = defaultDnsAddress(type);
+              _dnsDirty = true;
+            });
+            _markDirty();
+          },
+        ),
+        if (selectedType == 'auto')
+          ExpansionTile(
+            title: const Text('Серверы для Авто'),
+            subtitle: const Text('DoQ → DoH → DoT → DNS без шифрования'),
+            children: [
+              for (final option in _autoDnsAddress.entries)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Checkbox(
+                        semanticLabel: 'Использовать ${dnsTypeNames[option.key]} в Авто',
+                        value: !_disabledAutoDns.contains(option.key),
+                        onChanged: (enabled) {
+                          setState(() {
+                            if (enabled == true) {
+                              _disabledAutoDns.remove(option.key);
+                            } else {
+                              _disabledAutoDns.add(option.key);
+                            }
+                            _dnsDirty = true;
+                          });
+                          _markDirty();
+                        },
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: option.value,
+                          enabled: !_disabledAutoDns.contains(option.key),
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: dnsTypeNames[option.key],
+                            hintText: defaultDnsAddress(option.key),
+                          ),
+                          onChanged: (_) {
+                            setState(() => _dnsDirty = true);
+                            _markDirty();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        if (selectedType != 'auto') ...[
+          const SizedBox(height: 8),
+          GlassSelectField(
+            title: 'DNS-сервер',
+            value: presetLabel,
+            items: options,
+            onChanged: (label) {
+              setState(() {
+                _dnsType = selectedType;
+                _dnsAddressCtl.text = presets[label] ?? '';
+                _dnsDirty = true;
+              });
+              _markDirty();
+            },
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _dnsAddressCtl,
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: 'Адрес DNS',
+              hintText: defaultDnsAddress(selectedType),
+              errorText: _dnsDirty ? validateDnsAddress(selectedType, address) : null,
+            ),
+            onChanged: (_) {
+              setState(() {
+                _dnsType = selectedType;
+                _dnsDirty = true;
+              });
+              _markDirty();
+            },
+          ),
+        ],
+      ],
+    );
+  }
   ConfigItem? _selectedConfig;
   bool _loading = true;
   bool _busy = false;
@@ -119,6 +284,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    if (_isAndroid) _updateKillSwitch();
     maxBinding.addListener(_onMaxBindingChanged);
     maxBinding.load().catchError((Object _) {});
     Future.microtask(_load);
@@ -162,6 +328,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _mrttDeviceIdCtl.dispose();
     _mrttTurnHostsCtl.dispose();
     _ipRoutingIpsCtl.dispose();
+    _dnsAddressCtl.dispose();
+    for (final controller in _autoDnsAddress.values) { controller.dispose(); }
     super.dispose();
   }
 
@@ -181,6 +349,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     _s = s;
     _selectedConfig = cfg;
+    _loadDnsProfile(s, cfg);
     _hashesDirty = false;
 
     if (cfg != null) {
@@ -250,6 +419,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final settings = _isRovs ? stored.forRovs() : stored;
       setState(() {
         _selectedConfig = cfg;
+        _loadDnsProfile(settings, cfg);
         // These fields describe the selected profile, not the profile that
         // happened to be selected when SettingsPage was first constructed.
         _peerCtl.text = cfg?.peer ?? settings.peer;
@@ -346,7 +516,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       mrttTurnHosts: _mrttTurnHostsCtl.text.trim(),
     );
     final stored = ref.read(settingsProvider).data;
-    final s = _isJorey
+    var s = _isJorey
         ? stored.copyWith(
             ipRoutingMode: _ipRoutingMode,
             ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
@@ -356,6 +526,47 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         : _isRovs
             ? edited.storeRovsView(stored)
             : edited;
+
+    final configId = _selectedConfig?.id;
+    if (_dnsDirty && configId != null) {
+      final currentConfigId = ref.read(configsProvider).selected?.id;
+      if (currentConfigId != configId) return;
+      final address = _dnsAddressCtl.text.trim();
+      final error = validateDnsAddress(_dnsType, address);
+      if (error != null || !_supportsDns(stored) || !stored.dnsSupportedTypes.contains(_dnsType)) {
+        Toast.show(context, error ?? 'Этот тип DNS недоступен', isError: true);
+        return;
+      }
+      final auto = <String, String>{};
+      if (_dnsType == 'auto') {
+        if (_disabledAutoDns.length == _autoDnsAddress.length) {
+          Toast.show(context, 'Включите хотя бы один DNS-сервер', isError: true);
+          return;
+        }
+        for (final option in _autoDnsAddress.entries) {
+          if (_disabledAutoDns.contains(option.key)) {
+            auto[option.key] = '';
+          } else {
+            final value = option.value.text.trim();
+            if (value.isEmpty) continue;
+            final problem = validateDnsAddress(option.key, value);
+            if (problem != null) {
+              Toast.show(context, '${dnsTypeNames[option.key]}: $problem', isError: true);
+              return;
+            }
+            auto[option.key] = value;
+          }
+        }
+      }
+      s = s.copyWith(dnsProfiles: {
+        ...stored.dnsProfiles,
+        configId.toString(): {
+          'dns_type': _dnsType,
+          'dns_address': address,
+          if (auto.isNotEmpty) 'dns_auto': auto,
+        },
+      });
+    }
 
     setState(() => _busy = true);
     var ok = false;
@@ -372,7 +583,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     setState(() {
       _busy = false;
       _s = _isRovs ? s.forRovs() : s;
-      if (ok) _hashesDirty = false;
+      if (ok) {
+        _hashesDirty = false;
+        if (_selectedConfig?.id == configId) _dnsDirty = false;
+      }
     });
     final saveError = ref.read(settingsProvider).error;
     Toast.show(
@@ -496,7 +710,52 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       configsProvider.select((state) => state.selected != null),
     );
     final items = <WidgetBuilder>[
-      if (!hasConfig) ...[
+      (_) => SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: false, label: Text('Основные')),
+          ButtonSegment(value: true, label: Text('Панель')),
+        ],
+        selected: {_panelTab},
+        onSelectionChanged: (selection) => setState(() => _panelTab = selection.single),
+      ),
+      (_) => const SizedBox(height: 18),
+      if (_panelTab)
+        (_) => Consumer(builder: (context, ref, _) {
+        final job = ref.watch(serverInstallJobProvider);
+        if (supportsSavedServers) ref.watch(savedServersProvider);
+        return GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.icon(
+                onPressed: job.running ? null : () => chooseServerForInstall(context, SshServerProtocol.panel, ref: ref),
+                icon: const Icon(Icons.dashboard_outlined),
+                label: const Text('Установить LaLune Panel'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: job.running ? null : () => showServerInstallDialog(context),
+                icon: const Icon(Icons.dns_outlined),
+                label: const Text('Установить на сервер'),
+              ),
+              if (job.status.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('${job.percent}% · ${job.status}'),
+              ],
+              if (job.running) LinearProgressIndicator(value: job.percent / 100),
+              if (supportsSavedServers)
+                TextButton.icon(
+                  onPressed: () => showSavedServers(context),
+                  icon: const Icon(Icons.storage_outlined),
+                  label: const Text('Сохранённые серверы'),
+                ),
+              if (job.result case final result?) ServerInstallResultDetails(result: result),
+              if (job.error case final error?) Text(error),
+            ],
+          ),
+        );
+      }),
+      if (!_panelTab && !hasConfig) ...[
         (_) => _sectionTitle('Аккаунт ВКонтакте'),
         (_) => GlassCard(
               child: vk.hasToken
@@ -506,7 +765,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => const SizedBox(height: 18),
         (_) => _sectionTitle('Аккаунт ВБ Чата'),
         (_) => GlassCard(child: WbChatSessionActions(forRouter: isOpenWrt)),
-      ] else ...[
+      ] else if (!_panelTab) ...[
         (_) => _sectionTitle('Основные настройки'),
         (_) => GlassCard(child: _buildMainBlock(isOpenWrt: isOpenWrt)),
         (_) => const SizedBox(height: 18),
@@ -524,6 +783,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ],
         (_) => _sectionTitle('Маршрутизация VPN'),
         (_) => GlassCard(child: _buildRoutingBlock(isOpenWrt: isOpenWrt)),
+      if (_supportsDns(_s))
+        (_) => GlassCard(child: _buildDnsBlock(_s.dnsSupportedTypes)),
         (_) => const SizedBox(height: 18),
         if (!_isJorey) ...[
           (_) => _sectionTitle(
@@ -561,7 +822,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // backdrop blur without changing the glass effect on individual cards.
     return BackdropGroup(
       child: ListView.builder(
-        key: PageStorageKey(hasConfig ? 'settings-page' : 'account-settings'),
+        key: PageStorageKey(_panelTab ? 'server-panel' : hasConfig ? 'settings-page' : 'account-settings'),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
         itemCount: items.length,
         itemBuilder: (context, index) => Center(
@@ -1443,10 +1704,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  bool? _killSwitch;
+  bool _killBusy = false;
+  Future<void> _updateKillSwitch([bool? enabled]) async {
+    if (_killBusy) return;
+    _killBusy = true;
+    try {
+      final value = await const MethodChannel('com.lalune/native')
+          .invokeMethod<bool>('killSwitch', enabled);
+      if (mounted) setState(() => _killSwitch = value);
+    } catch (_) {
+      if (mounted) setState(() => _killSwitch = null);
+    } finally {
+      _killBusy = false;
+    }
+  }
+
   Widget _buildAndroidAdvancedBlock() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_killSwitch != null)
+          _toggleRow('Kill Switch', _killSwitch!, _updateKillSwitch)
+        else
+          TextButton(onPressed: () => _updateKillSwitch(), child: const Text('Проверить Kill Switch')),
+        const Text(
+          'При сбое VPN блокирует трафик других приложений до переподключения '
+          'или отключения через уведомление. Автосон при этом выключен. '
+          'При остановке процесса защита прекращается.',
+          style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white70),
+        ),
+        const SizedBox(height: 12),
+        if (_killSwitch != true) ...[
         _toggleRow('Auto-sleep tunnel', _s.androidAutoSleepTunnel, (value) {
           setState(() => _s = _s.copyWith(androidAutoSleepTunnel: value));
           _markDirty();
@@ -1458,6 +1747,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               color: Colors.white.withOpacity(0.55)),
         ),
         const SizedBox(height: 12),
+        ],
         Text(
           'Кнопка в шторке',
           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600,
@@ -1739,7 +2029,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             icon: const Icon(Icons.router, size: 16),
             label: const Text('Подключить роутер (OpenWRT / Keenetic)'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF2FBF71),
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 12),
               shape: RoundedRectangleBorder(

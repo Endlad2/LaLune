@@ -24,7 +24,7 @@ public final class Backend {
 
     private let PORT: UInt16 = 1062
     private let HOST = "127.0.0.1"
-    private let VERSION = "1.1.6"
+    private let VERSION = "1.1.15"
     private let APP_GROUP = "group.com.lalune"
     private let TUNNEL_BUNDLE_ID = "com.lalune.lalune.tunnel"
 
@@ -420,7 +420,10 @@ public final class Backend {
     }
 
     private func loadSettingsJson() -> String {
-        jsonString(from: loadSettings()) ?? "{}"
+        var settings = loadSettings()
+        settings["dns_supported_types"] = ["dns"]
+        settings["dns_supported_protocols"] = TunnelSession.plainDnsProtocols
+        return jsonString(from: settings) ?? "{}"
     }
 
     private func saveSettings(_ s: [String: Any]) {
@@ -441,7 +444,11 @@ public final class Backend {
         guard let data = body.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return (400, err("bad json")) }
-        saveSettings(obj)
+        var replacement = obj
+        if replacement["dns_profiles"] == nil {
+            replacement["dns_profiles"] = loadSettings()["dns_profiles"]
+        }
+        saveSettings(replacement)
         return (200, json(["ok": true]))
     }
 

@@ -120,7 +120,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let ip = value(1) ?? value(3), Ipv4Routing.parseIPv4Literal(ip) != nil else { return }
         let dns = (value(2) ?? value(4) ?? "").split(separator: ",").map(String.init)
             .filter { Ipv4Routing.parseIPv4Literal($0) != nil }
-        let resolvers = dns.isEmpty ? ["1.1.1.1", "8.8.8.8"] : Array(dns.prefix(4))
+        let resolvers = core.dnsAddress.map { [$0] } ?? (dns.isEmpty ? ["1.1.1.1", "8.8.8.8"] : Array(dns.prefix(4)))
         tunnelIP = ip
 
         let bridge = PacketPump(host: "127.0.0.1", port: Self.port)
@@ -376,6 +376,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 private struct NativeCore {
     let name: String
     let routing: Ipv4Routing
+    let dnsAddress: String?
     let peer: String
     let hashes: String
     let password: String
@@ -426,6 +427,13 @@ private struct NativeCore {
                       obfs, turnTransport, turnHost, turnPort]
         guard values.allSatisfy({ !$0.utf8.contains(0) }) else { throw PacketTunnelProvider.Failure.configuration }
 
+        if let configuredDns = settings["profileDnsIPv4"] {
+            guard let address = configuredDns as? String, Ipv4Routing.parseIPv4Literal(address) != nil
+            else { throw PacketTunnelProvider.Failure.configuration }
+            dnsAddress = address
+        } else {
+            dnsAddress = nil
+        }
         let host = URLComponents(string: "lalune://\(peer)")?.host ?? peer
         let required = Ipv4Routing.parseIPv4Literal(host).map { ["\(PacketCodec.ipv4String($0))/32"] } ?? []
         routing = Ipv4Routing.profile(settings: settings, requiredIPs: required, includeServices: false)

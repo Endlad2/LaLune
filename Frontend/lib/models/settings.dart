@@ -10,6 +10,9 @@ const int kMaxAutoApiWorkers = 27;
 
 class Settings {
   final Map<String, dynamic> rovsSettings;
+  final Map<String, dynamic> dnsProfiles;
+  final List<String> dnsSupportedTypes;
+  final List<String>? dnsSupportedProtocols;
 
   static const _rovsKeys = <String>[
     'peer', 'password', 'vkHashes', 'workers', 'autoWorkers',
@@ -208,6 +211,9 @@ class Settings {
     this.ipRoutingMode = 'blacklist',
     this.ipRoutingIps = '',
     this.androidAppRoutingMode = 'blacklist',
+    this.dnsProfiles = const {},
+    this.dnsSupportedTypes = const [],
+    this.dnsSupportedProtocols,
     this.androidVpnApps = const [],
     this.androidAutoSleepTunnel = true,
   });
@@ -306,6 +312,15 @@ class Settings {
       ipRoutingMode: (j['ipRoutingMode'] ?? 'blacklist') as String,
       ipRoutingIps: (j['ipRoutingIps'] ?? '') as String,
       androidAppRoutingMode: (j['androidAppRoutingMode'] ?? 'blacklist') as String,
+      dnsProfiles: j['dns_profiles'] is Map
+          ? Map<String, dynamic>.from(j['dns_profiles'] as Map)
+          : const {},
+      dnsSupportedProtocols: j['dns_supported_protocols'] is List
+          ? (j['dns_supported_protocols'] as List).whereType<String>().toList()
+          : null,
+      dnsSupportedTypes: j['dns_supported_types'] is List
+          ? (j['dns_supported_types'] as List).whereType<String>().toList()
+          : const [],
       androidVpnApps: ((j['androidVpnApps'] ?? const []) as List).map((v) => v.toString()).toList(),
       androidAutoSleepTunnel: (j['androidAutoSleepTunnel'] ?? true) as bool,
     );
@@ -387,6 +402,11 @@ class Settings {
         'ipRoutingMode': ipRoutingMode,
         'ipRoutingIps': ipRoutingIps,
         'androidAppRoutingMode': androidAppRoutingMode,
+        'dns_profiles': dnsProfiles,
+        if (dnsSupportedTypes.isNotEmpty)
+          'dns_supported_types': dnsSupportedTypes,
+        if (dnsSupportedProtocols != null)
+          'dns_supported_protocols': dnsSupportedProtocols,
         'androidVpnApps': androidVpnApps,
         'androidAutoSleepTunnel': androidAutoSleepTunnel,
       };
@@ -467,6 +487,9 @@ class Settings {
     String? ipRoutingMode,
     String? ipRoutingIps,
     String? androidAppRoutingMode,
+    Map<String, dynamic>? dnsProfiles,
+    List<String>? dnsSupportedTypes,
+    List<String>? dnsSupportedProtocols,
     List<String>? androidVpnApps,
     bool? androidAutoSleepTunnel,
   }) =>
@@ -547,6 +570,9 @@ class Settings {
         ipRoutingMode: ipRoutingMode ?? this.ipRoutingMode,
         ipRoutingIps: ipRoutingIps ?? this.ipRoutingIps,
         androidAppRoutingMode: androidAppRoutingMode ?? this.androidAppRoutingMode,
+        dnsProfiles: dnsProfiles ?? this.dnsProfiles,
+        dnsSupportedTypes: dnsSupportedTypes ?? this.dnsSupportedTypes,
+        dnsSupportedProtocols: dnsSupportedProtocols ?? this.dnsSupportedProtocols,
         androidVpnApps: androidVpnApps ?? this.androidVpnApps,
         androidAutoSleepTunnel:
             androidAutoSleepTunnel ?? this.androidAutoSleepTunnel,

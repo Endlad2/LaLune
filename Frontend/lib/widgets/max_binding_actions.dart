@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../utils/mrtt_max_turn.dart';
 import 'toast.dart';
 import 'point_dialog.dart';
+import 'glass_dialog.dart';
 
 final _groupUrl = RegExp(r'^https://web\.max\.ru/-[0-9]+$');
 
@@ -36,7 +37,8 @@ class MaxBinding extends ChangeNotifier {
     } else if (Platform.isIOS) {
       directory = '${(await getApplicationSupportDirectory()).path}/la-lune';
     } else {
-      final home = Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
+      final home =
+          Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
       if (home == null || home.isEmpty) throw const FileSystemException();
       directory = '$home/.la-lune';
     }
@@ -55,7 +57,8 @@ class MaxBinding extends ChangeNotifier {
           final url = (data['group_url'] ?? '').toString();
           final id = (data['group_id'] ?? '').toString();
           final candidate = url.isNotEmpty ? url : 'https://web.max.ru/$id';
-          if (_groupUrl.stringMatch(candidate) == candidate) groupUrl = candidate;
+          if (_groupUrl.stringMatch(candidate) == candidate)
+            groupUrl = candidate;
         }
       }
     } catch (_) {
@@ -94,7 +97,8 @@ class MaxBinding extends ChangeNotifier {
       final bundled = File('${bundle.path}/Resources/cores/$binary');
       if (await bundled.exists()) core = bundled;
     }
-    if (!await core.exists()) throw const _BindingError('Установите ядро ToTS.');
+    if (!await core.exists())
+      throw const _BindingError('Установите ядро ToTS.');
     final binding = await bindingFile();
     final result = await Process.run(
       core.path,
@@ -107,7 +111,9 @@ class MaxBinding extends ChangeNotifier {
         throw const _BindingError('Обновите ядро ToTS для привязки MAX.');
       }
       if (error.contains('Cannot find Google Chrome')) {
-        throw const _BindingError('Установите Google Chrome, Chromium или Edge.');
+        throw const _BindingError(
+          'Установите Google Chrome, Chromium или Edge.',
+        );
       }
       if (error.contains('timed out') || error.contains('was closed')) {
         return null;
@@ -152,7 +158,7 @@ class MaxBinding extends ChangeNotifier {
         if (picked == null || !context.mounted) return;
         final accepted = await showPointDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
+          builder: (context) => GlassAlertDialog(
             title: const Text('Оставить эту привязку?'),
             content: Text(picked['group_url'].toString()),
             actions: [
@@ -230,9 +236,12 @@ class _MaxBindingActionsState extends State<MaxBindingActions> {
   @override
   void initState() {
     super.initState();
-    widget.binding.load().then((_) {
-      if (mounted) setState(() {});
-    }).catchError((Object _) {});
+    widget.binding
+        .load()
+        .then((_) {
+          if (mounted) setState(() {});
+        })
+        .catchError((Object _) {});
   }
 
   @override

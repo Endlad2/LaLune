@@ -106,7 +106,7 @@ pub fn router(state: Arc<AppState>) -> Router {
 
 async fn ping(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({
-        "ok": true, "version": "1.1.6",
+        "ok": true, "version": "1.1.15",
         "os": "linux", "arch": std::env::consts::ARCH, "platform": "openwrt",
         "hostname": hostname::get().ok().and_then(|s| s.into_string().ok()).unwrap_or_default(),
         "uptime": state.uptime(),
@@ -114,7 +114,7 @@ async fn ping(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 async fn version() -> Json<Value> {
-    Json(json!({ "api": 1, "backend": "1.1.6", "core": "unknown", "ui": "1.1.6" }))
+    Json(json!({ "api": 1, "backend": "1.1.15", "core": "unknown", "ui": "1.1.15" }))
 }
 
 async fn shutdown(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -301,7 +301,17 @@ async fn selected_set(State(state): State<Arc<AppState>>, Json(body): Json<Selec
 
 async fn settings_get(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let s = state.settings.read().clone();
-    Json(json!(s))
+    let mut body = json!(s);
+    body["dns_supported_types"] = json!(["dns"]);
+    body["dns_supported_protocols"] = json!(Core::ALL.into_iter()
+        .filter(|core| *core != Core::Soar && core.connect_supported() && core.bundled())
+        .flat_map(|core| match core {
+            Core::Csqtt => vec![core.id(), "CSQTT 2.5.1"],
+            Core::Csqttr => vec![core.id(), "CSQTTR 2.5.2"],
+            _ => vec![core.id()],
+        })
+        .collect::<Vec<_>>());
+    Json(body)
 }
 
 async fn settings_for_proto(Path(proto): Path<String>) -> impl IntoResponse {
@@ -325,10 +335,12 @@ async fn settings_for_proto(Path(proto): Path<String>) -> impl IntoResponse {
 }
 
 async fn settings_put(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> impl IntoResponse {
+    let preserve_dns = body.get("dns_profiles").is_none();
     let mut s: crate::settings::Settings = match serde_json::from_value(body) {
         Ok(s) => s, Err(e) => return err(400, e.to_string()),
     };
     s.normalize();
+    if preserve_dns { s.dns_profiles = state.settings.read().dns_profiles.clone(); }
     s.device_id = state.settings.read().device_id.clone();
     *state.settings.write() = s;
     if let Err(e) = state.save_settings() {
@@ -555,8 +567,18 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     let Some(kind) = Core::supported(&config.protocol) else {
         return err(400, "Протокол не поддерживается этой сборкой");
     };
+    let dns = {
+        let settings = state.settings.read();
+        match settings.dns_profiles.get(&config.id.to_string()).map(|dns| dns.ipv4()).transpose() {
+            Ok(ip) => ip.map(|ip| ip.to_string()),
+            Err(error) => return err(400, error),
+        }
+    };
     #[cfg(target_has_atomic = "64")]
     if kind == Core::Soar {
+        if dns.is_some() {
+            return err(400, "Soar использует собственный DNS");
+        }
         let Ok(profile) = crate::soar::Profile::from_link(&config.raw_link) else {
             return err(400, "Invalid Soar profile");
         };
@@ -695,7 +717,7 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
             match crate::linux_tun::open_tots_fd(vpn::TUN_NAME, &parsed.device_id, mtu, &state.events) {
                 Ok((fd, address)) => (Some(fd), Some(vpn::TunConf {
                     ip: address.to_string(),
-                    dns: vpn::DEFAULT_DNS.into(),
+                    dns: dns.clone().unwrap_or_else(|| vpn::DEFAULT_DNS.into()),
                     mtu,
                 })),
                 Err(error) => return err(500, format!("Не удалось открыть ToTS TUN: {error:#}")),
@@ -773,7 +795,8 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
                 let result = if let Some(conf) = &tots_tun {
                     vpn::start_tots_routing(&state2.vpn, conf.clone(), state2.events.clone())
                 } else {
-                    let (ip, dns) = legacy_params.expect("legacy TUN is ready");
+                    let (ip, proposed_dns) = legacy_params.expect("legacy TUN is ready");
+                    let dns = dns.clone().unwrap_or(proposed_dns);
                     let mtu = vpn::mtu_for_core(kind == Core::Rovs);
                     state2.log(format!("[VPN] TUN params: ip={} dns={} mtu={}", ip, dns, mtu));
                     vpn::start_tun(state2.vpn.clone(), ip, dns, mtu, state2.events.clone())
@@ -1164,7 +1187,7 @@ async fn update_check(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             .unwrap_or_default(),
         Err(_) => String::new(),
     };
-    let local = "1.1.6";
+    let local = "1.1.15";
     let has_update = !remote_tag.is_empty() && remote_tag != local;
     let _ = &state;
     Json(json!({"hasUpdate": has_update, "remoteTag": remote_tag, "localVersion": local}))

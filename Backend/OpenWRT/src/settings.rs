@@ -14,6 +14,8 @@ pub const MAX_AUTO_API_WORKERS: i32 = 27;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    #[serde(rename = "dns_profiles")]
+    pub dns_profiles: std::collections::BTreeMap<String, ProfileDns>,
     // -------- CSQTT --------
     pub peer: String,
     pub vk_hashes: String,
@@ -100,6 +102,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            dns_profiles: Default::default(),
             tots_workers: 8,
             tots_mtu: 1200,
             tots_relay_only: false,
@@ -280,5 +283,37 @@ mod tests {
         reloaded.set_field("autoWorkers", json!(false)).unwrap();
         assert!(!reloaded.auto_workers);
         assert_eq!(reloaded.workers, 37);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileDns {
+    pub dns_type: String,
+    pub dns_address: String,
+}
+
+impl ProfileDns {
+    pub fn ipv4(&self) -> Result<std::net::Ipv4Addr, &'static str> {
+        if self.dns_type != "dns" {
+            return Err("OpenWrt поддерживает только обычный DNS");
+        }
+        self.dns_address.trim().parse().map_err(|_| "Укажите IPv4-адрес DNS без порта")
+    }
+}
+
+#[cfg(test)]
+mod profile_dns_tests {
+    use super::*;
+    #[test]
+    fn plain_ipv4_only() {
+        let mut settings: Settings = serde_json::from_str(r#"{"dns_profiles":{"41":{"dns_type":"dns","dns_address":" 77.88.8.8 "}}}"#).unwrap();
+        let dns = settings.dns_profiles.get_mut("41").unwrap();
+        assert_eq!(dns.ipv4().unwrap().to_string(), "77.88.8.8");
+        dns.dns_address = "77.88.8.8:53".into();
+        assert!(dns.ipv4().is_err());
+        dns.dns_type = "doh".into();
+        dns.dns_address = "77.88.8.8".into();
+        assert!(dns.ipv4().is_err());
+        assert!(serde_json::to_value(settings).unwrap().get("dns_profiles").is_some());
     }
 }

@@ -28,17 +28,10 @@ class NavBar extends StatelessWidget {
     final borderRadius = BorderRadius.circular(20);
     final android = usesAndroidFrost(context);
     final bar = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            palette.surface.withOpacity(android ? 0.74 : 0.52),
-            palette.background.withOpacity(android ? 0.66 : 0.42),
-          ],
-        ),
-        borderRadius: borderRadius,
-        border: Border.all(color: Colors.white.withOpacity(0.15), width: 1),
+      decoration: glassSurfaceDecoration(
+        palette: palette,
+        radius: borderRadius,
+        isNavigation: true,
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -65,18 +58,17 @@ class NavBar extends StatelessWidget {
         sigmaY: 16,
         tileMode: TileMode.clamp,
       );
-      surface =
-          BackdropGroup.of(context) == null
-              ? BackdropFilter(filter: filter, child: bar)
-              : BackdropFilter.grouped(filter: filter, child: bar);
+      surface = BackdropGroup.of(context) == null
+          ? BackdropFilter(filter: filter, child: bar)
+          : BackdropFilter.grouped(filter: filter, child: bar);
     }
     final content = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.28),
-            blurRadius: 20,
+            color: Colors.black.withOpacity(0.16),
+            blurRadius: 14,
             offset: const Offset(0, 8),
           ),
         ],

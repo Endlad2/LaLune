@@ -54,7 +54,7 @@ class Backend(private val context: Context) {
         // next to the original app (1062) without a bind conflict.
         const val LALUNE_TEST_PORT = 1064
         const val HOST = "127.0.0.1"
-        const val VERSION = "1.1.6"
+        const val VERSION = "1.1.15"
 
         /**
          * Куда пишут те, кто не является бэкендом, но обязан быть виден в
@@ -539,7 +539,8 @@ class Backend(private val context: Context) {
                     saveSettings(settings)
                     200 to JSONObject().put("deviceId", id).toString()
                 }
-                path == "/settings" && method == "GET" -> 200 to loadSettings().toString()
+                path == "/settings" && method == "GET" -> 200 to loadSettings().put("dns_supported_types", JSONArray(listOf("dns") + if (LaluneDns.available) DnsProfile.encryptedModes else emptyList<String>()))
+                    .put("dns_supported_protocols", JSONArray(dnsProtocols)).toString()
                 path == "/settings" && method == "PUT" -> replaceSettings(body)
                 path == "/settings" && method == "PATCH" -> patchSettings(body)
                 path == "/settings/reset" && method == "POST" -> {
@@ -1252,8 +1253,16 @@ class Backend(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    private fun supportsProfileDns(protocol: String): Boolean =
+        dnsProtocols.any { it.equals(protocol, ignoreCase = true) }
+
+    private val dnsProtocols = listOf(PROTO_CSQTT, PROTO_CSQTT_219, PROTO_CSQTT_251,
+        CoreManager.PROTO_CSQTTR, CoreManager.PROTO_ROVS, PROTO_TOTS, PROTO_MRTT, CoreManager.PROTO_WDTT)
+
     private fun replaceSettings(body: String): Pair<Int, String> = try {
-        val s = JSONObject(body); saveSettings(s); 200 to jsonOk("ok" to true)
+        val s = JSONObject(body)
+        if (!s.has("dns_profiles")) loadSettings().optJSONObject("dns_profiles")?.let { s.put("dns_profiles", it) }
+        saveSettings(s); 200 to jsonOk("ok" to true)
     } catch (e: Exception) { 400 to jsonErr(e.message ?: "bad json") }
 
     private fun patchSettings(body: String): Pair<Int, String> = try {
@@ -1445,7 +1454,7 @@ class Backend(private val context: Context) {
             isOpaqueCsqtt && selectedProtocol.equals(PROTO_CSQTT_219, ignoreCase = true) -> PROTO_CSQTT_251
             else -> selectedProtocol
         }
-        val canonicalUri = if (normalizedScheme == "csqttr://" || normalizedScheme == "rovs://") {
+        val canonicalUri = if (normalizedScheme == "csqttr://") {
             "csqtt://" + uri.substringAfter("://")
         } else {
             uri
@@ -1813,14 +1822,14 @@ class Backend(private val context: Context) {
         Log.i(TAG, "[PARSE][CSQTT] start, link_len=${link.length}")
 
         // ---- 1. csqtt-link (libcsqtt-link.so через ProcessBuilder) ----
-        Log.i(TAG, "[PARSE][CSQTT] trying csqtt-link (ProcessBuilder)...")
-        val json = CsqttLink.parse(context, link)
+        val isRovsLink = link.startsWith("rovs://", ignoreCase = true)
+        val json = if (isRovsLink) CsqttLink.parseRovs(link) else CsqttLink.parse(context, link)
         if (json != null) {
             try {
                 val host = json.optString("host", "")
                 val port = json.optInt("port", 0)
                 if (host.isNotEmpty() && port > 0) {
-                    val peer = "$host:$port"
+                    val peer = if (':' in host) "[$host]:$port" else "$host:$port"
                     val hashesArr = json.optJSONArray("hashes")
                     val hashesStr = StringBuilder()
                     if (hashesArr != null) {
@@ -1847,6 +1856,8 @@ class Backend(private val context: Context) {
         } else {
             Log.w(TAG, "[PARSE][CSQTT] csqtt-link returned null (not available or failed)")
         }
+
+        if (isRovsLink) throw IllegalArgumentException("Некорректная ссылка RoVS")
 
         // ---- 2. Lua ----
         val lua = luaRuntime
@@ -2035,6 +2046,19 @@ class Backend(private val context: Context) {
             return 400 to jsonErr("Этот протокол больше не поддерживается")
         }
         val settings = CoreManager.effectiveSettings(persistedSettings, protocol)
+        val profileDns = persistedSettings.optJSONObject("dns_profiles")?.optJSONObject(selectedId.toString())
+        if (profileDns != null) {
+            val encrypted = profileDns.optString("dns_type") != "dns"
+            if ((encrypted && !LaluneDns.available) || runCatching { DnsProfile.validate(profileDns) }.isFailure) {
+                return 400 to jsonErr("Некорректный или недоступный профиль DNS")
+            }
+            if (!supportsProfileDns(protocol)) {
+                return 400 to jsonErr("Этот протокол использует собственный DNS")
+            }
+            if (settings.optString("ipRoutingMode") == "whitelist" || settings.optString("ipRoutingIps").isNotBlank()) {
+                return 400 to jsonErr("Пользовательский DNS пока несовместим с правилами IP на Android")
+            }
+        }
         addLog("[VPN] connect requested: configId=$selectedId protocol=$protocol")
         if (protocol.equals(PROTO_SOAR, ignoreCase = true)) {
             if (settings.optString("ipRoutingMode") == "whitelist") {
@@ -2086,6 +2110,7 @@ class Backend(private val context: Context) {
 
             return beginVpnService(
                 selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null,
+                protocolOverride = PROTO_TOTS, profileDns = profileDns,
             )
         } else {
             try { totsRuntimeFile.delete() } catch (_: Exception) {}
@@ -2228,6 +2253,7 @@ class Backend(private val context: Context) {
 
         return beginVpnService(
             selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null, protocolOverride = protocol,
+            profileDns = profileDns,
         )
     }
 
@@ -2236,7 +2262,9 @@ class Backend(private val context: Context) {
         temporary: Boolean,
         fromTile: Boolean = false,
         protocolOverride: String? = null,
+        profileDns: JSONObject? = null,
     ): Pair<Int, String> {
+        pendingVpnDns = profileDns?.toString()
         LaLuneVpnService.snapshotConfigId = selectedId
         LaLuneVpnService.snapshotProtocol = protocolOverride ?: runCatching {
             findConfig(selectedId)?.optString("protocol").orEmpty()
@@ -2251,6 +2279,7 @@ class Backend(private val context: Context) {
                 if (fromTile) luaRuntime?.onConnect()
                 return 200 to jsonOk("ok" to true, "status" to "connecting")
             }
+            pendingVpnDns = null
             LaLuneVpnService.snapshotConfigId = 0
             if (fromTile) {
                 LaLuneVpnService.snapshotProtocol = ""
@@ -2674,6 +2703,7 @@ class Backend(private val context: Context) {
     }
 
     fun onVpnPermissionDenied() {
+        pendingVpnDns = null
         addLog("[VPN] permission denied")
         vpnConnected = false
         vpnState = "error"
@@ -2684,8 +2714,14 @@ class Backend(private val context: Context) {
         )
     }
 
+    @Volatile private var pendingVpnDns: String? = null
+
     private fun startVpnService(): Boolean {
-        val i = Intent(context, LaLuneVpnService::class.java).apply { action = "START" }
+        val i = Intent(context, LaLuneVpnService::class.java).apply {
+            action = "START"
+            putExtra(LaLuneVpnService.EXTRA_PROFILE_DNS, pendingVpnDns)
+        }
+        pendingVpnDns = null
         addLog("[VPN] starting LaLuneVpnService")
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

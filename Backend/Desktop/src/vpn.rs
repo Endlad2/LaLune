@@ -149,6 +149,7 @@ pub struct VpnRuntime {
     pub active_config_id: Mutex<i64>,
     pub started_at: Arc<Mutex<Option<Instant>>>,
     pub tun_conf: Arc<Mutex<Option<TunConf>>>,
+    pub dns_relay: Mutex<Option<(crate::dns_stub::DnsStub, lalune_dns::Running)>>,
     pub bypass_routes: Arc<Mutex<Vec<String>>>,
     pub proxy_routes: Arc<Mutex<Vec<String>>>,
     pub physical_gateway: Arc<Mutex<String>>,
@@ -209,6 +210,7 @@ impl VpnRuntime {
             active_config_id: Mutex::new(0),
             started_at: Arc::new(Mutex::new(None)),
             tun_conf: Arc::new(Mutex::new(None)),
+            dns_relay: Mutex::new(None),
             bypass_routes: Arc::new(Mutex::new(Vec::new())),
             proxy_routes: Arc::new(Mutex::new(Vec::new())),
             physical_gateway: Arc::new(Mutex::new(String::new())),
@@ -381,6 +383,7 @@ impl VpnRuntime {
             let session = { self.handle.lock().take() };
             if let Some(session) = session { session.stop().await; }
         }
+        self.dns_relay.lock().take();
         *self.started_at.lock() = None;
         *self.tun_conf.lock() = None;
         self.set_phase("disconnected", "");
@@ -655,9 +658,8 @@ pub fn ensure_proxy_route(runtime: &VpnRuntime, target: IpAddr, events: &EventBu
 // ============================================================
 
 #[cfg(target_os = "windows")]
-pub fn setup_routes(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, mtu: u16, events: &EventBus) {
-    #[cfg(target_os = "windows")]
-    setup_routes_windows(runtime, tun_ip, tun_dns, mtu, events);
+pub fn setup_routes(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, mtu: u16, events: &EventBus) -> Result<()> {
+    setup_routes_windows(runtime, tun_ip, tun_dns, mtu, events)
 }
 
 #[cfg(target_os = "windows")]
@@ -667,7 +669,7 @@ pub fn cleanup_routes(runtime: &VpnRuntime, events: &EventBus) {
 }
 
 #[cfg(target_os = "windows")]
-fn setup_routes_windows(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, mtu: u16, events: &EventBus) {
+fn setup_routes_windows(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, mtu: u16, events: &EventBus) -> Result<()> {
     use std::process::Command;
 
     let gateway = get_physical_gateway();
@@ -692,18 +694,19 @@ fn setup_routes_windows(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, mtu: 
                "\"CSQTT\"", &format!("mtu={}", mtu), "store=active"])
         .output();
 
-    let mut dns_index = 1;
-    for dns in tun_dns.split(',') {
-        let dns = dns.trim();
-        if dns.is_empty() || dns_index > 2 { continue; }
-        let _ = Command::new("netsh")
-            .args(["interface", "ipv4", "add", "dnsservers",
-                   "name=\"CSQTT\"",
-                   &format!("address={}", dns),
-                   &format!("index={}", dns_index),
-                   "validate=no"])
-            .output();
-        dns_index += 1;
+    for (index, dns) in tun_dns.split(',').map(str::trim).filter(|s| !s.is_empty()).take(2).enumerate() {
+        let address: Ipv4Addr = dns.parse()?;
+        // Replace rather than append the primary DNS so a prior session
+        // cannot remain a secondary resolver behind a fixed encrypted mode.
+        let mut args = vec!["interface".to_owned(), "ipv4".into()];
+        args.extend([if index == 0 { "set" } else { "add" }.into(), "dnsservers".into(), "name=CSQTT".into()]);
+        if index == 0 { args.push("source=static".into()); }
+        args.push(format!("address={address}"));
+        if index != 0 { args.push(format!("index={}", index + 1)); }
+        args.push("validate=no".into());
+        if !Command::new("netsh").args(args).status()?.success() {
+            anyhow::bail!("Windows не применил выбранный DNS к интерфейсу CSQTT");
+        }
     }
 
     let _ = Command::new("netsh")
@@ -713,11 +716,16 @@ fn setup_routes_windows(runtime: &VpnRuntime, tun_ip: &str, tun_dns: &str, mtu: 
         .output();
 
     events.emit(Event::log("[TUN] Windows routes + DNS configured"));
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
 fn cleanup_routes_windows(runtime: &VpnRuntime, events: &EventBus) {
     use std::process::Command;
+
+    let _ = Command::new("netsh")
+        .args(["interface", "ipv4", "delete", "dnsservers", "name=CSQTT", "address=all"])
+        .output();
 
     let _ = Command::new("netsh")
         .args(["interface", "ipv4", "delete", "route",
@@ -870,7 +878,7 @@ fn start_tun_windows(
     *runtime.session_id.lock() = uuid::Uuid::new_v4().to_string();
 
     if full_tunnel {
-        setup_routes(&runtime, &tun_ip, &tun_dns, mtu, &events);
+        setup_routes(&runtime, &tun_ip, &tun_dns, mtu, &events)?;
     } else {
         configure_proxy_adapter_windows(&tun_ip, mtu, &events);
     }
@@ -1472,10 +1480,10 @@ pub fn parse_tots_worker_status(line: &str) -> Option<(u64, u64)> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn start_tots_routing(runtime: &VpnRuntime, events: &EventBus) -> Result<()> {
+pub fn start_tots_routing(runtime: &VpnRuntime, dns: &str, events: &EventBus) -> Result<()> {
     let routes = crate::linux_tun::Routes::install(
         TOTS_TUN_NAME,
-        DEFAULT_DNS,
+        dns,
         runtime.core_uid.load(Ordering::Acquire),
         true,
         &runtime.bypass_routes.lock().clone(),
@@ -1486,10 +1494,10 @@ pub fn start_tots_routing(runtime: &VpnRuntime, events: &EventBus) -> Result<()>
 }
 
 #[cfg(target_os = "macos")]
-pub fn start_tots_routing(runtime: &VpnRuntime, events: &EventBus) -> Result<()> {
+pub fn start_tots_routing(runtime: &VpnRuntime, dns: &str, events: &EventBus) -> Result<()> {
     let routes = crate::macos_tun::install_tots_routes(
         TOTS_TUN_NAME,
-        DEFAULT_DNS,
+        dns,
         runtime.core_pid.load(Ordering::Acquire),
         &runtime.core_peer.lock(),
         &runtime.bypass_routes.lock().clone(),
@@ -1594,6 +1602,21 @@ mod windows_lifecycle_tests {
 #[cfg(test)]
 mod tots_log_tests {
     use super::*;
+
+    #[test]
+    fn parses_colored_windows_tots_status() {
+        let line = concat!(
+            "ToTS status \x1b[3mtun_tx_mb\x1b[0m\x1b[2m=\x1b[0m1.5 ",
+            "tun_rx_mb=2.25 \x1b[3mworkers\x1b[0m\x1b[2m=\x1b[0m100 workers_target=100 ",
+            "workers_vk_workspace=80 workers_max=20",
+        );
+        let stats = parse_tots_status(line).unwrap();
+        assert_eq!((stats.workers, stats.workers_target), (100, 100));
+        assert_eq!((stats.workers_vk_workspace, stats.workers_max), (80, 20));
+        assert_eq!((stats.rx_bytes, stats.tx_bytes), (2_359_296, 1_572_864));
+        let ready = "ToTS worker pool ready \x1b[3mworkers\x1b[0m=100 workers_target=100";
+        assert_eq!(parse_tots_worker_status(ready), Some((100, 100)));
+    }
 
     #[test]
     fn parses_tots_status_counters_and_workers() {

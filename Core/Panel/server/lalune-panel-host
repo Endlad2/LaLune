@@ -1,0 +1,165 @@
+#!/usr/bin/python3 -I
+"""Root helper for explicitly enabled host actions. Accepts only fixed operations."""
+
+import base64
+import fcntl
+import ipaddress
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+from urllib.parse import quote
+
+ROOT = Path("/var/lib/lalune-panel")
+SCRIPTS = Path("/usr/local/libexec/lalune-panel")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+
+
+def run(*args, **options):
+    return subprocess.run(args, env=ENV, text=True, capture_output=True, check=True, **options).stdout
+
+
+def swap(size):
+    if size not in ("1", "2", "4", "8", "16"):
+        raise ValueError("Недопустимый объём подкачки")
+    if len(Path("/proc/swaps").read_text().splitlines()) > 1:
+        raise ValueError("Подкачка уже активна")
+    storage = ROOT / "system"
+    storage.mkdir(mode=0o700, exist_ok=True)
+    amount = int(size) * (1024 ** 3)
+    if shutil.disk_usage(storage).free < amount + 512 * 1024 ** 2:
+        raise ValueError("На диске недостаточно места для файла подкачки")
+    path = storage / "swapfile"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            os.posix_fallocate(fd, 0, amount)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        run("/usr/sbin/mkswap", str(path))
+        run("/usr/sbin/swapon", str(path))
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return {"ok": True, "gib": int(size)}
+
+
+def install(protocol, host):
+    if protocol not in ("rovs", "tots", "mrtt"):
+        raise ValueError("Автоустановка этого ядра недоступна")
+    host = str(ipaddress.IPv4Address(host))
+    variables = {
+        **ENV,
+        "ROVS_SSH_PORT": "22", "ROVS_PUBLIC_IP": host, "LALUNE_HOST": host,
+        "LALUNE_RECORD_MANAGEMENT": "1",
+        "LALUNE_PANEL_PASSWORD": secrets.token_urlsafe(24),
+        "LALUNE_TUNNEL_PASSWORD": secrets.token_urlsafe(24),
+    }
+    with (ROOT / "system" / "core-install.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("Другое ядро уже устанавливается") from error
+        result = subprocess.run(
+            ["/bin/bash", str(SCRIPTS / (protocol + "-server.sh"))],
+            env=variables, stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, timeout=840, check=False,
+        )
+    if result.returncode:
+        if protocol == "mrtt":
+            messages = (
+                "MRTT доступен для AMD64 и ARM64.",
+                "Для MRTT нужен доступный /dev/net/tun.",
+                "Для MRTT нужны пакеты iproute2 и iptables.",
+                "Интерфейс mrttraw0 уже занят другой установкой MRTT.",
+                "MRTT уже установлен отдельной службой. Сохраняем её и её конфигурацию.",
+                "У управляемого MRTT отсутствует файл учётных данных.",
+                "Не найден свободный порт для MRTT",
+                "MRTT не подтвердил запуск локального API.",
+            )
+            for message in messages:
+                if message in result.stderr.splitlines():
+                    raise ValueError(message)
+        raise ValueError("Установщик ядра завершился с ошибкой; проверь системный журнал")
+    info = {"ok": True, "protocol": protocol}
+    rovs_endpoint = None
+    for line in result.stdout.splitlines():
+        parts = line.split("|")
+        if len(parts) == 3 and parts[0] == "LALUNE_RESULT" and parts[2].isdigit():
+            info["panel"] = f"https://{host}:{int(parts[2])}"
+        elif len(parts) == 4 and parts[0] == "LALUNE_ROVS_ENDPOINT":
+            rovs_endpoint = parts[1:]
+        elif len(parts) == 3 and parts[0] == "LALUNE_CONNECT" and protocol == "mrtt":
+            info["address"] = f"{host}:{int(parts[1])}"
+            info["connection_password"] = base64.b64decode(parts[2]).decode().strip()
+        elif len(parts) == 4 and parts[0] == "LALUNE_PANEL":
+            info["login"], info["password"], path = [base64.b64decode(item).decode() for item in parts[1:]]
+            if path:
+                info["panel_path"] = "/" + path.lstrip("/")
+    if protocol == "rovs" and rovs_endpoint and info.get("password"):
+        unit, peer, web = rovs_endpoint
+        if unit in ("rovs", "rovs25"):
+            cert = Path("/etc") / unit / "web_cert.pem"
+            settings = {"url": f"https://{host}:{web}", "host": host, "port": peer, "token": info["password"]}
+            if cert.is_file():
+                issuer = run("/usr/bin/openssl", "x509", "-in", str(cert), "-noout", "-issuer", "-nameopt", "RFC2253").strip()
+                subject = run("/usr/bin/openssl", "x509", "-in", str(cert), "-noout", "-subject", "-nameopt", "RFC2253").strip()
+                if issuer.removeprefix("issuer=").strip() == subject.removeprefix("subject=").strip():
+                    settings.update(url=f"https://127.0.0.1:{web}", caPem=cert.read_text())
+            settings["url"] += quote(info.get("panel_path", ""), safe="/")
+            info["management"] = settings
+    elif protocol == "tots":
+        config = {}
+        for line in Path("/etc/tots/server.env").read_text().splitlines():
+            key, separator, value = line.strip().partition("=")
+            if separator and key in ("TOTS_API_LISTEN", "TOTS_ADMIN_TOKEN"):
+                config[key] = value.strip().strip("\"'")
+        bind, _, port = config.get("TOTS_API_LISTEN", "").rpartition(":")
+        if bind in ("127.0.0.1", "localhost", "0.0.0.0", "[::]", "[::1]") and port.isdigit() and config.get("TOTS_ADMIN_TOKEN"):
+            loopback = "[::1]" if bind in ("[::]", "[::1]") else "127.0.0.1"
+            info["management"] = {"url": f"http://{loopback}:{port}", "token": config["TOTS_ADMIN_TOKEN"]}
+    elif protocol == "mrtt":
+        state = Path("/var/lib/lalune-mrtt")
+        _, admin = (state / "ports").read_text().split()
+        info["management"] = {
+            "url": f"https://127.0.0.1:{admin}",
+            "token": (state / "admin.token").read_text().strip(),
+            "caPem": (state / "admin.crt").read_text(),
+        }
+    return info
+
+
+def logs():
+    output = run(
+        "/usr/bin/journalctl", "--no-pager", "-n", "500", "-o", "short-iso",
+        "-u", "lalune-panel.service", "-u", "rovs.service",
+        "-u", "rovs25.service", "-u", "tots-server.service", "-u", "lalune-mrtt.service", timeout=6,
+    )
+    blocked = ("LALUNE_PANEL|", "ROVS_WEB_PASS", "Authorization:", "PANEL_TOKEN")
+    return {"text": "\n".join(line for line in output.splitlines() if not any(key in line for key in blocked))}
+
+
+def main(arguments):
+    match arguments:
+        case ["logs"]:
+            return logs()
+        case ["swap", size]:
+            return swap(size)
+        case ["install", protocol, host]:
+            return install(protocol, host)
+        case _:
+            raise ValueError("Неизвестная операция")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        print(json.dumps(main(sys.argv[1:]), ensure_ascii=False))
+    except ValueError as error:
+        sys.exit(str(error))
+    except (OSError, subprocess.SubprocessError):
+        sys.exit("Операция VPS завершилась ошибкой")

@@ -194,8 +194,8 @@ class _SshCredentialsDialogState extends State<_SshCredentialsDialog> {
             const SizedBox(height: 10),
             Text(
               'Поддерживаются OpenWRT и KeeneticOS (через Entware). '
-              'Порт по умолчанию 22 (для Keenetic может быть 222). '
-              'Для KN-3012 Speedster включите OPKG во внутренней памяти.',
+              'OpenWrt: обычно root на порту 22. Keenetic: SSH Entware, обычно root на порту 222. '
+              'Поддержка OPKG в KeeneticOS сама по себе не устанавливает Entware.',
               style: TextStyle(
                 fontSize: 11.5,
                 height: 1.45,

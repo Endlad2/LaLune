@@ -33,22 +33,11 @@ class GlassCard extends StatelessWidget {
     // under every moving card. Tint the surface instead on Android.
     final lightweight =
         !kIsWeb && Theme.of(context).platform == TargetPlatform.android;
-    final topAlpha = ((lightweight ? 0.76 : 0.38) + opacity * 0.45)
-        .clamp(0.0, lightweight ? 0.92 : 0.65);
-    final bottomAlpha = ((lightweight ? 0.65 : 0.28) + opacity * 0.35)
-        .clamp(0.0, lightweight ? 0.86 : 0.58);
-
-    final decoration = BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          palette.surface.withOpacity(topAlpha),
-          palette.background.withOpacity(bottomAlpha),
-        ],
-      ),
-      borderRadius: borderRadius,
-      border: Border.all(color: Colors.white.withOpacity(0.15), width: 1),
+    final decoration = glassSurfaceDecoration(
+      palette: palette,
+      radius: borderRadius,
+      depth: opacity,
+      isNavigation: false,
     );
 
     Widget content = Padding(padding: padding, child: child);

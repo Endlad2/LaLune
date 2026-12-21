@@ -7,9 +7,10 @@ import 'navbar.dart';
 
 /// The page viewport and backdrop stay out of tab indicator rebuilds.
 class TabPager extends StatefulWidget {
-  const TabPager({super.key, required this.pages});
+  const TabPager({super.key, required this.pages, this.onPageChanged});
 
   final List<Widget> pages;
+  final ValueChanged<int>? onPageChanged;
 
   @override
   State<TabPager> createState() => _TabPagerState();
@@ -59,9 +60,21 @@ class _TabPagerState extends State<TabPager> {
             child: PageView(
               controller: _pageController,
               physics: const PageScrollPhysics(parent: ClampingScrollPhysics()),
-              onPageChanged: (index) => _selected.value = index,
+              onPageChanged: (index) {
+                _selected.value = index;
+                widget.onPageChanged?.call(index);
+              },
               children: [
-                for (final page in widget.pages) _RetainedPage(child: page),
+                for (final (i, page) in widget.pages.indexed)
+                  ValueListenableBuilder<int>(
+                    valueListenable: _selected,
+                    child: _RetainedPage(child: page),
+                    builder:
+                        (_, index, child) => TickerMode(
+                          enabled: i != 0 || index == 0,
+                          child: child!,
+                        ),
+                  ),
               ],
             ),
           ),
