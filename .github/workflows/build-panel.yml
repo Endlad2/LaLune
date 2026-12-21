@@ -47,11 +47,18 @@ jobs:
           set -euo pipefail
           export PANEL_TOKEN="$(openssl rand -hex 32)"
           cid=$(docker run --detach --publish 127.0.0.1::8080 --env PANEL_TOKEN ghcr.io/endlad2/lalune-panel:main)
-          trap 'docker rm --force --volumes "$cid" >/dev/null' EXIT
+          cleanup() {
+            if [ "$?" -ne 0 ]; then docker logs "$cid" >&2 || true; fi
+            docker rm --force --volumes "$cid" >/dev/null
+          }
+          trap cleanup EXIT
           url="http://$(docker port "$cid" 8080/tcp)"
-          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 3 "$url/health" |
-            python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status": "ok"}'
-          curl -fsS "$url/" | grep -q 'flutter_bootstrap.js'
+          health="$RUNNER_TEMP/lalune-panel-health.json"
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 --max-time 3 \
+            -o "$health" "$url/health"
+          python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status": "ok"}' < "$health"
+          curl -fsS "$url/" -o "$RUNNER_TEMP/lalune-panel-index.html"
+          grep -q 'flutter_bootstrap.js' "$RUNNER_TEMP/lalune-panel-index.html"
           curl -fsS "$url/main.dart.js" -o "$RUNNER_TEMP/lalune-main.dart.js"
           test "$(wc -c < "$RUNNER_TEMP/lalune-main.dart.js")" -gt 65536
           curl -fsS -H "Authorization: Bearer $PANEL_TOKEN" -H 'Content-Type: application/json' \
