@@ -7,12 +7,10 @@
 // Runner.xcodeproj от flutter create), но НЕ экспортируются в
 // Flutter.framework, который создаётся `flutter build ios-framework`.
 //
-// Приложение поднимает Backend (HTTP API) на 127.0.0.1:1062 и следит за
-// его жизнью каждые 3 секунды.
+// Приложение поднимает Backend (HTTP API) на 127.0.0.1:1062.
 
 import Flutter
 import UIKit
-import BackgroundTasks
 import UserNotifications
 import WebKit
 
@@ -20,7 +18,7 @@ import WebKit
 @objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate {
 
     private var backend: Backend?
-    private var watchdogTimer: Timer?
+    private weak var channelsController: FlutterViewController?
     private var sessionExport: (directory: URL, result: FlutterResult)?
 
     private var soarChannel: FlutterMethodChannel?
@@ -51,11 +49,13 @@ import WebKit
         return super.application(app, open: url, options: options)
     }
 
-    /// Called by SceneDelegate once the real Flutter window exists.
+    /// Installs channels on the actual Flutter controller, once per engine view.
     func attach(window: UIWindow) {
         self.window = window
         backend?.attach(window: window)
-        guard let controller = window.rootViewController as? FlutterViewController else { return }
+        guard let controller = window.rootViewController as? FlutterViewController,
+              channelsController !== controller else { return }
+        channelsController = controller
         soarChannel?.setMethodCallHandler(nil)
         let soar = FlutterMethodChannel(name: "lalune/soar", binaryMessenger: controller.binaryMessenger)
         soarChannel = soar
@@ -200,37 +200,35 @@ import WebKit
         finishSessionExport(saved: false)
     }
 
-    private let API_URL = URL(string: "http://127.0.0.1:1062/ping")!
-    private let BG_TASK_ID = "com.lalune.lalune.refresh"
-
     override func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        registerBackgroundTask()
-        scheduleBackgroundRefresh()
-        requestNotificationPermission()
-
-        // При сборке через flutter build ios-framework плагины не регистрируются
-        // автоматически нашим кастомным AppDelegate. Без этого shared_preferences
-        // и другие Flutter-плагины дают MissingPluginException.
         GeneratedPluginRegistrant.register(with: self)
-
-        // Стартуем Backend (HTTP API).
-        let b = Backend.shared
-        b.attach(window: self.window)
-        b.run()
-        self.backend = b
-        NSLog("[LaLune] Backend.run() called")
-
-        startApiWatchdog()
-
-        return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+        let backend = Backend.shared
+        self.backend = backend
+        backend.run()
+        requestNotificationPermission()
+        if let url = launchOptions?[.url] as? URL { _ = offerConfigLink(url) }
+        // Main.storyboard provides the window; SceneDelegate is not used by
+        // this build. Install before Dart starts requesting native channels.
+        if let window { attach(window: window) }
+        let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+        if let window { attach(window: window) }
+        return launched
     }
 
-    // ============================================================
-    //  Уведомления
-    // ============================================================
+    override func applicationDidBecomeActive(_ application: UIApplication) {
+        if let window { attach(window: window) }
+        backend?.recoverHttpListener()
+        backend?.setForeground(true)
+        super.applicationDidBecomeActive(application)
+    }
+
+    override func applicationDidEnterBackground(_ application: UIApplication) {
+        backend?.setForeground(false)
+        super.applicationDidEnterBackground(application)
+    }
 
     private func requestNotificationPermission() {
         UNUserNotificationCenter.current().requestAuthorization(
@@ -244,89 +242,7 @@ import WebKit
         }
     }
 
-    // ============================================================
-    //  Watchdog
-    // ============================================================
 
-    private func startApiWatchdog() {
-        watchdogTimer?.invalidate()
-        watchdogTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) {
-            [weak self] _ in
-            self?.checkApi()
-        }
-    }
-
-    private func checkApi() {
-        var req = URLRequest(url: API_URL)
-        req.timeoutInterval = 1.5
-        req.httpMethod = "GET"
-        URLSession.shared.dataTask(with: req) { [weak self] _, resp, _ in
-            guard let self = self else { return }
-            let ok = (resp as? HTTPURLResponse).map {
-                (200..<300).contains($0.statusCode)
-            } ?? false
-            if !ok {
-                NSLog("[LaLune] API not responding — restarting backend")
-                DispatchQueue.main.async { self.restartBackend() }
-            }
-        }.resume()
-    }
-
-    private func restartBackend() {
-        backend?.stop()
-        let b = Backend.shared
-        b.attach(window: self.window)
-        b.run()
-        backend = b
-        NSLog("[LaLune] Backend restarted")
-    }
-
-    // ============================================================
-    //  Background task
-    // ============================================================
-
-    private func registerBackgroundTask() {
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: BG_TASK_ID,
-            using: nil
-        ) { task in
-            self.handleBackgroundRefresh(task: task as! BGAppRefreshTask)
-        }
-    }
-
-    private func scheduleBackgroundRefresh() {
-        let request = BGAppRefreshTaskRequest(identifier: BG_TASK_ID)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        do {
-            try BGTaskScheduler.shared.submit(request)
-        } catch {
-            NSLog("[LaLune] BGTask submit failed: \(error.localizedDescription)")
-        }
-    }
-
-    private func handleBackgroundRefresh(task: BGAppRefreshTask) {
-        scheduleBackgroundRefresh()
-
-        task.expirationHandler = {
-            self.watchdogTimer?.invalidate()
-        }
-
-        var req = URLRequest(url: API_URL)
-        req.timeoutInterval = 1.5
-        URLSession.shared.dataTask(with: req) { [weak self] _, resp, _ in
-            guard let self = self else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            let ok = (resp as? HTTPURLResponse).map {
-                (200..<300).contains($0.statusCode)
-            } ?? false
-            if !ok {
-                DispatchQueue.main.async { self.restartBackend() }
-            }
-            task.setTaskCompleted(success: true)
-        }.resume()
-    }
 }
 
 /// Окно входа в ВБ Чат.

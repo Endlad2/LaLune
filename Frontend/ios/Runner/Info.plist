@@ -17,35 +17,15 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1.6</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
-	<string>1001006</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 
-	<!-- Background modes: fetch/processing для watchdog, audio — чтобы ядро
-	     и локальный SOCKS5 жили в фоне (системный туннель поднимает incy). -->
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>fetch</string>
-		<string>network-authentication</string>
-		<string>processing</string>
-		<string>audio</string>
-	</array>
-
-	<!-- BGTaskScheduler identifier (должен совпадать с AppDelegate). -->
-	<key>BGTaskSchedulerPermittedIdentifiers</key>
-	<array>
-		<string>com.lalune.lalune.refresh</string>
-	</array>
-
 	<!-- Разрешения на сеть, локальный сервер, ATS -->
-	<!-- «Режим звонка» открывает вход аудиосессии, чтобы iOS не усыпляла
-	     процесс. Запись не сохраняется и никуда не отправляется. -->
-	<key>NSMicrophoneUsageDescription</key>
-	<string>LaLune использует микрофон только для того, чтобы iOS не приостанавливала VPN в фоне (режим звонка). Запись не сохраняется и не передаётся.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>LaLune использует локальный API для связи UI с VPN-ядром.</string>
 	<key>NSAppTransportSecurity</key>
@@ -85,11 +65,9 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 
-	<!-- Схемы, которые мы проверяем через canOpenURL: incy принимает наш
-	     SOCKS5-конфиг, vk — возврат после OAuth. -->
+	<!-- Схемы для внешних приложений. -->
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
-		<string>incy</string>
 		<string>vk</string>
 		<string>tg</string>
 	</array>

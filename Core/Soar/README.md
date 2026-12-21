@@ -23,8 +23,8 @@ or fall back to a direct request. HTTPS certificates are verified normally.
 - Desktop: run the existing LaLune backend with the privileges needed for its
   platform TUN. Windows TUN also needs the app's Wintun driver.
 - On Android the app creates a VpnService TUN and passes TCP to the local SOCKS
-  listener. iOS reuses the Incy handoff; vpn mode requires IPv4 resolvers, while
-  SOCKS subscription imports do not need Incy.
+  listener. On iOS the packet bridge runs inside the native VPN extension
+  and requires IPv4 resolvers; the separate subscription importer uses SOCKS only.
 - OpenWrt on targets without native 64-bit atomics (including ramips) cannot
   start the tun2proxy bridge. The packaged Soar helper can still run SOCKS5 only.
 - Soar is TCP-only; UDP traffic (including QUIC) is not transported.

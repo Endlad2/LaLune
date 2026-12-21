@@ -357,3 +357,6 @@ mod tests {
         assert!(address.is_err());
     }
 }
+
+#[cfg(target_os = "ios")]
+mod ios_tun;

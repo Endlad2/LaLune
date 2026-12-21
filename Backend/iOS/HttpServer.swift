@@ -22,6 +22,8 @@ final class HttpServer {
     private let onSseClose: SseCloseHandler
 
     private var listener: NWListener?
+    private var listenerFailed = true
+    private var listenerGeneration: UInt64 = 0
     private let queue = DispatchQueue(label: "lalune.http", attributes: .concurrent)
 
     init(host: String, port: UInt16,
@@ -35,7 +37,10 @@ final class HttpServer {
         self.onSseClose = onSseClose
     }
 
+    // Listener lifecycle is owned by the main queue.
     func start() {
+        listenerGeneration &+= 1
+        let generation = listenerGeneration
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
@@ -45,23 +50,36 @@ final class HttpServer {
             listener.newConnectionHandler = { [weak self] conn in
                 self?.handle(conn)
             }
-            listener.stateUpdateHandler = { state in
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
                 switch state {
                 case .ready:
                     print("[HTTP] listening on \(self.host):\(self.port)")
                 case .failed(let e):
                     print("[HTTP] failed: \(e)")
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.listenerGeneration == generation else { return }
+                        self.listenerFailed = true
+                    }
                 default: break
                 }
             }
-            listener.start(queue: queue)
             self.listener = listener
+            listenerFailed = false
+            listener.start(queue: queue)
         } catch {
             print("[HTTP] start error: \(error)")
         }
     }
 
+    func recoverIfNeeded() {
+        guard listenerFailed else { return }
+        stop()
+        start()
+    }
+
     func stop() {
+        listenerGeneration &+= 1
         listener?.cancel()
         listener = nil
     }
@@ -70,6 +88,9 @@ final class HttpServer {
         conn.start(queue: queue)
         readRequest(conn)
     }
+
+    private static let maxHeaderSize = 32 * 1024
+    private static let maxBodySize = 16 * 1024 * 1024
 
     private func readRequest(_ conn: NWConnection, buffer: Data = Data()) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
@@ -81,7 +102,12 @@ final class HttpServer {
             if let headerEnd = self.findHeaderEnd(buf) {
                 let headerData = buf[..<headerEnd.lowerBound]
                 let headerStr = String(data: headerData, encoding: .utf8) ?? ""
-                let contentLength = self.parseContentLength(headerStr)
+                guard headerEnd.lowerBound <= Self.maxHeaderSize,
+                      let contentLength = self.parseContentLength(headerStr),
+                      (0...Self.maxBodySize).contains(contentLength) else {
+                    self.sendResponse(conn, code: 400, body: "{}", contentType: "application/json")
+                    return
+                }
                 let bodyStart = headerEnd.upperBound
 
                 if buf.count - bodyStart >= contentLength {
@@ -90,6 +116,9 @@ final class HttpServer {
                     self.processRequest(headerStr, bodyStr, conn)
                     return
                 }
+            } else if buf.count > Self.maxHeaderSize {
+                self.sendResponse(conn, code: 400, body: "{}", contentType: "application/json")
+                return
             }
 
             if error != nil || isComplete {
@@ -105,12 +134,12 @@ final class HttpServer {
         return data.range(of: pattern)
     }
 
-    private func parseContentLength(_ headers: String) -> Int {
+    private func parseContentLength(_ headers: String) -> Int? {
         for line in headers.split(separator: "\r\n") {
             let l = line.lowercased()
             if l.hasPrefix("content-length:") {
                 let v = l.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                return Int(v) ?? 0
+                return Int(v)
             }
         }
         return 0
@@ -131,10 +160,7 @@ final class HttpServer {
         }
 
         let (code, bodyStr) = handler(method, path, body)
-        let contentType = path == "/vpn/incy-subscription"
-            ? "text/plain; charset=utf-8"
-            : "application/json; charset=utf-8"
-        sendResponse(conn, code: code, body: bodyStr, contentType: contentType)
+        sendResponse(conn, code: code, body: bodyStr, contentType: "application/json; charset=utf-8")
     }
 
     private func sendResponse(_ conn: NWConnection, code: Int, body: String, contentType: String) {

@@ -1,87 +1,36 @@
-# iOS Backend (Swift) — SOCKS5 + incy
+# LaLune iOS: native packet tunnel
 
-`Backend.swift` — точка входа. HTTP-сервер на `127.0.0.1:1062`, ядро CSQTT в
-процессе приложения, userspace-стек (TCP/UDP/DNS) и локальный SOCKS5.
+Flutter uses the local HTTP control API in the app. The app creates and starts
+its own `NETunnelProviderManager`. The app and its embedded
+`LaLuneTunnel.appex` are separate processes: iOS keeps the packet tunnel
+independent from the Flutter UI when the screen locks. No companion app,
+microphone permission, or background audio is used. A system or network
+failure can still stop the tunnel; a lock/unlock device test is required.
 
-## Как это работает
+The provider handles CSQTT, CSQTTR and RoVS by linking the same native cores and
+sharing raw IPv4 packets with their loopback bridge. Soar uses its local SOCKS
+listener and a TUN adapter inside the extension. Soar subscription *import* uses
+a separate temporary listener in the app and does not change the active VPN.
 
-У проекта нет Apple Developer, поэтому NetworkExtension (системный туннель)
-недоступен. Схема такая:
+The control app keeps only the extension identity in system VPN preferences;
+credentials are passed to the provider when Start is requested. Consequently
+a process restart initiated by iOS with no start request does not automatically
+restore the relay credentials. Open LaLune and connect again in that case.
 
-1. `TunnelSession` запускает ядро CSQTT/CSQTTR **внутри приложения**; ядро
-   отдаёт сырые IPv4-пакеты по UDP на `127.0.0.1:52230`.
-2. `PacketPump` читает эти пакеты, `TcpStack` и `UdpNat` реализуют userspace
-   TCP/UDP поверх них, `TunnelResolver` делает DNS через туннель.
-3. `TunnelSocks5Server` поднимает локальный SOCKS5 на `127.0.0.1:1180`.
-4. `IncyConfig` отправляет INCY профиль маршрутизации в каноническом формате
-   `incy://routing/onadd/{base64}` (payload предварительно проверяется локально),
-   а затем `incy://connect`. SOCKS5 слушает постоянный `127.0.0.1:1180`, чтобы
-   уже сохранённый в INCY сервер LaLune не терял порт. Адрес ядра, локальные сети
-   и служебные домены идут напрямую; остальной трафик проходит через SOCKS5.
-   Для первого использования сервер LaLune должен быть один раз добавлен в INCY.
-5. `CallKeepAlive` включает локальный «режим звонка»: аудиосессия
-   `.playAndRecord` + `.voiceChat`, вход открыт (микрофон) и сразу
-   выбрасывается, а в выход играет локально сгенерированный почти беззвучный
-   сигнал «собеседника» (громкость 0). Именно активный звонок не даёт iOS
-   приостановить приложение через ~30 секунд после ухода в фон. Если микрофон
-   запрещён, режим откатывается в `.playback` (фоновое аудио).
+Routing for CSQTT/CSQTTR/RoVS supports IPv4/CIDR inclusion and exclusion,
+with local/transport bypasses. The raw extension cannot safely support
+arbitrary domain rules. Soar uses virtual DNS and rejects custom split
+routing rather than silently ignoring any rule. IPv6 is captured and not
+forwarded by these IPv4-only bridges.
 
-Требуется установленный incy и хотя бы один ручной запуск incy, иначе оно не
-примет конфиг.
+## Device verification
 
-## Файлы
-
-| Файл | Назначение |
-|---|---|
-| `Backend.swift` | HTTP-сервер + все роуты |
-| `TunnelSession.swift` | Жизненный цикл: ядро, мост, SOCKS5, incy, измерения |
-| `TunnelTypes.swift` | Общие типы и протоколы стека |
-| `PacketCodec.swift` | Разбор/сборка IPv4, TCP, UDP |
-| `TcpStack.swift` | Userspace TCP-клиент |
-| `UdpNat.swift` | UDP-флоу поверх туннеля |
-| `DnsMessage.swift` / `TunnelResolver.swift` | DNS через туннель |
-| `PacketPump.swift` | UDP-мост к ядру (`127.0.0.1:52230`) |
-| `TunnelSocks5Server.swift` | Локальный SOCKS5 для incy |
-| `Ipv4Routing.swift` | Правила «напрямую vs через туннель» |
-| `IncyConfig.swift` | Deeplink-схема incy |
-| `CallKeepAlive.swift` | Локальный «режим звонка» (тихий сгенерированный звук) |
-| `LaLuneCoreBridge.h` | C API ядра (`csqtt_run`, `csqttr_run_extended`, ...) |
-| `HttpServer.swift` | HTTP-сервер на Network.framework |
-| `SceneDelegate.swift` | Окно + FlutterViewController, запуск Backend |
-| `AppDelegate.swift` | Уведомления и background task |
-| `CoreManager.swift` | Скачивание ядра и разбор логов |
-| `VkWebViewController.swift` | WKWebView для OAuth ВК |
-
-## Entitlements
-
-Только App Group (общий каталог для настроек/логов):
-
-```
-<key>com.apple.security.application-groups</key>
-<array><string>group.com.lalune</string></array>
-```
-
-Network Extension entitlement больше не нужен.
-
-## Background modes
-
-`fetch`, `processing`, `network-authentication` и `audio` (Info.plist).
-
-## Ограничения
-
-- Системный VPN поднимает только incy; если incy не установлен, LaLune
-  покажет подсказку и предложит импортировать SOCKS5 вручную.
-- Импорт подписки доступен на устройстве по адресу
-  `http://127.0.0.1:1062/vpn/incy-subscription` только пока LaLune подключена.
-- Ядро iOS понимает только незашифрованные `csqtt://connect?...` ссылки.
-- Замер задержки идёт TCP-рукопожатием до `1.1.1.1:443` через туннель.
-
-### Soar
-
-`soar://` profiles use an embedded local TCP SOCKS5 listener. As for the
-existing iOS profiles, Incy provides the system-wide tunnel; LaLune does not
-include a NetworkExtension target. Soar's IPv4 DNS resolvers are included in
-Incy's direct IP rules to avoid feeding the transport back through itself.
-Profiles with IPv6 DNS resolvers cannot start this system tunnel; subscription
-import may still use them through its separate temporary SOCKS5 listener.
-Arbitrary UDP is not carried through Soar.
+1. Use a correctly signed build. Confirm a fresh install launches, grants VPN
+   configuration permission and shows the iOS VPN status after connecting.
+2. Check traffic through the selected endpoint. Test both IPv4/CIDR modes
+   against controlled endpoints and verify DNS/IPv6 behavior.
+3. Lock the iPhone for several minutes. Verify new traffic after wake, then
+   repeat when switching between Wi-Fi and cellular. Log any system extension
+   termination separately from an app crash.
+4. Test disconnect/reconnect, re-open LaLune without restarting the active
+   provider, and try a deliberately invalid profile to verify clean failure.

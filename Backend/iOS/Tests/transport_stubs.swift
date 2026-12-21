@@ -4,7 +4,7 @@
 // UdpNat.swift и DnsMessage.swift (их пишет другой агент, мы их не трогаем).
 //
 // Нужны только для того, чтобы Foundation-only файлы (TunnelTypes.swift,
-// PacketCodec.swift, Ipv4Routing.swift, IncyConfig.swift) собрались и
+// PacketCodec.swift, Ipv4Routing.swift) собрались и
 // протестировались вне Xcode. В продуктовую сборку этот файл не входит.
 
 import Foundation

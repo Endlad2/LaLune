@@ -4,7 +4,7 @@
 # Автономная сборка и запуск тестов чистых частей iOS-транспорта на Linux.
 #
 # Собираются только Foundation-only файлы: TunnelTypes.swift, PacketCodec.swift,
-# Ipv4Routing.swift, IncyConfig.swift, TunnelResolver.swift + тестовые
+# Ipv4Routing.swift, TunnelResolver.swift + тестовые
 # transport_stubs.swift, transport_resolver_tests.swift и transport_main.swift.
 # Network.framework / AVFoundation сюда не тянутся.
 #
@@ -40,7 +40,6 @@ SOURCES=(
   "${IOS_DIR}/TunnelTypes.swift"
   "${IOS_DIR}/PacketCodec.swift"
   "${IOS_DIR}/Ipv4Routing.swift"
-  "${IOS_DIR}/IncyConfig.swift"
   "${IOS_DIR}/TunnelResolver.swift"
   "${SCRIPT_DIR}/transport_stubs.swift"
   "${SCRIPT_DIR}/transport_resolver_tests.swift"

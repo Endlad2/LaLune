@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: Apache-2.0
+import Foundation
+import Darwin
+import NetworkExtension
+
+final class PacketTunnelProvider: NEPacketTunnelProvider {
+    fileprivate enum Failure: LocalizedError {
+        case configuration, unsupported, busy, timeout, bridge, core(Int32)
+        var errorDescription: String? {
+            switch self {
+            case .configuration: return "Invalid tunnel configuration."
+            case .unsupported: return "This protocol or routing mode is not supported by the native iOS tunnel."
+            case .busy: return "The previous tunnel is still stopping."
+            case .timeout: return "The core did not provide tunnel network settings in time."
+            case .bridge: return "The packet bridge stopped."
+            case .core(let code): return "The native tunnel core stopped (code \(code))."
+            }
+        }
+    }
+
+    private let queue = DispatchQueue(label: "com.lalune.packet-tunnel.state")
+    private let coreQueue = DispatchQueue(label: "com.lalune.packet-tunnel.core", qos: .userInitiated)
+    private let stopQueue = DispatchQueue(label: "com.lalune.packet-tunnel.stop", qos: .userInitiated)
+    private var core: NativeCore?
+    private var stopRequested = false
+    private var stopInFlight = false
+    private var hasCoreExited = false
+    private var runID: UUID?
+    private var bridge: PacketPump?
+    private var soarBridge: SoarPacketBridge?
+    private var pendingStart: ((Error?) -> Void)?
+    private var isConnected = false
+    private var startDeadline: DispatchWorkItem?
+    private var configID: Int64 = 0
+    private var protocolName = ""
+    private var tunnelIP = ""
+    private var rxBytes: UInt64 = 0
+    private var txBytes: UInt64 = 0
+    private static let port: UInt16 = 52230
+
+    // There is one retained core per extension process; the existing C callback
+    // ABI does not carry context. Hold the lock only while copying the target.
+    private static let callbackLock = NSLock()
+    private static weak var callbackOwner: PacketTunnelProvider?
+
+    private static func setCallbackOwner(_ owner: PacketTunnelProvider?) {
+        callbackLock.lock()
+        callbackOwner = owner
+        callbackLock.unlock()
+    }
+
+    private static let coreLog: csqtt_log_callback = { pointer in
+        guard let pointer else { return }
+        PacketTunnelProvider.callbackLock.lock()
+        let owner = PacketTunnelProvider.callbackOwner
+        PacketTunnelProvider.callbackLock.unlock()
+        guard let owner else { return }
+        // Log text may contain secrets. Only retain a validated TUNCONF record.
+        let line = String(cString: pointer)
+        guard line.contains("TUNCONF:") || line.localizedCaseInsensitiveContains("Tunnel IP:") else { return }
+        owner.queue.async { owner.receiveConfig(line) }
+    }
+
+    override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+        queue.async {
+            guard self.runID == nil else { completionHandler(Failure.busy); return }
+            // Never place connection credentials in protocolConfiguration/providerConfiguration.
+            guard let request = options?["request"] as? Data, request.count <= 256 * 1024,
+                  let object = (try? JSONSerialization.jsonObject(with: request)) as? [String: Any],
+                  let config = object["config"] as? [String: Any],
+                  let settings = object["settings"] as? [String: Any] else {
+                completionHandler(Failure.configuration)
+                return
+            }
+            let kind = (config["protocol"] as? String) ?? (settings["protocol"] as? String) ?? ""
+            if kind.caseInsensitiveCompare("Soar") == .orderedSame {
+                self.startSoar(config, settings, object, completionHandler)
+                return
+            }
+            do {
+                let core = try NativeCore(config: config, settings: settings)
+                let id = UUID()
+                self.core = core
+                self.stopRequested = false
+                self.stopInFlight = false
+                self.hasCoreExited = false
+                self.runID = id
+                self.configID = (object["configId"] as? NSNumber)?.int64Value ?? 0
+                self.protocolName = core.name
+                self.pendingStart = completionHandler
+                self.tunnelIP = ""
+                self.rxBytes = 0
+                self.txBytes = 0
+                Self.setCallbackOwner(self)
+                core.install(Self.coreLog)
+
+                let deadline = DispatchWorkItem { [weak self] in
+                    guard let self, self.runID == id, self.pendingStart != nil else { return }
+                    self.fail(Failure.timeout, id)
+                }
+                self.startDeadline = deadline
+                self.queue.asyncAfter(deadline: .now() + .seconds(45), execute: deadline)
+                self.coreQueue.async {
+                    let result = core.run(listen: "127.0.0.1:\(Self.port)")
+                    self.queue.async { self.coreExited(result, id) }
+                }
+            } catch {
+                completionHandler(error)
+            }
+        }
+    }
+
+    private func receiveConfig(_ line: String) {
+        guard pendingStart != nil, bridge == nil, let id = runID, let core else { return }
+        let pattern = #"(?i)(?:TUNCONF:([0-9.]+):([0-9.,]+)|Tunnel IP:\s*([0-9.]+)(?:/[0-9]+)?\s*\|\s*DNS:\s*([0-9.,]+))"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(in: line, range: NSRange(line.startIndex..., in: line))
+        else { return }
+        func value(_ index: Int) -> String? { Range(match.range(at: index), in: line).map { String(line[$0]) } }
+        guard let ip = value(1) ?? value(3), Ipv4Routing.parseIPv4Literal(ip) != nil else { return }
+        let dns = (value(2) ?? value(4) ?? "").split(separator: ",").map(String.init)
+            .filter { Ipv4Routing.parseIPv4Literal($0) != nil }
+        let resolvers = dns.isEmpty ? ["1.1.1.1", "8.8.8.8"] : Array(dns.prefix(4))
+        tunnelIP = ip
+
+        let bridge = PacketPump(host: "127.0.0.1", port: Self.port)
+        self.bridge = bridge
+        bridge.onDatagram = { [weak self] packet in
+            self?.queue.async { [weak self] in
+                guard let self, self.runID == id, self.isConnected, Self.validIPv4(packet) else { return }
+                if self.packetFlow.writePackets([Data(packet)], withProtocols: [NSNumber(value: AF_INET)]) {
+                    self.rxBytes &+= UInt64(packet.count)
+                }
+            }
+        }
+        bridge.onStateChange = { [weak self] ready, message in
+            guard !ready, message != nil else { return }
+            self?.queue.async { [weak self] in self?.fail(Failure.bridge, id) }
+        }
+        guard bridge.start() else { fail(Failure.bridge, id); return }
+
+        applyNetwork(id: id, ip: ip, resolvers: resolvers, routing: core.routing,
+                     additionalRoutes: [], mtu: core.name == "RoVS" ? 1040 : 1280)
+    }
+
+    private func startSoar(_ profile: [String: Any], _ settings: [String: Any], _ request: [String: Any],
+                           _ completion: @escaping (Error?) -> Void) {
+        guard let config = profile["soarConfig"] as? [String: Any] else {
+            completion(Failure.configuration)
+            return
+        }
+        let resolverIPs: [String]
+        do { resolverIPs = try SoarPacketBridge.ipv4Resolvers(for: config) }
+        catch { completion(error); return }
+        // 198.18/15 is used by tun2proxy virtual DNS and synthetic answers.
+        // An upstream resolver in that range cannot be reached unambiguously.
+        guard resolverIPs.allSatisfy({ address in
+            guard let ip = Ipv4Routing.parseIPv4Literal(address) else { return false }
+            return ip & 0xFFFE0000 != 0xC6120000
+        }) else { completion(Failure.configuration); return }
+        let routing = Ipv4Routing.profile(settings: settings, requiredIPs: resolverIPs.map { "\($0)/32" },
+                                          includeServices: false)
+        // A virtual DNS address represents a hostname, not its real IP.
+        // With custom IP routes Soar cannot classify that traffic correctly.
+        guard (settings["ipRoutingIps"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !routing.whitelist else {
+            completion(Failure.unsupported)
+            return
+        }
+        guard NativeCore.supports(routing) else { completion(Failure.unsupported); return }
+        let id = UUID()
+        let ip = "10.66.67.12"
+        let mtu: UInt16 = 1280
+        do {
+            let bridge = try SoarPacketBridge(config: config, mtu: mtu, queue: queue, onPacket: { [weak self] packet in
+                guard let self, self.runID == id, self.isConnected, Self.validIPv4([UInt8](packet)) else { return }
+                if self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: AF_INET)]) {
+                    self.rxBytes &+= UInt64(packet.count)
+                }
+            }, onFailure: { [weak self] in self?.fail(Failure.bridge, id) })
+            self.soarBridge = bridge
+            self.runID = id
+            self.configID = (request["configId"] as? NSNumber)?.int64Value ?? 0
+            self.protocolName = "Soar"
+            self.tunnelIP = ip
+            self.rxBytes = 0
+            self.txBytes = 0
+            self.pendingStart = completion
+            let deadline = DispatchWorkItem { [weak self] in self?.fail(Failure.timeout, id) }
+            self.startDeadline = deadline
+            queue.asyncAfter(deadline: .now() + .seconds(45), execute: deadline)
+            applyNetwork(id: id, ip: ip, resolvers: ["198.18.0.1"], routing: routing,
+                         additionalRoutes: ["198.18.0.0/15"], mtu: Int(mtu))
+        } catch { completion(error) }
+    }
+
+    private func applyNetwork(id: UUID, ip: String, resolvers: [String], routing: Ipv4Routing,
+                              additionalRoutes: [String], mtu: Int) {
+        let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
+        let ipv4 = NEIPv4Settings(addresses: [ip], subnetMasks: ["255.255.255.255"])
+        ipv4.includedRoutes = routing.whitelist
+            ? (routing.proxyCidrs + additionalRoutes + resolvers.map { "\($0)/32" }).compactMap(Self.route)
+            : [NEIPv4Route.default()]
+        // A DNS address overlapping a bypass cannot be advertised while routed
+        // outside. Subtract the DNS /32s from excluded prefixes and preserve
+        // all remaining addresses rather than leaking those queries.
+        let dnsIPs = resolvers.compactMap(Ipv4Routing.parseIPv4Literal)
+        ipv4.excludedRoutes = routing.bypassCidrs.flatMap { prefix -> [NEIPv4Route] in
+            guard let cidr = Ipv4Routing.parseCidr(prefix) else { return [] }
+            return Self.exclude(network: cidr.network, bits: cidr.prefix, retaining: dnsIPs)
+        }
+        settings.ipv4Settings = ipv4
+        // The current C bridge accepts IPv4 only. Capture IPv6 and never forward
+        // it to that bridge; leaving the default route alone would leak traffic.
+        let ipv6 = NEIPv6Settings(addresses: ["fd7d:6c61:6c75:6e65::2"], networkPrefixLengths: [64])
+        ipv6.includedRoutes = [NEIPv6Route.default()]
+        settings.ipv6Settings = ipv6
+        let dnsSettings = NEDNSSettings(servers: resolvers)
+        dnsSettings.matchDomains = [""]
+        dnsSettings.matchDomainsNoSearch = true
+        settings.dnsSettings = dnsSettings
+        settings.mtu = NSNumber(value: mtu)
+
+        setTunnelNetworkSettings(settings) { [weak self] error in
+            self?.queue.async { [weak self] in
+                guard let self, self.runID == id, self.pendingStart != nil else { return }
+                if let error { self.fail(error, id); return }
+                self.startDeadline?.cancel()
+                self.startDeadline = nil
+                self.isConnected = true
+                self.finishStart(nil)
+                self.readPackets(id)
+            }
+        }
+    }
+
+    private static func route(_ text: String) -> NEIPv4Route? {
+        guard let cidr = Ipv4Routing.parseCidr(text) else { return nil }
+        return NEIPv4Route(destinationAddress: PacketCodec.ipv4String(cidr.network),
+                           subnetMask: PacketCodec.ipv4String(cidr.mask))
+    }
+
+    private static func exclude(network: UInt32, bits: Int, retaining: [UInt32]) -> [NEIPv4Route] {
+        let mask: UInt32 = bits == 0 ? 0 : .max << (32 - bits)
+        let inside = retaining.filter { $0 & mask == network }
+        if inside.isEmpty {
+            return [NEIPv4Route(destinationAddress: PacketCodec.ipv4String(network),
+                                subnetMask: PacketCodec.ipv4String(mask))]
+        }
+        guard bits < 32 else { return [] }
+        let sibling = network | (1 << (31 - bits))
+        return exclude(network: network, bits: bits + 1, retaining: inside)
+            + exclude(network: sibling, bits: bits + 1, retaining: inside)
+    }
+
+    private static func validIPv4(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count >= 20, bytes[0] >> 4 == 4 else { return false }
+        let headerSize = Int(bytes[0] & 15) * 4
+        let size = Int(bytes[2]) * 256 + Int(bytes[3])
+        return headerSize >= 20 && size >= headerSize && size == bytes.count
+    }
+
+    private func readPackets(_ id: UUID) {
+        packetFlow.readPackets { [weak self] packets, protocols in
+            self?.queue.async { [weak self] in
+                guard let self, self.runID == id, self.isConnected, self.bridge != nil || self.soarBridge != nil else { return }
+                for (data, family) in zip(packets, protocols) where family.int32Value == AF_INET {
+                    let bytes = [UInt8](data)
+                    guard self.isConnected, Self.validIPv4(bytes) else { continue }
+                    self.txBytes &+= UInt64(bytes.count)
+                    self.bridge?.send(bytes)
+                    self.soarBridge?.send(data)
+                }
+                if self.isConnected { self.readPackets(id) }
+            }
+        }
+    }
+
+    private func finishStart(_ error: Error?) {
+        let callback = pendingStart
+        pendingStart = nil
+        callback?(error)
+    }
+
+    private func disconnect() {
+        isConnected = false
+        bridge?.stop()
+        bridge = nil
+        soarBridge?.stop()
+        soarBridge = nil
+        startDeadline?.cancel()
+        startDeadline = nil
+    }
+
+    private func requestCoreStop(_ id: UUID) {
+        guard runID == id, let core, !stopRequested, !hasCoreExited else { return }
+        stopRequested = true
+        // C stop need not return immediately. Never block lifecycle callbacks
+        // on it, and reject a new start until both C calls have returned.
+        stopCore(core, id: id, attempts: 20)
+    }
+
+    private func stopCore(_ core: NativeCore, id: UUID, attempts: Int) {
+        guard runID == id, !hasCoreExited else { return }
+        stopInFlight = true
+        stopQueue.async {
+            core.stop()
+            self.queue.async {
+                guard self.runID == id else { return }
+                self.stopInFlight = false
+                if self.hasCoreExited { self.finishCoreExit(); return }
+                guard attempts > 0 else { return }
+                // Retry to cover a stop that landed before the blocking entry
+                // point set its running state.
+                self.queue.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
+                    self?.stopCore(core, id: id, attempts: attempts - 1)
+                }
+            }
+        }
+    }
+
+    private func fail(_ error: Error, _ id: UUID) {
+        guard runID == id, pendingStart != nil || isConnected else { return }
+        let wasConnected = isConnected
+        disconnect()
+        finishStart(error)
+        if core == nil { runID = nil } else { requestCoreStop(id) }
+        if wasConnected { cancelTunnelWithError(error) }
+    }
+
+    private func coreExited(_ result: Int32, _ id: UUID) {
+        guard runID == id else { return }
+        hasCoreExited = true
+        fail(Failure.core(result), id)
+        if !stopInFlight { finishCoreExit() }
+    }
+
+    private func finishCoreExit() {
+        core?.uninstall()
+        Self.setCallbackOwner(nil)
+        core = nil
+        runID = nil
+    }
+
+    override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        queue.async {
+            self.disconnect()
+            self.finishStart(Failure.bridge)
+            if self.core == nil { self.runID = nil }
+            else if let id = self.runID { self.requestCoreStop(id) }
+            completionHandler()
+        }
+    }
+
+    override func sleep(completionHandler: @escaping () -> Void) { completionHandler() }
+    override func wake() {}
+
+    override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+        let request = (try? JSONSerialization.jsonObject(with: messageData)) as? [String: Any]
+        let command = (request?["command"] as? String) ?? String(data: messageData, encoding: .utf8)
+        queue.async {
+            let response: [String: Any]
+            switch command {
+            case "stats", "status":
+                response = ["configId": self.configID, "tunnelIp": self.tunnelIP,
+                            "protocol": self.protocolName, "rxBytes": self.rxBytes,
+                            "txBytes": self.txBytes, "connected": self.isConnected]
+            case "measure": response = ["error": "Native tunnel latency probe is not available."]
+            default: completionHandler?(nil); return
+            }
+            completionHandler?(try? JSONSerialization.data(withJSONObject: response))
+        }
+    }
+}
+
+private struct NativeCore {
+    let name: String
+    let routing: Ipv4Routing
+    let peer: String
+    let hashes: String
+    let password: String
+    let workers: Int32
+    let vkHashMode: String
+    let vkAuthMode: String
+    let captchaMode: String
+    let fingerprint: String
+    let clientIDs: String
+    let obfs: String
+    let turnTransport: String
+    let turnHost: String
+    let turnPort: String
+    let validate: Bool
+    let runtimeToken: String
+
+    init(config: [String: Any], settings: [String: Any]) throws {
+        let requested = ((config["protocol"] as? String) ?? (settings["protocol"] as? String) ?? "CSQTT").uppercased()
+        let kind: String
+        if requested == "ROVS" { kind = "ROVS"; name = "RoVS" }
+        else if requested.hasPrefix("CSQTTR") { kind = "CSQTTR"; name = "CSQTTR" }
+        else if requested.hasPrefix("CSQTT") { kind = "CSQTT"; name = "CSQTT" }
+        else { throw PacketTunnelProvider.Failure.unsupported }
+        let auth = settings["authMode"] as? String ?? "manual"
+        let workspace = kind == "ROVS" && auth == "vkWorkspace"
+        let auto = kind == "ROVS" && auth == "autoVk"
+        peer = (config["peer"] as? String ?? settings["peer"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        password = config["password"] as? String ?? settings["password"] as? String ?? ""
+        let profileHashes = (config["hashes"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        hashes = workspace || auto ? "" : (profileHashes.isEmpty ? (settings["vkHashes"] as? String ?? "") : profileHashes)
+        runtimeToken = auto ? (settings["rovsRuntimeToken"] as? String ?? "") : ""
+        guard !peer.isEmpty, !password.isEmpty,
+              workspace || auto || !hashes.isEmpty, !auto || !runtimeToken.isEmpty else {
+            throw PacketTunnelProvider.Failure.configuration
+        }
+        workers = Int32(clamping: min(max(settings["workers"] as? Int ?? 9, 1), 127))
+        vkHashMode = auto ? "auto_js" : "manual"
+        vkAuthMode = workspace ? "workspace" : (auto ? "auto_js" : (settings["vkAuthMode"] as? String ?? "vkcalls"))
+        captchaMode = settings["captchaMode"] as? String ?? "auto"
+        fingerprint = settings["fingerprint"] as? String ?? "firefox"
+        clientIDs = settings["clientIds"] as? String ?? "8202606,6287487"
+        obfs = settings["obfs"] as? String ?? "video"
+        turnTransport = settings["turnTransport"] as? String ?? "udp"
+        turnHost = kind == "ROVS" ? settings["turnHost"] as? String ?? "" : ""
+        turnPort = kind == "ROVS" ? settings["turnPort"] as? String ?? "" : ""
+        validate = kind != "ROVS" && (settings["validateVkHashes"] as? Bool ?? false)
+        let values = [peer, password, hashes, runtimeToken, vkAuthMode, captchaMode, fingerprint, clientIDs,
+                      obfs, turnTransport, turnHost, turnPort]
+        guard values.allSatisfy({ !$0.utf8.contains(0) }) else { throw PacketTunnelProvider.Failure.configuration }
+
+        let host = URLComponents(string: "lalune://\(peer)")?.host ?? peer
+        let required = Ipv4Routing.parseIPv4Literal(host).map { ["\(PacketCodec.ipv4String($0))/32"] } ?? []
+        routing = Ipv4Routing.profile(settings: settings, requiredIPs: required, includeServices: false)
+        // The existing core ABI can keep its own control sockets working but
+        // does not expose a hostname for each raw packet. Do not silently
+        // accept a rule that would select the wrong route.
+        guard Self.supports(routing) else { throw PacketTunnelProvider.Failure.unsupported }
+    }
+
+    static func supports(_ routing: Ipv4Routing) -> Bool {
+        routing.bypassDomains.isEmpty && routing.proxyDomains.isEmpty
+            && (!routing.whitelist || !routing.proxyCidrs.isEmpty)
+            && routing.proxyCidrs.count + routing.bypassCidrs.count <= 256
+    }
+
+    func install(_ callback: csqtt_log_callback?) {
+        switch name {
+        case "RoVS": rovs_set_log_callback(callback)
+        case "CSQTTR": csqttr_set_log_callback(callback)
+        default: csqtt_set_log_callback(callback)
+        }
+    }
+
+    func uninstall() { install(nil) }
+
+    func stop() {
+        switch name {
+        case "RoVS": _ = rovs_stop()
+        case "CSQTTR": _ = csqttr_stop()
+        default: _ = csqtt_stop()
+        }
+    }
+
+    func run(listen: String) -> Int32 {
+        if name == "RoVS", rovs_prepare_session(runtimeToken.cString(using: .utf8)) != 0 { return -1 }
+        let cstr: (String) -> [CChar]? = { $0.cString(using: .utf8) }
+        switch name {
+        case "RoVS":
+            return rovs_run_extended(cstr(peer), cstr(hashes), cstr(password), cstr(listen), workers,
+                cstr(vkHashMode), cstr(vkAuthMode), cstr(captchaMode), cstr(fingerprint), cstr(clientIDs),
+                cstr(obfs), cstr(turnTransport), cstr("auto"), 0, cstr(""), cstr(turnHost), cstr(""), cstr(turnPort),
+                validate, cstr(""), false, false, false, false, cstr(""), false, false, cstr(""), false)
+        case "CSQTTR":
+            return csqttr_run_extended(cstr(peer), cstr(hashes), cstr(password), cstr(listen), workers,
+                cstr(vkHashMode), cstr(vkAuthMode), cstr(captchaMode), cstr(fingerprint), cstr(clientIDs),
+                cstr(obfs), cstr(turnTransport), cstr("auto"), 0, cstr(""), cstr(""), cstr(""), cstr(""),
+                validate, cstr(""), false, false, false, false, cstr(""), false, false, cstr(""), false)
+        default:
+            return csqtt_run(cstr(peer), cstr(hashes), cstr(password), cstr(listen), workers,
+                cstr(vkHashMode), cstr(vkAuthMode), cstr(captchaMode), cstr(fingerprint), cstr(clientIDs),
+                cstr(obfs), cstr(turnTransport), cstr("auto"), 0, cstr(""), cstr(""), cstr(""), cstr(""),
+                validate, cstr(""), false, false, false, false, cstr(""), false, false, cstr(""), false)
+        }
+    }
+}
