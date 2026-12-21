@@ -118,6 +118,8 @@ pub struct Settings {
     /// whitelist is preserved for API compatibility; desktop currently only applies blacklist.
     pub ip_routing_mode: String,
     pub ip_routing_ips: String,
+    #[serde(rename = "dns_profiles")]
+    pub dns_profiles: std::collections::BTreeMap<String, crate::dns_profile::DnsProfile>,
 }
 
 impl Default for Settings {
@@ -197,6 +199,7 @@ impl Default for Settings {
             desktop_socks5_mode: false,
             ip_routing_mode: "blacklist".into(),
             ip_routing_ips: String::new(),
+            dns_profiles: Default::default(),
         }
     }
 }

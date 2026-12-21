@@ -193,6 +193,7 @@ class LaLuneVpnService : VpnService() {
     // sleep/re-attach; the TUN bridge is recreated with each interface.
     private var soarProxy: Long = 0
     private var soarTun: Long = 0
+    private var profileDnsStarted = false
     @Volatile private var isRunning = false
     @Volatile private var tunEstablished = false
     @Volatile private var tunnelGeneration = 0L
@@ -551,7 +552,17 @@ class LaLuneVpnService : VpnService() {
                 else -> MTU
             }
             if (isRovs) notifyLog(this, "[VPN] RoVS TUN MTU=$tunMtu")
-            val dnsList = if (isSoar) listOf("198.18.0.1") else if (isJorey) listOf("1.1.1.1") else {
+            val customDns = routing.optJSONObject("dns_profiles")?.optJSONObject(snapshotConfigId.toString())
+            val proxyDnsArgs = customDns?.let(DnsProfile::proxyArgs)
+            val dnsList = if (customDns != null) {
+                check(!isSoar && !isJorey && routing.optString("ipRoutingMode") != "whitelist" &&
+                    routing.optString("ipRoutingIps").isBlank()) { "Пользовательский DNS несовместим с маршрутизацией профиля" }
+                if (proxyDnsArgs != null) listOf(DnsUdpPacket.VIRTUAL_IP) else {
+                    val address = customDns.optString("dns_address")
+                    require(!address.contains('/'))
+                    listOf(requireNotNull(Ipv4RouteSet.parse(address)).address().hostAddress!!)
+                }
+            } else if (isSoar) listOf("198.18.0.1") else if (isJorey) listOf("1.1.1.1") else {
                 (detectedDNS ?: "$DEFAULT_DNS_1,$DEFAULT_DNS_2")
                     .split(",").map { it.trim() }.filter { it.isNotEmpty() }
             }
@@ -614,7 +625,7 @@ class LaLuneVpnService : VpnService() {
             val appArray = routing.optJSONArray("androidVpnApps") ?: JSONArray()
             val selectedPackages = (0 until appArray.length())
                 .mapNotNull { appArray.optString(it).takeIf { name -> name.isNotBlank() } }
-                .filter { (!usesPacketCore && !isSoar) || it != packageName }
+                .filter { (!usesPacketCore && !isSoar && proxyDnsArgs == null) || it != packageName }
                 .distinct()
             if (appMode == "whitelist") {
                 // An untouched Android Builder allow-list means all applications,
@@ -666,10 +677,13 @@ class LaLuneVpnService : VpnService() {
 
             builder.setBlocking(false)
 
-            val iface = builder.establish() ?: run {
-                Log.e(TAG, "establish() null — no VPN permission")
-                return false
+            if (proxyDnsArgs != null) {
+                val ready = LaluneDns.start(proxyDnsArgs)
+                profileDnsStarted = true
+                notifyLog(this, "[DNS] $ready; запросы Android: IPv4 UDP")
             }
+            val iface = checkNotNull(builder.establish()) { "Нет разрешения для VPN" }
+            vpnInterface = iface
 
             clearGuard()
             if (isSoar) {
@@ -698,7 +712,7 @@ class LaLuneVpnService : VpnService() {
                 tunEstablished = true
                 val generation = tunnelGeneration
                 bridgeJobs += scope.launch {
-                    readTun(iface, generation) { buf, size -> writePacket(transport, buf, size) }
+                    readTun(iface, generation, if (proxyDnsArgs != null) tunMtu else null) { buf, size -> writePacket(transport, buf, size) }
                 }
                 notifyLog(this, "[VPN] $snapshotProtocol TUN connected; IP=$tunIP MTU=$tunMtu")
                 return true
@@ -733,7 +747,7 @@ class LaLuneVpnService : VpnService() {
             Log.i(TAG, "TUN up: IP=$tunIP, UDP bridge to 127.0.0.1:$bridgePort")
 
             bridgeJobs += scope.launch {
-                readTun(iface, generation) { buf, size ->
+                readTun(iface, generation, if (proxyDnsArgs != null) tunMtu else null) { buf, size ->
                     socket.send(DatagramPacket(buf, size))
                     true
                 }
@@ -899,22 +913,56 @@ class LaLuneVpnService : VpnService() {
     private suspend fun readTun(
         iface: ParcelFileDescriptor,
         generation: Long,
+        dnsMtu: Int?,
         send: (ByteArray, Int) -> Boolean,
     ) {
         val fd = iface.fileDescriptor
         val poll = pollRead(fd)
         val buf = ByteArray(65535)
+        val dnsQueries = if (dnsMtu != null) Channel<DnsUdpPacket.Query>(16) else null
+        val dnsWorkers = if (dnsQueries != null && dnsMtu != null) List(4) {
+            scope.launch {
+                for (query in dnsQueries) {
+                    if (!tunnelActive(generation)) break
+                    val reply = runCatching { resolveProfileDns(query, dnsMtu) }.getOrNull()
+                    if (reply != null && tunnelActive(generation)) {
+                        runCatching { writeToTun(iface, reply, reply.size) }
+                    }
+                }
+            }
+        } else emptyList()
         try {
             while (tunnelActive(generation)) {
                 if (!waitForPacket(poll)) continue
                 if (!tunnelActive(generation)) break
                 val n = readPacket(fd, buf)
-                if (n > 0 && tunnelActive(generation) && send(buf, n)) tunTxBytes.addAndGet(n.toLong())
+                if (n <= 0 || !tunnelActive(generation)) continue
+                if (dnsQueries != null && dnsMtu != null && DnsUdpPacket.targetsResolver(buf, n)) {
+                    // Unsupported TCP, fragments, malformed or overloaded requests stay local.
+                    DnsUdpPacket.query(buf, n, dnsMtu)?.let { dnsQueries.trySend(it) }
+                    continue
+                }
+                if (send(buf, n)) tunTxBytes.addAndGet(n.toLong())
             }
         } catch (e: Exception) {
             if (tunnelActive(generation)) Log.w(TAG, "TUN -> core: ${e.message}")
+        } finally {
+            dnsQueries?.cancel()
+            dnsWorkers.forEach { it.cancel() }
         }
     }
+
+    private fun resolveProfileDns(query: DnsUdpPacket.Query, mtu: Int): ByteArray? =
+        DatagramSocket().use { socket ->
+            if (!protect(socket)) return null
+            socket.soTimeout = 4000
+            socket.connect(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), DnsUdpPacket.LOCAL_PORT)
+            socket.send(DatagramPacket(query.dns, query.dns.size))
+            // One extra byte detects oversize datagrams; never return a truncated DNS message.
+            val answer = DatagramPacket(ByteArray(mtu - 27), mtu - 27)
+            socket.receive(answer)
+            DnsUdpPacket.reply(query, answer.data, answer.length, mtu)
+        }
 
     private suspend fun readFromPacketCore(transport: ParcelFileDescriptor) {
         val fd = transport.fileDescriptor
@@ -967,6 +1015,10 @@ class LaLuneVpnService : VpnService() {
         bridgeJobs.clear()
         udpSocket?.close()
         udpSocket = null
+        if (profileDnsStarted) {
+            profileDnsStarted = false
+            runCatching { LaluneDns.stop() }
+        }
         if (soarTun != 0L) {
             SoarTunNative.stopTun(soarTun)
             soarTun = 0L
@@ -1029,7 +1081,7 @@ class LaLuneVpnService : VpnService() {
         unregisterReceiver(sleepReceiver)
         tunnelUpdates.close()
         scope.cancel()
-        runBlocking { tunnelMutex.withLock { releaseSessionLocked() } }
+        runBlocking(Dispatchers.IO) { tunnelMutex.withLock { releaseSessionLocked() } }
         publishState("disconnected", false, "")
         activeService = null
         snapshotSessionId = ""

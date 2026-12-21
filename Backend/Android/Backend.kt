@@ -539,7 +539,8 @@ class Backend(private val context: Context) {
                     saveSettings(settings)
                     200 to JSONObject().put("deviceId", id).toString()
                 }
-                path == "/settings" && method == "GET" -> 200 to loadSettings().toString()
+                path == "/settings" && method == "GET" -> 200 to loadSettings().put("dns_supported_types", JSONArray(listOf("dns") + if (LaluneDns.available) DnsProfile.encryptedModes else emptyList<String>()))
+                    .put("dns_supported_protocols", JSONArray(dnsProtocols)).toString()
                 path == "/settings" && method == "PUT" -> replaceSettings(body)
                 path == "/settings" && method == "PATCH" -> patchSettings(body)
                 path == "/settings/reset" && method == "POST" -> {
@@ -1252,8 +1253,16 @@ class Backend(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    private fun supportsProfileDns(protocol: String): Boolean =
+        dnsProtocols.any { it.equals(protocol, ignoreCase = true) }
+
+    private val dnsProtocols = listOf(PROTO_CSQTT, PROTO_CSQTT_219, PROTO_CSQTT_251,
+        CoreManager.PROTO_CSQTTR, CoreManager.PROTO_ROVS, PROTO_TOTS, PROTO_MRTT, CoreManager.PROTO_WDTT)
+
     private fun replaceSettings(body: String): Pair<Int, String> = try {
-        val s = JSONObject(body); saveSettings(s); 200 to jsonOk("ok" to true)
+        val s = JSONObject(body)
+        if (!s.has("dns_profiles")) loadSettings().optJSONObject("dns_profiles")?.let { s.put("dns_profiles", it) }
+        saveSettings(s); 200 to jsonOk("ok" to true)
     } catch (e: Exception) { 400 to jsonErr(e.message ?: "bad json") }
 
     private fun patchSettings(body: String): Pair<Int, String> = try {
@@ -2037,6 +2046,19 @@ class Backend(private val context: Context) {
             return 400 to jsonErr("Этот протокол больше не поддерживается")
         }
         val settings = CoreManager.effectiveSettings(persistedSettings, protocol)
+        val profileDns = persistedSettings.optJSONObject("dns_profiles")?.optJSONObject(selectedId.toString())
+        if (profileDns != null) {
+            val encrypted = profileDns.optString("dns_type") != "dns"
+            if ((encrypted && !LaluneDns.available) || runCatching { DnsProfile.validate(profileDns) }.isFailure) {
+                return 400 to jsonErr("Некорректный или недоступный профиль DNS")
+            }
+            if (!supportsProfileDns(protocol)) {
+                return 400 to jsonErr("Этот протокол использует собственный DNS")
+            }
+            if (settings.optString("ipRoutingMode") == "whitelist" || settings.optString("ipRoutingIps").isNotBlank()) {
+                return 400 to jsonErr("Пользовательский DNS пока несовместим с правилами IP на Android")
+            }
+        }
         addLog("[VPN] connect requested: configId=$selectedId protocol=$protocol")
         if (protocol.equals(PROTO_SOAR, ignoreCase = true)) {
             if (settings.optString("ipRoutingMode") == "whitelist") {

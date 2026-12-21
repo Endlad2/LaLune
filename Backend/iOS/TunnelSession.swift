@@ -85,6 +85,21 @@ final class TunnelSession {
             == providerBundleIdentifier
     }
 
+    static let plainDnsProtocols = ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR", "CSQTTR 2.5.2", "RoVS"]
+
+    private static func plainDnsIPv4(_ input: String) -> String? {
+        let octets = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ".", omittingEmptySubsequences: false)
+        guard octets.count == 4 else { return nil }
+        let bytes = octets.compactMap { octet -> UInt8? in
+            guard (1...3).contains(octet.utf8.count),
+                  octet.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return UInt8(octet)
+        }
+        guard bytes.count == 4 else { return nil }
+        return bytes.map { String($0) }.joined(separator: ".")
+    }
+
     func start(config: [String: Any], settings: [String: Any], configId: Int64,
                temporary _: Bool, completion: @escaping (Result<StartResult, Error>) -> Void) {
         queue.async {
@@ -102,7 +117,25 @@ final class TunnelSession {
                 "ipRoutingMode", "ipRoutingIps", "iosRoutingDomains", "directDomains",
             ]
             let transportProfile = config.filter { profileKeys.contains($0.key) }
-            let transportSettings = settings.filter { settingsKeys.contains($0.key) }
+            var transportSettings = settings.filter { settingsKeys.contains($0.key) }
+            if let profiles = settings["dns_profiles"] as? [String: Any],
+               let value = profiles[String(configId)] {
+                guard let dns = value as? [String: Any],
+                      dns["dns_type"] as? String == "dns",
+                      let address = dns["dns_address"] as? String,
+                      let ip = Self.plainDnsIPv4(address) else {
+                    completion(.failure(Failure("Укажите IPv4-адрес обычного DNS без порта")))
+                    return
+                }
+                let protocolName = config["protocol"] as? String ?? ""
+                if !Self.plainDnsProtocols.contains(where: {
+                    $0.caseInsensitiveCompare(protocolName) == .orderedSame
+                }) {
+                    completion(.failure(Failure("Этот протокол использует собственный DNS")))
+                    return
+                }
+                transportSettings["profileDnsIPv4"] = ip
+            }
             guard let data = try? JSONSerialization.data(withJSONObject: [
                 "config": transportProfile, "settings": transportSettings, "configId": configId
             ]), data.count <= 256 * 1024 else {

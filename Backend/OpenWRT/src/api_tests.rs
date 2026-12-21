@@ -127,3 +127,24 @@ async fn failed_temporary_probe_preserves_selection_and_does_not_create_profile(
     let profiles = fixture.json("GET", "/configs", Value::Null, StatusCode::OK).await;
     assert_eq!(profiles.as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn profile_dns_survives_unrelated_settings_replacement() {
+    let fixture = Fixture::new().await;
+    let first = json!({"dns_type":"dns","dns_address":"77.88.8.8"});
+    let second = json!({"dns_type":"dns","dns_address":"192.0.2.53"});
+    fixture.json("PATCH", "/settings", json!({
+        "dns_profiles": {"101": first, "102": second},
+    }), StatusCode::OK).await;
+    fixture.json("PUT", "/settings", json!({"workers": 37}), StatusCode::OK).await;
+    let settings = fixture.json("GET", "/settings", Value::Null, StatusCode::OK).await;
+    assert_eq!(settings["dns_supported_types"], json!(["dns"]));
+    assert_eq!(settings["workers"], 37);
+    assert_eq!(settings["dns_profiles"]["101"], first);
+    assert_eq!(settings["dns_profiles"]["102"], second);
+    let stored: Value = serde_json::from_slice(
+        &std::fs::read(fixture.dir.join("settings.json")).unwrap()
+    ).unwrap();
+    assert_eq!(stored["dns_profiles"], settings["dns_profiles"]);
+    assert!(stored.get("dns_supported_types").is_none());
+}

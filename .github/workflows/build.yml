@@ -1132,6 +1132,14 @@ jobs:
           done
           install -m 644 "$staging/LATEST.ToTS" Frontend/assets/LATEST.ToTS
 
+      - name: Build Android local DNS resolver
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+          cargo test --locked --manifest-path Core/lalune-dns/Cargo.toml
+          bash scripts/build-lalune-dns-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
+
       - name: Build Android Soar core
         shell: bash
         run: |
@@ -1228,6 +1236,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/libjorey.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_dns.so"
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_soar.so"
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_soar_tun.so"
           done

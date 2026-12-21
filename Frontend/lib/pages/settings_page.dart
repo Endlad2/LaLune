@@ -21,6 +21,7 @@ import '../widgets/glass_dialog.dart';
 import '../widgets/glass_select.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/dns_profile.dart';
 import '../models/config_item.dart';
 import '../models/router_info.dart';
 import '../models/settings.dart';
@@ -57,6 +58,162 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _panelTab = false;
   Settings _s = Settings();
+  final _dnsAddressCtl = TextEditingController();
+  final _autoDnsAddress = {
+    for (final type in const ['doq', 'doh', 'dot', 'dns'])
+      type: TextEditingController(),
+  };
+  final _disabledAutoDns = <String>{};
+
+  String _dnsType = 'dns';
+  bool _dnsDirty = false;
+
+  void _loadDnsProfile(Settings settings, ConfigItem? config) {
+    final entry = settings.dnsProfiles[config?.id.toString()];
+    final rawType = entry is Map ? entry['dns_type'] : null;
+    final type = rawType is String && dnsTypeNames.containsKey(rawType)
+        ? rawType : 'dns';
+    final rawAddress = entry is Map ? entry['dns_address'] : null;
+    _dnsType = type;
+    _dnsAddressCtl.text = rawAddress is String && rawAddress.isNotEmpty
+        ? rawAddress : defaultDnsAddress(type);
+    final auto = entry is Map ? entry['dns_auto'] : null;
+    _disabledAutoDns.clear();
+    for (final option in _autoDnsAddress.entries) {
+      final value = auto is Map ? auto[option.key] : null;
+      if (value is String && value.isEmpty) _disabledAutoDns.add(option.key);
+      option.value.text = value is String && value.isNotEmpty
+          ? value : defaultDnsAddress(option.key);
+    }
+    _dnsDirty = false;
+  }
+
+  bool _supportsDns(Settings settings) {
+    var protocol = _selectedConfig?.protocol.toLowerCase();
+    if (protocol?.startsWith('csqtt ') == true) protocol = 'csqtt';
+    final protocols = settings.dnsSupportedProtocols;
+    return protocol != null &&
+        (protocols == null || protocols.any((p) => p.toLowerCase() == protocol)) &&
+        settings.dnsSupportedTypes.any(dnsTypeNames.containsKey);
+  }
+
+  Widget _buildDnsBlock(List<String> supported) {
+    final available = dnsTypeNames.keys.where(supported.contains).toList();
+    final selectedType = available.contains(_dnsType) ? _dnsType : available.first;
+    final presets = dnsPresets[selectedType] ?? const <String, String>{};
+    final savedAvailable = selectedType == _dnsType;
+    final address = savedAvailable ? _dnsAddressCtl.text.trim() : '';
+    final options = [...presets.keys, 'Свой адрес'];
+    final presetLabel = presets.entries
+        .where((entry) => entry.value == address)
+        .map((entry) => entry.key)
+        .firstOrNull ?? options.last;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('DNS для выбранного профиля'),
+        if (!savedAvailable)
+          const Text('Сохранённый тип DNS недоступен для этого подключения.'),
+        const SizedBox(height: 8),
+        GlassSelectField(
+          title: 'Тип DNS',
+          value: dnsTypeNames[selectedType]!,
+          items: available.map((type) => dnsTypeNames[type]!).toList(),
+          onChanged: (label) {
+            final type = available.firstWhere((type) => dnsTypeNames[type] == label);
+            setState(() {
+              _dnsType = type;
+              _dnsAddressCtl.text = defaultDnsAddress(type);
+              _dnsDirty = true;
+            });
+            _markDirty();
+          },
+        ),
+        if (selectedType == 'auto')
+          ExpansionTile(
+            title: const Text('Серверы для Авто'),
+            subtitle: const Text('DoQ → DoH → DoT → DNS без шифрования'),
+            children: [
+              for (final option in _autoDnsAddress.entries)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Checkbox(
+                        semanticLabel: 'Использовать ${dnsTypeNames[option.key]} в Авто',
+                        value: !_disabledAutoDns.contains(option.key),
+                        onChanged: (enabled) {
+                          setState(() {
+                            if (enabled == true) {
+                              _disabledAutoDns.remove(option.key);
+                            } else {
+                              _disabledAutoDns.add(option.key);
+                            }
+                            _dnsDirty = true;
+                          });
+                          _markDirty();
+                        },
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: option.value,
+                          enabled: !_disabledAutoDns.contains(option.key),
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: dnsTypeNames[option.key],
+                            hintText: defaultDnsAddress(option.key),
+                          ),
+                          onChanged: (_) {
+                            setState(() => _dnsDirty = true);
+                            _markDirty();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        if (selectedType != 'auto') ...[
+          const SizedBox(height: 8),
+          GlassSelectField(
+            title: 'DNS-сервер',
+            value: presetLabel,
+            items: options,
+            onChanged: (label) {
+              setState(() {
+                _dnsType = selectedType;
+                _dnsAddressCtl.text = presets[label] ?? '';
+                _dnsDirty = true;
+              });
+              _markDirty();
+            },
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _dnsAddressCtl,
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: 'Адрес DNS',
+              hintText: defaultDnsAddress(selectedType),
+              errorText: _dnsDirty ? validateDnsAddress(selectedType, address) : null,
+            ),
+            onChanged: (_) {
+              setState(() {
+                _dnsType = selectedType;
+                _dnsDirty = true;
+              });
+              _markDirty();
+            },
+          ),
+        ],
+      ],
+    );
+  }
   ConfigItem? _selectedConfig;
   bool _loading = true;
   bool _busy = false;
@@ -171,6 +328,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _mrttDeviceIdCtl.dispose();
     _mrttTurnHostsCtl.dispose();
     _ipRoutingIpsCtl.dispose();
+    _dnsAddressCtl.dispose();
+    for (final controller in _autoDnsAddress.values) { controller.dispose(); }
     super.dispose();
   }
 
@@ -190,6 +349,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     _s = s;
     _selectedConfig = cfg;
+    _loadDnsProfile(s, cfg);
     _hashesDirty = false;
 
     if (cfg != null) {
@@ -259,6 +419,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final settings = _isRovs ? stored.forRovs() : stored;
       setState(() {
         _selectedConfig = cfg;
+        _loadDnsProfile(settings, cfg);
         // These fields describe the selected profile, not the profile that
         // happened to be selected when SettingsPage was first constructed.
         _peerCtl.text = cfg?.peer ?? settings.peer;
@@ -355,7 +516,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       mrttTurnHosts: _mrttTurnHostsCtl.text.trim(),
     );
     final stored = ref.read(settingsProvider).data;
-    final s = _isJorey
+    var s = _isJorey
         ? stored.copyWith(
             ipRoutingMode: _ipRoutingMode,
             ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
@@ -365,6 +526,47 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         : _isRovs
             ? edited.storeRovsView(stored)
             : edited;
+
+    final configId = _selectedConfig?.id;
+    if (_dnsDirty && configId != null) {
+      final currentConfigId = ref.read(configsProvider).selected?.id;
+      if (currentConfigId != configId) return;
+      final address = _dnsAddressCtl.text.trim();
+      final error = validateDnsAddress(_dnsType, address);
+      if (error != null || !_supportsDns(stored) || !stored.dnsSupportedTypes.contains(_dnsType)) {
+        Toast.show(context, error ?? 'Этот тип DNS недоступен', isError: true);
+        return;
+      }
+      final auto = <String, String>{};
+      if (_dnsType == 'auto') {
+        if (_disabledAutoDns.length == _autoDnsAddress.length) {
+          Toast.show(context, 'Включите хотя бы один DNS-сервер', isError: true);
+          return;
+        }
+        for (final option in _autoDnsAddress.entries) {
+          if (_disabledAutoDns.contains(option.key)) {
+            auto[option.key] = '';
+          } else {
+            final value = option.value.text.trim();
+            if (value.isEmpty) continue;
+            final problem = validateDnsAddress(option.key, value);
+            if (problem != null) {
+              Toast.show(context, '${dnsTypeNames[option.key]}: $problem', isError: true);
+              return;
+            }
+            auto[option.key] = value;
+          }
+        }
+      }
+      s = s.copyWith(dnsProfiles: {
+        ...stored.dnsProfiles,
+        configId.toString(): {
+          'dns_type': _dnsType,
+          'dns_address': address,
+          if (auto.isNotEmpty) 'dns_auto': auto,
+        },
+      });
+    }
 
     setState(() => _busy = true);
     var ok = false;
@@ -381,7 +583,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     setState(() {
       _busy = false;
       _s = _isRovs ? s.forRovs() : s;
-      if (ok) _hashesDirty = false;
+      if (ok) {
+        _hashesDirty = false;
+        if (_selectedConfig?.id == configId) _dnsDirty = false;
+      }
     });
     final saveError = ref.read(settingsProvider).error;
     Toast.show(
@@ -578,6 +783,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ],
         (_) => _sectionTitle('Маршрутизация VPN'),
         (_) => GlassCard(child: _buildRoutingBlock(isOpenWrt: isOpenWrt)),
+      if (_supportsDns(_s))
+        (_) => GlassCard(child: _buildDnsBlock(_s.dnsSupportedTypes)),
         (_) => const SizedBox(height: 18),
         if (!_isJorey) ...[
           (_) => _sectionTitle(

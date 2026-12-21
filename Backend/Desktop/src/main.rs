@@ -6,6 +6,8 @@
 mod api;
 mod config;
 mod core_manager;
+mod dns_profile;
+mod dns_stub;
 mod csqtt_link_bridge;
 mod events;
 mod lua_runtime;

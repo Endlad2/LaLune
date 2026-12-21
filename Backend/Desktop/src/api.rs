@@ -485,7 +485,13 @@ async fn selected_set(
 
 async fn settings_get(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let s = state.settings.read().clone();
-    Json(json!(s))
+    let mut response = json!(s);
+    response["dns_supported_types"] = json!(crate::dns_profile::MODES);
+    response["dns_supported_protocols"] = json!([
+        ProtocolKind::Csqtt, ProtocolKind::Csqttr, ProtocolKind::Rovs,
+        ProtocolKind::Mrtt, ProtocolKind::Tots,
+    ].into_iter().filter(|kind| crate::dns_profile::supports_dns(*kind)).map(|kind| kind.id()).collect::<Vec<_>>());
+    Json(response)
 }
 
 async fn settings_for_proto(Path(proto): Path<String>) -> impl IntoResponse {
@@ -512,10 +518,15 @@ async fn settings_put(
     State(state): State<Arc<AppState>>,
     Json(body): Json<Value>,
 ) -> axum::response::Response {
+    let keep_dns = body.get("dns_profiles").is_none();
     let mut s: crate::settings::Settings = match serde_json::from_value(body) {
         Ok(s) => s,
         Err(e) => return err(400, e.to_string()),
     };
+    if keep_dns { s.dns_profiles = state.settings.read().dns_profiles.clone(); }
+    if let Err(e) = crate::dns_profile::validate_profiles(&s.dns_profiles) {
+        return err(400, e.to_string());
+    }
     s.normalize();
     // Device identity is managed by device_id.json, never by settings form payloads.
     s.device_id = state.settings.read().device_id.clone();
@@ -532,6 +543,9 @@ async fn settings_patch(
 ) -> axum::response::Response {
     let mut s = state.settings.read().clone();
     if let Err(e) = s.merge_from_json(body) {
+        return err(400, e.to_string());
+    }
+    if let Err(e) = crate::dns_profile::validate_profiles(&s.dns_profiles) {
         return err(400, e.to_string());
     }
     s.device_id = state.settings.read().device_id.clone();
@@ -569,6 +583,9 @@ async fn settings_put_key(
 ) -> axum::response::Response {
     let mut s = state.settings.read().clone();
     if let Err(e) = s.set_field(&key, body) {
+        return err(400, e.to_string());
+    }
+    if let Err(e) = crate::dns_profile::validate_profiles(&s.dns_profiles) {
         return err(400, e.to_string());
     }
     s.device_id = state.settings.read().device_id.clone();
@@ -821,6 +838,14 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     let kind = ProtocolKind::from_id(&config.protocol).unwrap_or(ProtocolKind::Csqtt);
     if retired_protocol(&config.protocol) {
         return err(400, "Этот протокол больше не поддерживается");
+    }
+
+    let dns_profile = state.settings.read().dns_profiles.get(&config.id.to_string()).cloned();
+    if let Some(profile) = &dns_profile {
+        if !crate::dns_profile::supports_dns(kind) {
+            return err(400, "Для этого ядра DNS пока задаётся самим туннелем");
+        }
+        if let Err(e) = profile.validate() { return err(400, e.to_string()); }
     }
 
     state.vpn.stop().await;
@@ -1177,6 +1202,11 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     );
     let desktop_socks5_mode = settings.desktop_socks5_mode
         && matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr | ProtocolKind::Rovs);
+    if desktop_socks5_mode && dns_profile.is_some() {
+        let ids = std::mem::take(&mut auto_api_call_ids);
+        stop_vk_calls(&state, ids).await;
+        return err(400, "Профильный DNS применяется только в режиме TUN, не SOCKS5");
+    }
     let share_socks5 = settings.share_vpn;
 
     // Every fresh core start gets a fresh core log. This is intentionally done
@@ -1542,11 +1572,40 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             };
 
             if ready && !core_stopped(&state2) {
+                let chosen_dns = if let Some(profile) = dns_profile.as_ref().filter(|_| !desktop_socks5_mode) {
+                    let result = if profile.mode() == "dns" {
+                        profile.plain_address()
+                    } else {
+                        async {
+                            let args = profile.resolver_args().await?;
+                            let config = lalune_dns::Config::from_args(args)?;
+                            let resolver = lalune_dns::start(config).await?;
+                            // Windows, macOS and Linux OS resolver settings
+                            // take an address but not a nonstandard port.
+                            let (stub, _) = crate::dns_stub::DnsStub::bind(53, resolver.addr).await
+                                .map_err(|error| anyhow::anyhow!("Порт системного DNS 127.0.0.1:53 недоступен: {error}"))?;
+                            state2.log(format!("[DNS] {:?} ready on {}", resolver.mode, resolver.addr));
+                            *state2.vpn.dns_relay.lock() = Some((stub, resolver));
+                            Ok::<_, anyhow::Error>(crate::dns_profile::LOOPBACK.to_string())
+                        }.await
+                    };
+                    match result {
+                        Ok(dns) => Some(dns),
+                        Err(error) => {
+                            state2.log(format!("[DNS] {error:#}"));
+                            state2.events.emit(Event::error(format!("DNS: {error:#}")));
+                            let _operation = state2.vpn.operation.lock().await;
+                            finish_vpn(&state2).await;
+                            state2.vpn.set_phase("error", "Не удалось запустить выбранный DNS");
+                            return;
+                        }
+                    }
+                } else { None };
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if kind_for_watchdog == ProtocolKind::Tots {
                     let _operation = state2.vpn.operation.lock().await;
                     if core_stopped(&state2) { break; }
-                    if let Err(error) = vpn::start_tots_routing(&state2.vpn, &state2.events) {
+                    if let Err(error) = vpn::start_tots_routing(&state2.vpn, chosen_dns.as_deref().unwrap_or(vpn::DEFAULT_DNS), &state2.events) {
                         state2.log(format!("[VPN] ToTS routing failed: {error:#}"));
                         state2.events.emit(Event::error(format!("ToTS routing failed: {error:#}")));
                         finish_vpn(&state2).await;
@@ -1572,8 +1631,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                 let ip = tun_ip
                     .clone()
                     .unwrap_or_else(|| vpn::DEFAULT_TUN_IP.to_string());
-                let dns = tun_dns
-                    .clone()
+                let dns = chosen_dns.or_else(|| tun_dns.clone())
                     .unwrap_or_else(|| vpn::DEFAULT_DNS.to_string());
                 let mut mtu = tun_mtu.unwrap_or(vpn::TUN_MTU);
                 if kind_for_watchdog == ProtocolKind::Rovs {

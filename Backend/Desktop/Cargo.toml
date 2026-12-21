@@ -11,6 +11,7 @@ name = "lalune-backend"
 path = "src/main.rs"
 
 [dependencies]
+lalune-dns = { path = "../../Core/lalune-dns" }
 # Async runtime + HTTP
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.7", features = ["macros", "json", "ws"] }
