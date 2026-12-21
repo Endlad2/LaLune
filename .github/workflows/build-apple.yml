@@ -465,7 +465,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
           EXEC="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
           test -x "$EXEC"
-          lipo -verify_arch arm64 "$EXEC"
+          lipo "$EXEC" -verify_arch arm64
           test -f "$APP/flutter_assets/AssetManifest.bin"
           test -f "$APP/Frameworks/App.framework/App"
           test -f "$APP/Frameworks/Flutter.framework/Flutter"
@@ -485,12 +485,12 @@ jobs:
           EXT="$APP/PlugIns/LaLuneTunnel.appex"
           python3 ../../scripts/verify-ios-tunnel-bundle.py "$APP" "$EXT"
           EXT_EXEC="$EXT/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$EXT/Info.plist")"
-          lipo -verify_arch arm64 "$EXT_EXEC"
+          lipo "$EXT_EXEC" -verify_arch arm64
           verify_links "$EXT_EXEC"
           verify_links "$EXEC"
           for framework in "$APP"/Frameworks/*.framework; do
             binary="$framework/$(basename "$framework" .framework)"
-            lipo -verify_arch arm64 "$binary"
+            lipo "$binary" -verify_arch arm64
             verify_links "$binary"
           done
           if [ -d "$APP/Contents" ]; then
