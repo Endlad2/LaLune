@@ -214,16 +214,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let ip = Ipv4Routing.parseIPv4Literal(address) else { return false }
             return ip & 0xFFFE0000 != 0xC6120000
         }) else { completion(Failure.configuration); return }
-        let routing = Ipv4Routing.profile(settings: settings, requiredIPs: resolverIPs.map { "\($0)/32" },
+        let controlRoutes = resolverIPs.map { "\($0)/32" }
+        let profileRouting = Ipv4Routing.profile(settings: settings, requiredIPs: controlRoutes,
+                                                 includeServices: false)
+        // Let iOS bypass only LAN and the actual transport resolvers. User
+        // rules are evaluated against the actual host/address in the bridge,
+        // never against a shared synthetic address.
+        let routing = Ipv4Routing.profile(settings: [:], requiredIPs: controlRoutes,
                                           includeServices: false)
-        // A virtual DNS address represents a hostname, not its real IP.
-        // With custom IP routes Soar cannot classify that traffic correctly.
-        guard (settings["ipRoutingIps"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !routing.whitelist else {
+        let cidrs = profileRouting.whitelist ? profileRouting.proxyCidrs
+            : profileRouting.bypassCidrs.filter { !routing.bypassCidrs.contains($0) }
+        let domains = profileRouting.coreDomainRules
+        let hasSplitRules = !domains.isEmpty || !cidrs.isEmpty
+        guard (!profileRouting.whitelist || hasSplitRules), domains.count <= 256, cidrs.count <= 256 else {
             completion(Failure.unsupported)
             return
         }
-        guard NativeCore.supports(routing) else { completion(Failure.unsupported); return }
+        let splitRules = hasSplitRules ? SoarPacketBridge.SplitRules(
+            allowlist: profileRouting.whitelist, domains: domains, cidrs: cidrs
+        ) : nil
         let dnsIPv4: UInt32?
         if let configured = settings["profileDnsIPv4"] {
             guard let text = configured as? String, let value = Ipv4Routing.parseIPv4Literal(text),
@@ -240,7 +249,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let ip = "10.66.67.12"
         let mtu: UInt16 = 1280
         do {
-            let bridge = try SoarPacketBridge(config: config, mtu: mtu, dnsIPv4: dnsIPv4, queue: queue, onPacket: { [weak self] packet in
+            let bridge = try SoarPacketBridge(config: config, mtu: mtu, dnsIPv4: dnsIPv4,
+                                              splitRules: splitRules, queue: queue, onPacket: { [weak self] packet in
                 guard let self, self.runID == id, self.isConnected, Self.validIPv4([UInt8](packet)) else { return }
                 if self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: AF_INET)]) {
                     self.rxBytes &+= UInt64(packet.count)
@@ -257,9 +267,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let deadline = DispatchWorkItem { [weak self] in self?.fail(Failure.timeout, id) }
             self.startDeadline = deadline
             queue.asyncAfter(deadline: .now() + .seconds(45), execute: deadline)
-            let dns = dnsIPv4.map(PacketCodec.ipv4String) ?? "198.18.0.1"
+            let virtualDNS = splitRules != nil || dnsIPv4 == nil
+            let dns = virtualDNS ? "198.18.0.1" : (dnsIPv4.map(PacketCodec.ipv4String) ?? "198.18.0.1")
             applyNetwork(id: id, ip: ip, resolvers: [dns], routing: routing,
-                         additionalRoutes: dnsIPv4 == nil ? ["198.18.0.0/15"] : [], mtu: Int(mtu))
+                         additionalRoutes: virtualDNS ? ["198.18.0.0/15"] : [], mtu: Int(mtu))
         } catch { completion(error) }
     }
 

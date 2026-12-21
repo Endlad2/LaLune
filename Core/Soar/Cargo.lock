@@ -1205,10 +1205,12 @@ dependencies = [
  "base64",
  "clap",
  "ed25519-dalek",
+ "hickory-proto",
  "jni 0.21.1",
  "serde",
  "serde_json",
  "soar",
+ "subtle",
  "tokio",
  "tun2proxy",
 ]

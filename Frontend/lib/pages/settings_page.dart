@@ -1043,8 +1043,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onChanged: (_) => _markDirty(),
           ),
         ),
-        if (isIos && !_isTots && !_isJorey && !_isMrtt &&
-            _selectedConfig?.protocol.toLowerCase() != 'soar')
+        if (isIos && !_isTots && !_isJorey && !_isMrtt && !_isWdtt)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: TextField(

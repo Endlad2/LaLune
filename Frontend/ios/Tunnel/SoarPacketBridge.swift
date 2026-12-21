@@ -5,6 +5,11 @@ import Foundation
 /// Data plane for Soar in the NetworkExtension process. Swift owns the
 /// packetFlow facing datagram socket; Rust owns a duplicate of its peer.
 final class SoarPacketBridge {
+    struct SplitRules {
+        let allowlist: Bool
+        let domains: [String]
+        let cidrs: [String]
+    }
     private var source: DispatchSourceRead?
     private var timer: DispatchSourceTimer?
     private var socket: Int32 = -1
@@ -32,7 +37,8 @@ final class SoarPacketBridge {
     }
 
     /// Call init, send and stop on the provider's serial owner queue.
-    init(config: [String: Any], mtu: UInt16, dnsIPv4: UInt32?, queue: DispatchQueue,
+    init(config: [String: Any], mtu: UInt16, dnsIPv4: UInt32?,
+         splitRules: SplitRules?, queue: DispatchQueue,
          onPacket: @escaping (Data) -> Void, onFailure: @escaping () -> Void) throws {
         self.mtu = Int(mtu)
         self.onPacket = onPacket
@@ -40,7 +46,27 @@ final class SoarPacketBridge {
         _ = try Self.ipv4Resolvers(for: config)
         let profile = config["soarConfig"] as? [String: Any] ?? config
         let json = String(decoding: try JSONSerialization.data(withJSONObject: profile), as: UTF8.self)
-        guard let socks = json.withCString({ lalune_soar_start($0, 0) }) else {
+        let resolver = dnsIPv4 ?? 0x08080808
+        let password: String?
+        let socksHandle: UnsafeMutableRawPointer?
+        if let splitRules {
+            // The route-aware listener can open direct egress. A throwaway
+            // credential prevents unrelated local clients from using it.
+            let credential = UUID().uuidString.lowercased()
+            password = credential
+            let rules = String(decoding: try JSONSerialization.data(withJSONObject: [
+                "allowlist": splitRules.allowlist, "domains": splitRules.domains,
+                "cidrs": splitRules.cidrs, "resolver": PacketCodec.ipv4String(resolver),
+                "password": credential,
+            ]), as: UTF8.self)
+            socksHandle = json.withCString { config in
+                rules.withCString { lalune_soar_start_routed(config, $0) }
+            }
+        } else {
+            password = nil
+            socksHandle = json.withCString { lalune_soar_start($0, 0) }
+        }
+        guard let socks = socksHandle else {
             throw Self.failure("Не удалось запустить локальный SOCKS5 Soar")
         }
         var descriptors: [Int32] = [-1, -1]
@@ -60,7 +86,9 @@ final class SoarPacketBridge {
         }
         let port = lalune_soar_port(socks)
         let handle: UnsafeMutableRawPointer?
-        if let dnsIPv4 {
+        if let password {
+            handle = password.withCString { lalune_soar_tun_start_routed(peer, mtu, port, resolver, $0) }
+        } else if let dnsIPv4 {
             handle = lalune_soar_tun_start_with_dns(peer, mtu, port, dnsIPv4)
         } else {
             handle = lalune_soar_tun_start(peer, mtu, port)
