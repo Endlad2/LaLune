@@ -6,17 +6,27 @@ use serde::Deserialize;
 use soar::client::{Client, ClientConfig};
 use subtle::ConstantTimeEq;
 
+#[cfg(any(target_os = "ios", all(test, unix)))]
 mod split;
+#[cfg(any(target_os = "ios", all(test, unix)))]
+use std::net::SocketAddrV4;
+#[cfg(any(target_os = "ios", all(test, unix)))]
+use tokio::net::TcpStream;
+
+#[cfg(any(target_os = "ios", all(test, unix)))]
+type RoutePolicy = Option<Arc<split::Policy>>;
+#[cfg(not(any(target_os = "ios", all(test, unix))))]
+type RoutePolicy = ();
 use std::{
     ffi::{CStr, c_char, c_void},
     io,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpListener as StdListener},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener as StdListener},
     sync::Arc,
     time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::{Semaphore, oneshot},
     task::JoinSet,
 };
@@ -170,7 +180,8 @@ async fn reply<S: AsyncWrite + Unpin>(stream: &mut S, code: u8) -> io::Result<()
 pub struct Server {
     listener: TcpListener,
     client: Arc<Client>,
-    policy: Option<Arc<split::Policy>>,
+    #[cfg(any(target_os = "ios", all(test, unix)))]
+    policy: RoutePolicy,
 }
 
 impl Server {
@@ -181,6 +192,7 @@ impl Server {
         Ok(Self {
             listener,
             client,
+            #[cfg(any(target_os = "ios", all(test, unix)))]
             policy: None,
         })
     }
@@ -198,13 +210,18 @@ impl Server {
                     let (mut socket, _) = pair?;
                     let Ok(permit) = capacity.clone().try_acquire_owned() else { continue };
                     let client = self.client.clone();
+                    #[cfg(any(target_os = "ios", all(test, unix)))]
                     let policy = self.policy.clone();
                     tasks.spawn(async move {
                         let _permit = permit;
+                        #[cfg(any(target_os = "ios", all(test, unix)))]
                         let password = policy.as_ref().map(|p| p.password.as_str());
+                        #[cfg(not(any(target_os = "ios", all(test, unix))))]
+                        let password = None;
                         let Ok(Ok(addr)) = tokio::time::timeout(
                             HANDSHAKE_TIMEOUT, destination_with_auth(&mut socket, password),
                         ).await else { return };
+                        #[cfg(any(target_os = "ios", all(test, unix)))]
                         if let Some(policy) = policy {
                             let end = tokio::time::Instant::now() + CONNECT_TIMEOUT;
                             let Ok(Ok((host, candidates))) = tokio::time::timeout_at(
@@ -254,6 +271,7 @@ impl Server {
     }
 }
 
+#[cfg(any(target_os = "ios", all(test, unix)))]
 async fn route_targets(
     client: &Client,
     policy: &split::Policy,
@@ -291,14 +309,10 @@ struct Handle {
 }
 
 fn start(json: &str, port: u16) -> io::Result<*mut c_void> {
-    start_with_policy(json, port, None)
+    start_with_policy(json, port, RoutePolicy::default())
 }
 
-fn start_with_policy(
-    json: &str,
-    port: u16,
-    policy: Option<Arc<split::Policy>>,
-) -> io::Result<*mut c_void> {
+fn start_with_policy(json: &str, port: u16, _policy: RoutePolicy) -> io::Result<*mut c_void> {
     if json.len() > 8192 {
         return Err(invalid("Soar config too large"));
     }
@@ -321,7 +335,8 @@ fn start_with_policy(
                     Ok::<_, io::Error>(Server {
                         listener: TcpListener::from_std(listener)?,
                         client: Arc::new(Client::new(config).await?),
-                        policy,
+                        #[cfg(any(target_os = "ios", all(test, unix)))]
+                        policy: _policy,
                     })
                 })?;
                 Ok((runtime, server))
@@ -370,6 +385,7 @@ pub unsafe extern "C" fn lalune_soar_start(
 /// Start an authenticated, routed loopback listener for the iOS packet bridge.
 /// # Safety
 /// Both pointers must be readable NUL-terminated UTF-8 strings.
+#[cfg(target_os = "ios")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lalune_soar_start_routed(
     config_json: *const c_char,
