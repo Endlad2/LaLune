@@ -21,6 +21,7 @@ class Settings {
     'turnTransport', 'turnHost', 'turnPort', 'validateVkHashes',
     'allowHashRedistribution', 'enableSmartTunnel', 'showCoreLogs',
     'shareVpn', 'desktopSocks5Mode', 'ipRoutingMode', 'ipRoutingIps',
+    'iosRoutingDomains',
     'androidAppRoutingMode', 'androidVpnApps', 'androidAutoSleepTunnel',
   ];
 
@@ -131,6 +132,7 @@ class Settings {
   // Global split tunneling (shared by all protocols).
   final String ipRoutingMode; // blacklist: listed IPs bypass VPN; whitelist: only listed IPs use VPN.
   final String ipRoutingIps; // one IPv4/IPv6 address or CIDR per line.
+  final String iosRoutingDomains; // domain suffixes used by native iOS cores.
   final String androidAppRoutingMode; // blacklist: selected apps bypass VPN; whitelist: only selected apps use VPN.
   final List<String> androidVpnApps;
   final bool androidAutoSleepTunnel;
@@ -210,6 +212,7 @@ class Settings {
     this.desktopSocks5Mode = false,
     this.ipRoutingMode = 'blacklist',
     this.ipRoutingIps = '',
+    this.iosRoutingDomains = '',
     this.androidAppRoutingMode = 'blacklist',
     this.dnsProfiles = const {},
     this.dnsSupportedTypes = const [],
@@ -311,6 +314,7 @@ class Settings {
       desktopSocks5Mode: (j['desktopSocks5Mode'] ?? false) as bool,
       ipRoutingMode: (j['ipRoutingMode'] ?? 'blacklist') as String,
       ipRoutingIps: (j['ipRoutingIps'] ?? '') as String,
+      iosRoutingDomains: (j['iosRoutingDomains'] ?? '') as String,
       androidAppRoutingMode: (j['androidAppRoutingMode'] ?? 'blacklist') as String,
       dnsProfiles: j['dns_profiles'] is Map
           ? Map<String, dynamic>.from(j['dns_profiles'] as Map)
@@ -401,6 +405,7 @@ class Settings {
         'desktopSocks5Mode': desktopSocks5Mode,
         'ipRoutingMode': ipRoutingMode,
         'ipRoutingIps': ipRoutingIps,
+        'iosRoutingDomains': iosRoutingDomains,
         'androidAppRoutingMode': androidAppRoutingMode,
         'dns_profiles': dnsProfiles,
         if (dnsSupportedTypes.isNotEmpty)
@@ -486,6 +491,7 @@ class Settings {
     bool? desktopSocks5Mode,
     String? ipRoutingMode,
     String? ipRoutingIps,
+    String? iosRoutingDomains,
     String? androidAppRoutingMode,
     Map<String, dynamic>? dnsProfiles,
     List<String>? dnsSupportedTypes,
@@ -569,6 +575,7 @@ class Settings {
         desktopSocks5Mode: desktopSocks5Mode ?? this.desktopSocks5Mode,
         ipRoutingMode: ipRoutingMode ?? this.ipRoutingMode,
         ipRoutingIps: ipRoutingIps ?? this.ipRoutingIps,
+        iosRoutingDomains: iosRoutingDomains ?? this.iosRoutingDomains,
         androidAppRoutingMode: androidAppRoutingMode ?? this.androidAppRoutingMode,
         dnsProfiles: dnsProfiles ?? this.dnsProfiles,
         dnsSupportedTypes: dnsSupportedTypes ?? this.dnsSupportedTypes,

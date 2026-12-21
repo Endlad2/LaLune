@@ -230,10 +230,19 @@ func testSplitRouting() {
     runner.check(policy.whitelist, "whitelist changes unmatched traffic to direct")
     runner.equal(policy.proxyCidrs, ["203.0.113.9/32", "203.0.113.10/31"], "exclude peer and LAN from proxy CIDRs")
     runner.equal(policy.proxyDomains, ["example.org"], "exclude service and malformed domains")
+    runner.equal(policy.coreDomainRules, ["example.org"], "native classifier receives normalized allowlist")
+    runner.check(policy.coreClassifiesAllowlist, "domain allowlist needs OS default-route capture")
+    runner.equal(policy.coreAllowlistCidrs, policy.proxyCidrs, "domain and IP allowlists are a union")
+    let ipOnly = Ipv4Routing.profile(settings: ["ipRoutingMode": "whitelist", "ipRoutingIps": "203.0.113.8"],
+                                    requiredIPs: [], includeServices: false)
+    runner.check(!ipOnly.coreClassifiesAllowlist, "IP-only allowlist keeps OS split routes")
+    runner.check(ipOnly.coreAllowlistCidrs.isEmpty, "no duplicate classification for IP-only routing")
     let blacklist = Ipv4Routing.profile(settings: ["ipRoutingIps": "203.0.113.8",
                                                     "iosRoutingDomains": "example.org"],
                                         requiredIPs: [], includeServices: false)
     runner.check(!blacklist.whitelist, "preserve default global proxy")
+    runner.equal(blacklist.coreDomainRules, ["example.org"], "native classifier receives normalized denylist")
+    runner.check(!blacklist.coreClassifiesAllowlist, "denylist keeps default tunnel")
     runner.check(blacklist.matchesDomain("sub.example.org"), "blacklist matches domain at a label boundary")
     runner.check(blacklist.bypassCidrs.contains("203.0.113.8/32"), "blacklist exports user IP as direct")
 }

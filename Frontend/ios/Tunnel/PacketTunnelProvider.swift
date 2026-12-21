@@ -28,6 +28,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var runID: UUID?
     private var bridge: PacketPump?
     private var soarBridge: SoarPacketBridge?
+    private var totsBridge: TotsPacketBridge?
     private var pendingStart: ((Error?) -> Void)?
     private var isConnected = false
     private var startDeadline: DispatchWorkItem?
@@ -73,6 +74,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             let kind = (config["protocol"] as? String) ?? (settings["protocol"] as? String) ?? ""
+            if kind.caseInsensitiveCompare("ToTS") == .orderedSame {
+                self.startTots(config, settings, object, completionHandler)
+                return
+            }
             if kind.caseInsensitiveCompare("Soar") == .orderedSame {
                 self.startSoar(config, settings, object, completionHandler)
                 return
@@ -140,7 +145,58 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         guard bridge.start() else { fail(Failure.bridge, id); return }
 
         applyNetwork(id: id, ip: ip, resolvers: resolvers, routing: core.routing,
-                     additionalRoutes: [], mtu: core.name == "RoVS" ? 1040 : 1280)
+                     additionalRoutes: [], mtu: core.name == "RoVS" ? 1040 : 1280,
+                     captureDomainRoutes: core.routing.coreClassifiesAllowlist)
+    }
+
+    private func startTots(_ profile: [String: Any], _ settings: [String: Any], _ request: [String: Any],
+                           _ completion: @escaping (Error?) -> Void) {
+        guard let link = profile["totsLink"] as? String else {
+            completion(Failure.configuration)
+            return
+        }
+        let initialRouting = Ipv4Routing.profile(settings: settings, requiredIPs: [], includeServices: false)
+        guard NativeCore.supports(initialRouting) else { completion(Failure.unsupported); return }
+        let resolvers: [String]
+        if let configured = settings["profileDnsIPv4"] {
+            guard let ip = configured as? String, Ipv4Routing.parseIPv4Literal(ip) != nil else {
+                completion(Failure.configuration)
+                return
+            }
+            resolvers = [ip]
+        } else {
+            resolvers = ["1.1.1.1", "8.8.8.8"]
+        }
+        let id = UUID()
+        do {
+            let bridge = try TotsPacketBridge(link: link, queue: queue, onReady: { [weak self] network in
+                guard let self, self.runID == id else { return }
+                let routing = Ipv4Routing.profile(settings: settings, requiredIPs: ["\(network.relayIP)/32"],
+                                                  includeServices: false)
+                guard !resolvers.contains(network.relayIP), NativeCore.supports(routing) else {
+                    self.fail(Failure.configuration, id)
+                    return
+                }
+                self.tunnelIP = network.tunnelIP
+                self.applyNetwork(id: id, ip: network.tunnelIP, resolvers: resolvers, routing: routing,
+                                  additionalRoutes: [], mtu: Int(network.mtu))
+            }, onPacket: { [weak self] packet in
+                guard let self, self.runID == id, self.isConnected, Self.validIPv4([UInt8](packet)) else { return }
+                if self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: AF_INET)]) {
+                    self.rxBytes &+= UInt64(packet.count)
+                }
+            }, onFailure: { [weak self] in self?.fail(Failure.bridge, id) })
+            self.totsBridge = bridge
+            self.runID = id
+            self.configID = (request["configId"] as? NSNumber)?.int64Value ?? 0
+            self.protocolName = "ToTS"
+            self.rxBytes = 0
+            self.txBytes = 0
+            self.pendingStart = completion
+            let deadline = DispatchWorkItem { [weak self] in self?.fail(Failure.timeout, id) }
+            self.startDeadline = deadline
+            queue.asyncAfter(deadline: .now() + .seconds(45), execute: deadline)
+        } catch { completion(error) }
     }
 
     private func startSoar(_ profile: [String: Any], _ settings: [String: Any], _ request: [String: Any],
@@ -158,21 +214,43 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let ip = Ipv4Routing.parseIPv4Literal(address) else { return false }
             return ip & 0xFFFE0000 != 0xC6120000
         }) else { completion(Failure.configuration); return }
-        let routing = Ipv4Routing.profile(settings: settings, requiredIPs: resolverIPs.map { "\($0)/32" },
+        let controlRoutes = resolverIPs.map { "\($0)/32" }
+        let profileRouting = Ipv4Routing.profile(settings: settings, requiredIPs: controlRoutes,
+                                                 includeServices: false)
+        // Let iOS bypass only LAN and the actual transport resolvers. User
+        // rules are evaluated against the actual host/address in the bridge,
+        // never against a shared synthetic address.
+        let routing = Ipv4Routing.profile(settings: [:], requiredIPs: controlRoutes,
                                           includeServices: false)
-        // A virtual DNS address represents a hostname, not its real IP.
-        // With custom IP routes Soar cannot classify that traffic correctly.
-        guard (settings["ipRoutingIps"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !routing.whitelist else {
+        let cidrs = profileRouting.whitelist ? profileRouting.proxyCidrs
+            : profileRouting.bypassCidrs.filter { !routing.bypassCidrs.contains($0) }
+        let domains = profileRouting.coreDomainRules
+        let hasSplitRules = !domains.isEmpty || !cidrs.isEmpty
+        guard (!profileRouting.whitelist || hasSplitRules), domains.count <= 256, cidrs.count <= 256 else {
             completion(Failure.unsupported)
             return
         }
-        guard NativeCore.supports(routing) else { completion(Failure.unsupported); return }
+        let splitRules = hasSplitRules ? SoarPacketBridge.SplitRules(
+            allowlist: profileRouting.whitelist, domains: domains, cidrs: cidrs
+        ) : nil
+        let dnsIPv4: UInt32?
+        if let configured = settings["profileDnsIPv4"] {
+            guard let text = configured as? String, let value = Ipv4Routing.parseIPv4Literal(text),
+                  value >> 24 != 0, value >> 24 != 127, value >> 24 < 224,
+                  value & 0xFFFE0000 != 0xC6120000 else {
+                completion(Failure.configuration)
+                return
+            }
+            dnsIPv4 = value
+        } else {
+            dnsIPv4 = nil
+        }
         let id = UUID()
         let ip = "10.66.67.12"
         let mtu: UInt16 = 1280
         do {
-            let bridge = try SoarPacketBridge(config: config, mtu: mtu, queue: queue, onPacket: { [weak self] packet in
+            let bridge = try SoarPacketBridge(config: config, mtu: mtu, dnsIPv4: dnsIPv4,
+                                              splitRules: splitRules, queue: queue, onPacket: { [weak self] packet in
                 guard let self, self.runID == id, self.isConnected, Self.validIPv4([UInt8](packet)) else { return }
                 if self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: AF_INET)]) {
                     self.rxBytes &+= UInt64(packet.count)
@@ -189,16 +267,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let deadline = DispatchWorkItem { [weak self] in self?.fail(Failure.timeout, id) }
             self.startDeadline = deadline
             queue.asyncAfter(deadline: .now() + .seconds(45), execute: deadline)
-            applyNetwork(id: id, ip: ip, resolvers: ["198.18.0.1"], routing: routing,
-                         additionalRoutes: ["198.18.0.0/15"], mtu: Int(mtu))
+            let virtualDNS = splitRules != nil || dnsIPv4 == nil
+            let dns = virtualDNS ? "198.18.0.1" : (dnsIPv4.map(PacketCodec.ipv4String) ?? "198.18.0.1")
+            applyNetwork(id: id, ip: ip, resolvers: [dns], routing: routing,
+                         additionalRoutes: virtualDNS ? ["198.18.0.0/15"] : [], mtu: Int(mtu))
         } catch { completion(error) }
     }
 
     private func applyNetwork(id: UUID, ip: String, resolvers: [String], routing: Ipv4Routing,
-                              additionalRoutes: [String], mtu: Int) {
+                              additionalRoutes: [String], mtu: Int,
+                              captureDomainRoutes: Bool = false) {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         let ipv4 = NEIPv4Settings(addresses: [ip], subnetMasks: ["255.255.255.255"])
-        ipv4.includedRoutes = routing.whitelist
+        ipv4.includedRoutes = routing.whitelist && !captureDomainRoutes
             ? (routing.proxyCidrs + additionalRoutes + resolvers.map { "\($0)/32" }).compactMap(Self.route)
             : [NEIPv4Route.default()]
         // A DNS address overlapping a bypass cannot be advertised while routed
@@ -263,13 +344,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func readPackets(_ id: UUID) {
         packetFlow.readPackets { [weak self] packets, protocols in
             self?.queue.async { [weak self] in
-                guard let self, self.runID == id, self.isConnected, self.bridge != nil || self.soarBridge != nil else { return }
+                guard let self, self.runID == id, self.isConnected, self.bridge != nil || self.soarBridge != nil || self.totsBridge != nil else { return }
                 for (data, family) in zip(packets, protocols) where family.int32Value == AF_INET {
                     let bytes = [UInt8](data)
                     guard self.isConnected, Self.validIPv4(bytes) else { continue }
                     self.txBytes &+= UInt64(bytes.count)
                     self.bridge?.send(bytes)
                     self.soarBridge?.send(data)
+                    self.totsBridge?.send(data)
                 }
                 if self.isConnected { self.readPackets(id) }
             }
@@ -288,6 +370,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         bridge = nil
         soarBridge?.stop()
         soarBridge = nil
+        totsBridge?.stop()
+        totsBridge = nil
         startDeadline?.cancel()
         startDeadline = nil
     }
@@ -437,15 +521,16 @@ private struct NativeCore {
         let host = URLComponents(string: "lalune://\(peer)")?.host ?? peer
         let required = Ipv4Routing.parseIPv4Literal(host).map { ["\(PacketCodec.ipv4String($0))/32"] } ?? []
         routing = Ipv4Routing.profile(settings: settings, requiredIPs: required, includeServices: false)
-        // The existing core ABI can keep its own control sockets working but
-        // does not expose a hostname for each raw packet. Do not silently
-        // accept a rule that would select the wrong route.
-        guard Self.supports(routing) else { throw PacketTunnelProvider.Failure.unsupported }
+        guard Self.supports(routing, classifiesDomains: true) else {
+            throw PacketTunnelProvider.Failure.unsupported
+        }
     }
 
-    static func supports(_ routing: Ipv4Routing) -> Bool {
-        routing.bypassDomains.isEmpty && routing.proxyDomains.isEmpty
-            && (!routing.whitelist || !routing.proxyCidrs.isEmpty)
+    static func supports(_ routing: Ipv4Routing, classifiesDomains: Bool = false) -> Bool {
+        let hasDomains = !routing.coreDomainRules.isEmpty
+        return (classifiesDomains || !hasDomains)
+            && (!routing.whitelist || !routing.proxyCidrs.isEmpty || hasDomains)
+            && routing.coreDomainRules.count <= 256
             && routing.proxyCidrs.count + routing.bypassCidrs.count <= 256
     }
 
@@ -470,22 +555,29 @@ private struct NativeCore {
     func run(listen: String) -> Int32 {
         if name == "RoVS", rovs_prepare_session(runtimeToken.cString(using: .utf8)) != 0 { return -1 }
         let cstr: (String) -> [CChar]? = { $0.cString(using: .utf8) }
+        let domainList = routing.coreDomainRules.joined(separator: ",")
+        let ipList = routing.coreAllowlistCidrs.joined(separator: ",")
+        let domainRouting = !domainList.isEmpty
+        let ipRouting = !ipList.isEmpty
         switch name {
         case "RoVS":
             return rovs_run_extended(cstr(peer), cstr(hashes), cstr(password), cstr(listen), workers,
                 cstr(vkHashMode), cstr(vkAuthMode), cstr(captchaMode), cstr(fingerprint), cstr(clientIDs),
                 cstr(obfs), cstr(turnTransport), cstr("auto"), 0, cstr(""), cstr(turnHost), cstr(""), cstr(turnPort),
-                validate, cstr(""), false, false, false, false, cstr(""), false, false, cstr(""), false)
+                validate, cstr(""), domainRouting, false, false, routing.coreClassifiesAllowlist,
+                cstr(domainList), ipRouting, ipRouting, cstr(ipList), false)
         case "CSQTTR":
             return csqttr_run_extended(cstr(peer), cstr(hashes), cstr(password), cstr(listen), workers,
                 cstr(vkHashMode), cstr(vkAuthMode), cstr(captchaMode), cstr(fingerprint), cstr(clientIDs),
                 cstr(obfs), cstr(turnTransport), cstr("auto"), 0, cstr(""), cstr(""), cstr(""), cstr(""),
-                validate, cstr(""), false, false, false, false, cstr(""), false, false, cstr(""), false)
+                validate, cstr(""), domainRouting, false, false, routing.coreClassifiesAllowlist,
+                cstr(domainList), ipRouting, ipRouting, cstr(ipList), false)
         default:
             return csqtt_run(cstr(peer), cstr(hashes), cstr(password), cstr(listen), workers,
                 cstr(vkHashMode), cstr(vkAuthMode), cstr(captchaMode), cstr(fingerprint), cstr(clientIDs),
                 cstr(obfs), cstr(turnTransport), cstr("auto"), 0, cstr(""), cstr(""), cstr(""), cstr(""),
-                validate, cstr(""), false, false, false, false, cstr(""), false, false, cstr(""), false)
+                validate, cstr(""), domainRouting, false, false, routing.coreClassifiesAllowlist,
+                cstr(domainList), ipRouting, ipRouting, cstr(ipList), false)
         }
     }
 }

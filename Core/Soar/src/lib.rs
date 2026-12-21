@@ -4,6 +4,19 @@ use base64::{Engine as _, engine::general_purpose};
 use ed25519_dalek::VerifyingKey;
 use serde::Deserialize;
 use soar::client::{Client, ClientConfig};
+use subtle::ConstantTimeEq;
+
+#[cfg(any(target_os = "ios", all(test, unix)))]
+mod split;
+#[cfg(any(target_os = "ios", all(test, unix)))]
+use std::net::SocketAddrV4;
+#[cfg(any(target_os = "ios", all(test, unix)))]
+use tokio::net::TcpStream;
+
+#[cfg(any(target_os = "ios", all(test, unix)))]
+type RoutePolicy = Option<Arc<split::Policy>>;
+#[cfg(not(any(target_os = "ios", all(test, unix))))]
+type RoutePolicy = ();
 use std::{
     ffi::{CStr, c_char, c_void},
     io,
@@ -78,7 +91,15 @@ impl Config {
     }
 }
 
+#[cfg(test)]
 async fn destination<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> io::Result<String> {
+    destination_with_auth(stream, None).await
+}
+
+async fn destination_with_auth<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    password: Option<&str>,
+) -> io::Result<String> {
     let mut greeting = [0; 2];
     stream.read_exact(&mut greeting).await?;
     if greeting[0] != 5 || greeting[1] == 0 {
@@ -86,11 +107,28 @@ async fn destination<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> io::R
     }
     let mut methods = vec![0; greeting[1] as usize];
     stream.read_exact(&mut methods).await?;
-    if !methods.contains(&0) {
+    let method = if password.is_some() { 2 } else { 0 };
+    if !methods.contains(&method) {
         stream.write_all(&[5, 0xff]).await?;
         return Err(invalid("SOCKS5 authentication method unsupported"));
     }
-    stream.write_all(&[5, 0]).await?;
+    stream.write_all(&[5, method]).await?;
+    if let Some(password) = password {
+        let version = stream.read_u8().await?;
+        let user_len = stream.read_u8().await? as usize;
+        let mut user = vec![0; user_len];
+        stream.read_exact(&mut user).await?;
+        let pass_len = stream.read_u8().await? as usize;
+        let mut secret = vec![0; pass_len];
+        stream.read_exact(&mut secret).await?;
+        let ok = version == 1
+            && bool::from(user.as_slice().ct_eq(b"lalune"))
+            && bool::from(secret.as_slice().ct_eq(password.as_bytes()));
+        stream.write_all(&[1, u8::from(!ok)]).await?;
+        if !ok {
+            return Err(invalid("SOCKS5 authentication failed"));
+        }
+    }
     let mut request = [0; 4];
     stream.read_exact(&mut request).await?;
     if request[0] != 5 || request[2] != 0 {
@@ -142,6 +180,8 @@ async fn reply<S: AsyncWrite + Unpin>(stream: &mut S, code: u8) -> io::Result<()
 pub struct Server {
     listener: TcpListener,
     client: Arc<Client>,
+    #[cfg(any(target_os = "ios", all(test, unix)))]
+    policy: RoutePolicy,
 }
 
 impl Server {
@@ -149,7 +189,12 @@ impl Server {
         let config = config.into_client()?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let client = Arc::new(Client::new(config).await?);
-        Ok(Self { listener, client })
+        Ok(Self {
+            listener,
+            client,
+            #[cfg(any(target_os = "ios", all(test, unix)))]
+            policy: None,
+        })
     }
 
     pub fn port(&self) -> io::Result<u16> {
@@ -165,11 +210,50 @@ impl Server {
                     let (mut socket, _) = pair?;
                     let Ok(permit) = capacity.clone().try_acquire_owned() else { continue };
                     let client = self.client.clone();
+                    #[cfg(any(target_os = "ios", all(test, unix)))]
+                    let policy = self.policy.clone();
                     tasks.spawn(async move {
                         let _permit = permit;
-                        let Ok(Ok(addr)) =
-                            tokio::time::timeout(HANDSHAKE_TIMEOUT, destination(&mut socket)).await
-                        else { return };
+                        #[cfg(any(target_os = "ios", all(test, unix)))]
+                        let password = policy.as_ref().map(|p| p.password.as_str());
+                        #[cfg(not(any(target_os = "ios", all(test, unix))))]
+                        let password = None;
+                        let Ok(Ok(addr)) = tokio::time::timeout(
+                            HANDSHAKE_TIMEOUT, destination_with_auth(&mut socket, password),
+                        ).await else { return };
+                        #[cfg(any(target_os = "ios", all(test, unix)))]
+                        if let Some(policy) = policy {
+                            let end = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+                            let Ok(Ok((host, candidates))) = tokio::time::timeout_at(
+                                end, route_targets(&client, &policy, &addr),
+                            ).await else { let _ = reply(&mut socket, 4).await; return; };
+                            for (i, dst) in candidates.iter().enumerate() {
+                                let remaining = (candidates.len() - i) as u32;
+                                let deadline = tokio::time::Instant::now()
+                                    + end.saturating_duration_since(tokio::time::Instant::now()) / remaining;
+                                // A failed attempt can try another validated DNS answer,
+                                // but its planned tunnel/direct route is never replaced.
+                                if policy.use_tunnel(&host, *dst) {
+                                    if let Ok(Ok(mut tunnel)) = tokio::time::timeout_at(
+                                        deadline, client.connect(&dst.to_string()),
+                                    ).await {
+                                        if reply(&mut socket, 0).await.is_ok() {
+                                            let _ = tokio::io::copy_bidirectional(&mut socket, &mut tunnel).await;
+                                        }
+                                        return;
+                                    }
+                                } else if let Ok(Ok(mut direct)) = tokio::time::timeout_at(
+                                    deadline, TcpStream::connect(SocketAddr::V4(*dst)),
+                                ).await {
+                                    if reply(&mut socket, 0).await.is_ok() {
+                                        let _ = tokio::io::copy_bidirectional(&mut socket, &mut direct).await;
+                                    }
+                                    return;
+                                }
+                            }
+                            let _ = reply(&mut socket, 4).await;
+                            return;
+                        }
                         let Ok(Ok(mut tunnel)) =
                             tokio::time::timeout(CONNECT_TIMEOUT, client.connect(&addr)).await
                         else {
@@ -187,6 +271,37 @@ impl Server {
     }
 }
 
+#[cfg(any(target_os = "ios", all(test, unix)))]
+async fn route_targets(
+    client: &Client,
+    policy: &split::Policy,
+    address: &str,
+) -> io::Result<(String, Vec<SocketAddrV4>)> {
+    if let Ok(literal) = address.parse::<SocketAddr>() {
+        return match literal {
+            SocketAddr::V4(ip) if split::forwardable(*ip.ip()) => {
+                Ok((ip.ip().to_string(), vec![ip]))
+            }
+            _ => Err(invalid("invalid routed Soar destination")),
+        };
+    }
+    let (host, port) = address
+        .rsplit_once(':')
+        .ok_or_else(|| invalid("invalid host"))?;
+    let port = port.parse::<u16>().map_err(|_| invalid("invalid port"))?;
+    if port == 0 || !valid_name(host) {
+        return Err(invalid("invalid routed Soar destination"));
+    }
+    let resolver = SocketAddrV4::new(policy.resolver, 53).to_string();
+    let mut dns = client.connect(&resolver).await?;
+    let candidates = split::lookup_v4(&mut dns, host)
+        .await?
+        .into_iter()
+        .map(|ip| SocketAddrV4::new(ip, port))
+        .collect();
+    Ok((host.to_owned(), candidates))
+}
+
 struct Handle {
     port: u16,
     stop: oneshot::Sender<()>,
@@ -194,6 +309,10 @@ struct Handle {
 }
 
 fn start(json: &str, port: u16) -> io::Result<*mut c_void> {
+    start_with_policy(json, port, RoutePolicy::default())
+}
+
+fn start_with_policy(json: &str, port: u16, _policy: RoutePolicy) -> io::Result<*mut c_void> {
     if json.len() > 8192 {
         return Err(invalid("Soar config too large"));
     }
@@ -216,6 +335,8 @@ fn start(json: &str, port: u16) -> io::Result<*mut c_void> {
                     Ok::<_, io::Error>(Server {
                         listener: TcpListener::from_std(listener)?,
                         client: Arc::new(Client::new(config).await?),
+                        #[cfg(any(target_os = "ios", all(test, unix)))]
+                        policy: _policy,
                     })
                 })?;
                 Ok((runtime, server))
@@ -261,8 +382,32 @@ pub unsafe extern "C" fn lalune_soar_start(
     start(json, listen_port).unwrap_or(std::ptr::null_mut())
 }
 
+/// Start an authenticated, routed loopback listener for the iOS packet bridge.
 /// # Safety
-/// Pass null, or a live handle from `lalune_soar_start` not being stopped concurrently.
+/// Both pointers must be readable NUL-terminated UTF-8 strings.
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lalune_soar_start_routed(
+    config_json: *const c_char,
+    policy_json: *const c_char,
+) -> *mut c_void {
+    if config_json.is_null() || policy_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(config) = (unsafe { CStr::from_ptr(config_json) }).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(rules) = (unsafe { CStr::from_ptr(policy_json) }).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(policy) = split::Policy::from_json(rules) else {
+        return std::ptr::null_mut();
+    };
+    start_with_policy(config, 0, Some(Arc::new(policy))).unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// Pass null, or a live Soar handle not being stopped concurrently.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lalune_soar_port(handle: *const c_void) -> u16 {
     unsafe { handle.cast::<Handle>().as_ref() }.map_or(0, |h| h.port)
@@ -358,5 +503,37 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(test)]
+mod routed_socks_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn routed_listener_requires_its_ephemeral_credential() {
+        let (mut client, mut peer) = tokio::io::duplex(128);
+        let client_job = async {
+            client.write_all(&[5, 1, 0]).await.unwrap();
+            assert_eq!(client.read_u16().await.unwrap(), 0x05ff);
+        };
+        let (_, e) = tokio::join!(client_job, destination_with_auth(&mut peer, Some("secret")));
+        assert!(e.is_err());
+
+        let (mut client, mut peer) = tokio::io::duplex(128);
+        let client_job = async {
+            client.write_all(&[5, 1, 2]).await.unwrap();
+            assert_eq!(client.read_u16().await.unwrap(), 0x0502);
+            client.write_all(&[1, 6]).await.unwrap();
+            client.write_all(b"lalune").await.unwrap();
+            client.write_u8(6).await.unwrap();
+            client.write_all(b"secret").await.unwrap();
+            assert_eq!(client.read_u16().await.unwrap(), 0x0100);
+            client
+                .write_all(&[5, 1, 0, 1, 192, 0, 2, 1, 1, 187])
+                .await
+                .unwrap();
+        };
+        let (_, r) = tokio::join!(client_job, destination_with_auth(&mut peer, Some("secret")));
+        assert_eq!(r.unwrap(), "192.0.2.1:443");
+    }
+}
+#[cfg(any(target_os = "ios", all(test, unix)))]
 mod ios_tun;

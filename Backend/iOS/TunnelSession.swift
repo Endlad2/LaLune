@@ -85,7 +85,7 @@ final class TunnelSession {
             == providerBundleIdentifier
     }
 
-    static let plainDnsProtocols = ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR", "CSQTTR 2.5.2", "RoVS"]
+    static let plainDnsProtocols = ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR", "CSQTTR 2.5.2", "RoVS", "Soar", "ToTS"]
 
     private static func plainDnsIPv4(_ input: String) -> String? {
         let octets = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -109,7 +109,7 @@ final class TunnelSession {
                 completion(.failure(Failure("VPN уже запущен или меняет состояние")))
                 return
             }
-            let profileKeys: Set<String> = ["protocol", "peer", "password", "hashes", "soarConfig"]
+            let profileKeys: Set<String> = ["protocol", "peer", "password", "hashes", "soarConfig", "totsLink"]
             let settingsKeys: Set<String> = [
                 "protocol", "peer", "password", "vkHashes", "authMode", "workers",
                 "fingerprint", "clientIds", "obfs", "turnTransport", "turnHost", "turnPort",

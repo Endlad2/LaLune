@@ -12,11 +12,16 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "../../Core/ToTS-iOS/include/LaLuneToTS.h"
 
 void *lalune_soar_start(const char *config_json, uint16_t listen_port);
+void *lalune_soar_start_routed(const char *config_json, const char *policy_json);
 uint16_t lalune_soar_port(void *handle);
 void lalune_soar_stop(void *handle);
 void *lalune_soar_tun_start(int32_t fd, uint16_t mtu, uint16_t port);
+/* DNS IPv4 address in numeric network byte order. */
+void *lalune_soar_tun_start_with_dns(int32_t fd, uint16_t mtu, uint16_t port, uint32_t dns_ipv4);
+void *lalune_soar_tun_start_routed(int32_t fd, uint16_t mtu, uint16_t port, uint32_t dns_ipv4, const char *password);
 bool lalune_soar_tun_running(const void *handle);
 void lalune_soar_tun_stop(void *handle);
 

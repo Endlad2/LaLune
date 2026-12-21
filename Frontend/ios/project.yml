@@ -151,6 +151,8 @@ targets:
       - sdk: NetworkExtension.framework
       - framework: Soar/LaluneSoar.xcframework
         embed: false
+      - framework: ToTS/LaLuneToTS.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(LALUNE_IOS_BUNDLE_ID).tunnel"
