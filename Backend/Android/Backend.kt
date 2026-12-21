@@ -2110,6 +2110,7 @@ class Backend(private val context: Context) {
 
             return beginVpnService(
                 selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null,
+                protocolOverride = PROTO_TOTS, profileDns = profileDns,
             )
         } else {
             try { totsRuntimeFile.delete() } catch (_: Exception) {}
@@ -2252,6 +2253,7 @@ class Backend(private val context: Context) {
 
         return beginVpnService(
             selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null, protocolOverride = protocol,
+            profileDns = profileDns,
         )
     }
 
@@ -2260,7 +2262,9 @@ class Backend(private val context: Context) {
         temporary: Boolean,
         fromTile: Boolean = false,
         protocolOverride: String? = null,
+        profileDns: JSONObject? = null,
     ): Pair<Int, String> {
+        pendingVpnDns = profileDns?.toString()
         LaLuneVpnService.snapshotConfigId = selectedId
         LaLuneVpnService.snapshotProtocol = protocolOverride ?: runCatching {
             findConfig(selectedId)?.optString("protocol").orEmpty()
@@ -2275,6 +2279,7 @@ class Backend(private val context: Context) {
                 if (fromTile) luaRuntime?.onConnect()
                 return 200 to jsonOk("ok" to true, "status" to "connecting")
             }
+            pendingVpnDns = null
             LaLuneVpnService.snapshotConfigId = 0
             if (fromTile) {
                 LaLuneVpnService.snapshotProtocol = ""
@@ -2698,6 +2703,7 @@ class Backend(private val context: Context) {
     }
 
     fun onVpnPermissionDenied() {
+        pendingVpnDns = null
         addLog("[VPN] permission denied")
         vpnConnected = false
         vpnState = "error"
@@ -2708,8 +2714,14 @@ class Backend(private val context: Context) {
         )
     }
 
+    @Volatile private var pendingVpnDns: String? = null
+
     private fun startVpnService(): Boolean {
-        val i = Intent(context, LaLuneVpnService::class.java).apply { action = "START" }
+        val i = Intent(context, LaLuneVpnService::class.java).apply {
+            action = "START"
+            putExtra(LaLuneVpnService.EXTRA_PROFILE_DNS, pendingVpnDns)
+        }
+        pendingVpnDns = null
         addLog("[VPN] starting LaLuneVpnService")
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

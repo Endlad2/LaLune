@@ -94,6 +94,7 @@ class LaLuneVpnService : VpnService() {
         const val MESSAGE_REATTACHING = "Возвращаю туннель"
 
         const val ACTION_STATUS = "com.lalune.lalune.VPN_STATUS"
+        const val EXTRA_PROFILE_DNS = "profile_dns"
         const val ACTION_SETTINGS_CHANGED = "com.lalune.lalune.SETTINGS_CHANGED"
         const val SETTING_AUTO_SLEEP = "androidAutoSleepTunnel"
         const val ACTION_LOG = "com.lalune.lalune.VPN_LOG"
@@ -194,6 +195,8 @@ class LaLuneVpnService : VpnService() {
     private var soarProxy: Long = 0
     private var soarTun: Long = 0
     private var profileDnsStarted = false
+    private var profileDnsJson: String? = null
+    private var profileDnsFailure: String? = null
     @Volatile private var isRunning = false
     @Volatile private var tunEstablished = false
     @Volatile private var tunnelGeneration = 0L
@@ -238,6 +241,8 @@ class LaLuneVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "START" -> if (!isRunning && !stopping) {
+                profileDnsJson = intent.getStringExtra(EXTRA_PROFILE_DNS)
+                profileDnsFailure = null
                 notifyLog(this, "[VPN] START received; configId=$snapshotConfigId")
                 isRunning = true
                 snapshotTunnelSleeping = false
@@ -483,7 +488,8 @@ class LaLuneVpnService : VpnService() {
     private suspend fun reconcileTunnel(): Boolean = tunnelMutex.withLock {
         if (!isRunning || !coreReady) return@withLock true
         val routing = readRoutingSettings()
-        val autoSleep = !killSwitch(this) && routing.optBoolean(SETTING_AUTO_SLEEP, true)
+        val autoSleep = profileDnsJson == null && !killSwitch(this) &&
+            routing.optBoolean(SETTING_AUTO_SLEEP, true)
         autoSleepEnabled = autoSleep
         val interactive = isDeviceInteractive()
 
@@ -517,6 +523,11 @@ class LaLuneVpnService : VpnService() {
         }
 
         if (!establishTunLocked(routing)) {
+            profileDnsFailure?.let { message ->
+                publishState("error", false, message)
+                scope.launch(Dispatchers.Main) { onTunnelFailure() }
+                return@withLock true
+            }
             if (isRunning && packetRuntime != null && !snapshotConnected) {
                 publishState("error", false, "Не удалось создать TUN для $snapshotProtocol")
                 scope.launch(Dispatchers.Main) { onTunnelFailure() }
@@ -552,7 +563,7 @@ class LaLuneVpnService : VpnService() {
                 else -> MTU
             }
             if (isRovs) notifyLog(this, "[VPN] RoVS TUN MTU=$tunMtu")
-            val customDns = routing.optJSONObject("dns_profiles")?.optJSONObject(snapshotConfigId.toString())
+            val customDns = profileDnsJson?.let(::JSONObject)
             val proxyDnsArgs = customDns?.let(DnsProfile::proxyArgs)
             val dnsList = if (customDns != null) {
                 check(!isSoar && !isJorey && routing.optString("ipRoutingMode") != "whitelist" &&
@@ -681,6 +692,8 @@ class LaLuneVpnService : VpnService() {
                 val ready = LaluneDns.start(proxyDnsArgs)
                 profileDnsStarted = true
                 notifyLog(this, "[DNS] $ready; запросы Android: IPv4 UDP")
+            } else if (customDns != null) {
+                notifyLog(this, "[DNS] Обычный IPv4 DNS: ${dnsList.single()}")
             }
             val iface = checkNotNull(builder.establish()) { "Нет разрешения для VPN" }
             vpnInterface = iface
@@ -757,6 +770,10 @@ class LaLuneVpnService : VpnService() {
             true
         } catch (e: Exception) {
             Log.e(TAG, "establishTun: ${e.message}", e)
+            if (profileDnsJson != null) {
+                profileDnsFailure = "Не удалось запустить TUN с DNS профиля"
+                notifyLog(this, "[DNS] ${profileDnsFailure}: ${e.message ?: e.javaClass.simpleName}")
+            }
             if (isRunning) holdTraffic()
             teardownTunnelOnlyLocked("establish failed")
             false
@@ -808,7 +825,7 @@ class LaLuneVpnService : VpnService() {
                             plain.contains("ToTS Android TUN connected", ignoreCase = true) ||
                                 plain.startsWith("JOREY_TUN_READY ") -> coreTunReady.complete(true)
                             line.contains("[CORE] process exited") -> {
-                                if (!coreTunReady.complete(false) && joreyLink != null && isRunning) {
+                                if (!coreTunReady.complete(false) && isRunning) {
                                     scope.launch(Dispatchers.Main) { onTunnelFailure() }
                                 }
                             }
