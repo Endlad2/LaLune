@@ -1,7 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const dnsTypeNames = {
+const Map<String, String> dnsTypeNames = {
   'dns': 'Обычный DNS',
+  'doh': 'DoH',
+  'dot': 'DoT',
+  'doq': 'DoQ',
+  'auto': 'Авто',
+};
+
+const Map<String, Map<String, String>> dnsPresets = {
+  'dns': {
+    'Яндекс': '77.88.8.8',
+    'Google': '8.8.8.8',
+    'Cloudflare': '1.1.1.1',
+    'Quad9': '9.9.9.9',
+    'AdGuard (без фильтрации)': '94.140.14.140',
+  },
   'doh': {
     'Cloudflare': 'https://cloudflare-dns.com/dns-query|1.1.1.1',
     'Google': 'https://dns.google/dns-query|8.8.8.8',
@@ -22,22 +36,6 @@ const dnsTypeNames = {
     'AdGuard (без фильтрации)':
         'quic://unfiltered.adguard-dns.com|94.140.14.140',
     'AdGuard (с фильтрацией)': 'quic://dns.adguard-dns.com|94.140.14.14',
-  },
-};
-
-const dnsPresets = {
-  'dns': {
-    'Яндекс': '77.88.8.8',
-    'Google': '8.8.8.8',
-    'Cloudflare': '1.1.1.1',
-    'Quad9': '9.9.9.9',
-    'AdGuard (без фильтрации)': '94.140.14.140',
-  },
-  'doh': {'Cloudflare': 'https://cloudflare-dns.com/dns-query|1.1.1.1'},
-  'dot': {'Google': 'tls://dns.google|8.8.8.8'},
-  'doq': {
-    'AdGuard (без фильтрации)':
-        'quic://unfiltered.adguard-dns.com|94.140.14.140',
   },
 };
 
