@@ -15,6 +15,17 @@ void main() {
     expect(stored.forRovs().authMode, 'vkWorkspace');
     expect(Settings.fromJson(stored.toJson()).forRovs().workers, 30);
   });
+  test('iOS domain allowlist is kept apart from the main profile', () {
+    final original = Settings(iosRoutingDomains: 'direct.example');
+    final changed = original.forRovs().copyWith(
+      iosRoutingDomains: 'work.example',
+      ipRoutingMode: 'whitelist',
+    );
+    final decoded = Settings.fromJson(changed.storeRovsView(original).toJson());
+    expect(decoded.iosRoutingDomains, 'direct.example');
+    expect(decoded.forRovs().iosRoutingDomains, 'work.example');
+    expect(decoded.forRovs().ipRoutingMode, 'whitelist');
+  });
   test('RoVS URI retains its protocol', () {
     expect(detectConfigInput('rovs://connect?peer=example.test')?.protocol, 'RoVS');
   });

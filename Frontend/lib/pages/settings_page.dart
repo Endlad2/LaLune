@@ -257,6 +257,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _mrttTurnHostsCtl = TextEditingController();
 
   final _ipRoutingIpsCtl = TextEditingController();
+  final _iosRoutingDomainsCtl = TextEditingController();
   String _ipRoutingMode = 'blacklist';
   String _androidAppRoutingMode = 'blacklist';
   Set<String> _androidVpnApps = <String>{};
@@ -328,6 +329,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _mrttDeviceIdCtl.dispose();
     _mrttTurnHostsCtl.dispose();
     _ipRoutingIpsCtl.dispose();
+    _iosRoutingDomainsCtl.dispose();
     _dnsAddressCtl.dispose();
     for (final controller in _autoDnsAddress.values) { controller.dispose(); }
     super.dispose();
@@ -376,6 +378,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _desktopSocks5Mode = s.desktopSocks5Mode;
     _ipRoutingMode = _isDesktop ? 'blacklist' : s.ipRoutingMode;
     _ipRoutingIpsCtl.text = s.ipRoutingIps;
+    _iosRoutingDomainsCtl.text = s.iosRoutingDomains;
     _androidAppRoutingMode = s.androidAppRoutingMode;
     _androidVpnApps = s.androidVpnApps.toSet();
 
@@ -496,6 +499,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       desktopSocks5Mode: _desktopSocks5Mode,
       ipRoutingMode: _ipRoutingMode,
       ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
+      iosRoutingDomains: _iosRoutingDomainsCtl.text.trim(),
       androidAppRoutingMode: _androidAppRoutingMode,
       androidVpnApps: _androidVpnApps.toList()..sort(),
       totsWorkers: (int.tryParse(_totsWorkersCtl.text.trim()) ?? 1).clamp(1, 256).toInt(),
@@ -1027,7 +1031,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               labelText: 'IP / CIDR',
               hintText: isIos ? '203.0.113.8\n198.51.100.0/24' : '192.168.1.10\n10.0.0.0/8\n2001:db8::/32',
               helperText: isIos
-                  ? (_ipRoutingMode == 'whitelist' ? 'Только указанные IPv4-подсети идут через VPN.' : 'Указанные IPv4-подсети идут напрямую.')
+                  ? (_ipRoutingMode == 'whitelist' ? 'Указанные IPv4-подсети идут через VPN.' : 'Указанные IPv4-подсети идут напрямую.')
                   : _ipRoutingMode == 'whitelist'
                   ? 'Белый список: только эти IP идут через VPN.'
                   : (_isDesktop
@@ -1039,6 +1043,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onChanged: (_) => _markDirty(),
           ),
         ),
+        if (isIos && !_isTots && !_isJorey && !_isMrtt &&
+            _selectedConfig?.protocol.toLowerCase() != 'soar')
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: TextField(
+              controller: _iosRoutingDomainsCtl,
+              minLines: 2,
+              maxLines: 6,
+              keyboardType: TextInputType.multiline,
+              autocorrect: false,
+              style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
+              decoration: const InputDecoration(
+                labelText: 'Домены',
+                hintText: 'example.org',
+                helperText: 'По одному на строку. Применяется при переподключении. '
+                    'Недоступно, если приложение скрывает имя сайта от VPN.',
+                helperMaxLines: 3,
+              ),
+              onChanged: (_) => _markDirty(),
+            ),
+          ),
         if (_isAndroid) ...[
           const SizedBox(height: 16),
           const Divider(height: 1),

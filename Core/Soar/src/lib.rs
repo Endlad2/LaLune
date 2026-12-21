@@ -358,5 +358,5 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", all(test, unix)))]
 mod ios_tun;

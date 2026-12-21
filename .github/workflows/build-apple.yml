@@ -162,14 +162,29 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
 
-      - name: Build the iOS Soar XCFramework
-        run: bash scripts/build-soar-ios.sh
+      - name: Checkout pinned ToTS source for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: f818d3052312e6fb84917fd14c302697b611934e
+          path: tots-ios-source
+          persist-credentials: false
+
+      - name: Test Soar packet adapter and ToTS profile validation
+        run: |
+          cargo test --locked --manifest-path Core/Soar/Cargo.toml --lib
+          LALUNE_TOTS_HOST_TESTS=1 bash scripts/build-tots-ios.sh tots-ios-source
+
+      - name: Build the iOS Soar and ToTS XCFrameworks
+        run: |
+          bash scripts/build-soar-ios.sh
+          bash scripts/build-tots-ios.sh tots-ios-source
 
       - uses: actions/cache@v4
         id: ipa
         with:
           path: Frontend/ios/build/LaLune.ipa
-          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'scripts/prepare-ios-frameworks.py', 'scripts/verify-ios-tunnel-bundle.py', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
+          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'Core/ToTS-iOS/**', 'scripts/build-tots-ios.sh', 'scripts/prepare-ios-frameworks.py', 'scripts/verify-ios-tunnel-bundle.py', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
 
       - uses: actions/cache@v4
         id: frameworks

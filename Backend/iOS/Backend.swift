@@ -256,7 +256,7 @@ public final class Backend {
                 return (200, json(["path": CoreManager.shared.corePath() ?? ""]))
             case ("GET", "/core/protocols"):
                 return (200, """
-                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"},{"id":"Soar","displayName":"Soar","repo":"getlantern/soar-rs","realtime":false,"description":"DNS-туннель через системный VPN","coreAsset":"embedded"}]
+                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"},{"id":"Soar","displayName":"Soar","repo":"getlantern/soar-rs","realtime":false,"description":"DNS-туннель через системный VPN","coreAsset":"embedded"},{"id":"ToTS","displayName":"ToTS (свой TURN)","repo":"Endlad2/ToTS","realtime":false,"description":"Нативный iOS-туннель для профилей mine-turns","coreAsset":"embedded"}]
                 """)
             case ("DELETE", "/core"):
                 if let p = CoreManager.shared.corePath() {
@@ -630,6 +630,9 @@ public final class Backend {
             if (parsed["protocol"] as? String)?.lowercased() == "soar", parsed["soarConfig"] == nil {
                 return (400, err("Invalid Soar profile link"))
             }
+            if (parsed["protocol"] as? String)?.lowercased() == "tots", parsed["totsConfig"] == nil {
+                return (400, err("Некорректная ссылка ToTS"))
+            }
         } else {
             parsed = [
                 "protocol": b["protocol"] as? String ?? "CSQTT",
@@ -680,6 +683,15 @@ public final class Backend {
                 }
             }
             return ["protocol": "Soar", "name": "Soar", "peer": ""]
+        }
+        if lower.hasPrefix("tots://") {
+            guard let config = Self.totsConfig(link),
+                  let provider = config["provider"] as? String,
+                  let peer = config["peer"] as? String else {
+                return ["protocol": "ToTS", "name": "ToTS", "peer": ""]
+            }
+            return ["protocol": "ToTS", "name": "ToTS · \(peer)", "peer": peer,
+                    "totsConfig": ["provider": provider, "mtu": config["mtu"] as? Int ?? 1200]]
         }
         if lower.hasPrefix("jorey://") {
             let encoded = String(link.dropFirst("jorey://".count))
@@ -783,9 +795,31 @@ public final class Backend {
         return .success((config, (config["id"] as? NSNumber)?.int64Value ?? 0))
     }
 
+    private static func totsConfig(_ link: String) -> [String: Any]? {
+        let prefix = "tots://"
+        guard link.lowercased().hasPrefix(prefix) else { return nil }
+        let encoded = String(link.dropFirst(prefix.count))
+        guard (1...65536).contains(encoded.utf8.count),
+              encoded.range(of: "^[A-Za-z0-9_-]+={0,2}$", options: .regularExpression) != nil else { return nil }
+        let body = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let padding = (4 - body.utf8.count % 4) % 4
+        guard let data = Data(base64Encoded: body + String(repeating: "=", count: padding)),
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              value["version"] as? Int == 1, let provider = value["provider"] as? String,
+              !provider.isEmpty, let peer = value["peer"] as? String, !peer.isEmpty else { return nil }
+        return value
+    }
+
     /// Profiles used by the temporary latency check are validated before use.
     private func parseLinkForTunnel(_ link: String, protocol name: String?) -> [String: Any]? {
         let lower = link.lowercased()
+        if lower.hasPrefix("tots://") {
+            var parsed = parseLink(link, protocol: "ToTS")
+            guard parsed["totsConfig"] != nil else { return nil }
+            parsed["rawLink"] = link
+            parsed["id"] = NSNumber(value: -1)
+            return parsed
+        }
         if lower.hasPrefix("soar://") {
             var parsed = parseLink(link, protocol: "Soar")
             guard parsed["soarConfig"] != nil else { return nil }
@@ -825,7 +859,17 @@ public final class Backend {
         let session = makeTunnel()
         var settings = loadSettings()
         var runtimeConfig = config
-        let isRovs = (config["protocol"] as? String ?? "").uppercased() == "ROVS"
+        let proto = (config["protocol"] as? String ?? "").uppercased()
+        if proto == "TOTS" {
+            guard let link = config["rawLink"] as? String, let data = Self.totsConfig(link) else {
+                return (400, err("Укажите профиль ToTS в формате tots://"))
+            }
+            guard data["provider"] as? String == "mine-turns" else {
+                return (400, err("На iOS ToTS пока поддерживает только профиль с собственным TURN (mine-turns)"))
+            }
+            runtimeConfig["totsLink"] = link
+        }
+        let isRovs = proto == "ROVS"
         if isRovs {
             finishRovsCalls()
             let defaults = defaultSettings()

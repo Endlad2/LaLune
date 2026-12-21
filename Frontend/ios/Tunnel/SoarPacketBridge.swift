@@ -32,7 +32,7 @@ final class SoarPacketBridge {
     }
 
     /// Call init, send and stop on the provider's serial owner queue.
-    init(config: [String: Any], mtu: UInt16, queue: DispatchQueue,
+    init(config: [String: Any], mtu: UInt16, dnsIPv4: UInt32?, queue: DispatchQueue,
          onPacket: @escaping (Data) -> Void, onFailure: @escaping () -> Void) throws {
         self.mtu = Int(mtu)
         self.onPacket = onPacket
@@ -53,8 +53,19 @@ final class SoarPacketBridge {
         defer { close(peer) }
         guard fcntl(app, F_SETFL, O_NONBLOCK) != -1,
               fcntl(app, F_SETFD, FD_CLOEXEC) != -1,
-              fcntl(peer, F_SETFD, FD_CLOEXEC) != -1,
-              let tunnel = lalune_soar_tun_start(peer, mtu, lalune_soar_port(socks)) else {
+              fcntl(peer, F_SETFD, FD_CLOEXEC) != -1 else {
+            close(app)
+            lalune_soar_stop(socks)
+            throw Self.failure("Не удалось настроить канал пакетов Soar")
+        }
+        let port = lalune_soar_port(socks)
+        let handle: UnsafeMutableRawPointer?
+        if let dnsIPv4 {
+            handle = lalune_soar_tun_start_with_dns(peer, mtu, port, dnsIPv4)
+        } else {
+            handle = lalune_soar_tun_start(peer, mtu, port)
+        }
+        guard let tunnel = handle else {
             close(app)
             lalune_soar_stop(socks)
             throw Self.failure("Не удалось запустить обработчик пакетов Soar")
