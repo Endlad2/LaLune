@@ -159,7 +159,6 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
   Widget build(BuildContext context) {
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     return GlassAlertDialog(
-      blurBackdrop: !widget.lightweight,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: Colors.white.withOpacity(0.1)),

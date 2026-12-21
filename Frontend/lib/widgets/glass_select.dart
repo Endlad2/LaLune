@@ -41,7 +41,6 @@ class GlassSelectField extends StatelessWidget {
       barrierColor: Colors.black.withOpacity(0.42),
       builder: (dialogContext) => GlassAlertDialog(
         title: Text(title ?? 'Выберите значение'),
-        blurBackdrop: !lightweightDialog,
         contentPadding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440, maxHeight: 420),
