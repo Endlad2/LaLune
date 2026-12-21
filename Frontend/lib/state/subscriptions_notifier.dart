@@ -319,7 +319,6 @@ class SubscriptionsNotifier extends StateNotifier<SubscriptionsState> {
         if (subId == null) return;
       }
       final ownerId = subId;
-      if (ownerId == null) return;
       final configId = vpn.configId;
       final completion = Completer<void>();
       try {

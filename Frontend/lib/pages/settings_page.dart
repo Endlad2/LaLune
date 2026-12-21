@@ -16,6 +16,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import '../widgets/glass_dialog.dart';
 import '../widgets/glass_select.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,6 +34,12 @@ import '../widgets/confirm_dialog.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/input_row.dart';
 import '../widgets/openwrt_install_modal.dart';
+import '../widgets/server_install_dialog.dart';
+import '../api/server_ssh_install.dart';
+import '../widgets/server_ssh_dialog.dart';
+import '../state/server_install_job.dart';
+import '../widgets/saved_servers_dialog.dart';
+import '../state/saved_servers.dart';
 import '../widgets/router_modal.dart';
 import '../widgets/toast.dart';
 import '../widgets/vk_login_dialog.dart';
@@ -48,6 +55,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
+  bool _panelTab = false;
   Settings _s = Settings();
   ConfigItem? _selectedConfig;
   bool _loading = true;
@@ -119,6 +127,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    if (_isAndroid) _updateKillSwitch();
     maxBinding.addListener(_onMaxBindingChanged);
     maxBinding.load().catchError((Object _) {});
     Future.microtask(_load);
@@ -496,7 +505,52 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       configsProvider.select((state) => state.selected != null),
     );
     final items = <WidgetBuilder>[
-      if (!hasConfig) ...[
+      (_) => SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: false, label: Text('Основные')),
+          ButtonSegment(value: true, label: Text('Панель')),
+        ],
+        selected: {_panelTab},
+        onSelectionChanged: (selection) => setState(() => _panelTab = selection.single),
+      ),
+      (_) => const SizedBox(height: 18),
+      if (_panelTab)
+        (_) => Consumer(builder: (context, ref, _) {
+        final job = ref.watch(serverInstallJobProvider);
+        if (supportsSavedServers) ref.watch(savedServersProvider);
+        return GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.icon(
+                onPressed: job.running ? null : () => chooseServerForInstall(context, SshServerProtocol.panel, ref: ref),
+                icon: const Icon(Icons.dashboard_outlined),
+                label: const Text('Установить LaLune Panel'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: job.running ? null : () => showServerInstallDialog(context),
+                icon: const Icon(Icons.dns_outlined),
+                label: const Text('Установить на сервер'),
+              ),
+              if (job.status.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('${job.percent}% · ${job.status}'),
+              ],
+              if (job.running) LinearProgressIndicator(value: job.percent / 100),
+              if (supportsSavedServers)
+                TextButton.icon(
+                  onPressed: () => showSavedServers(context),
+                  icon: const Icon(Icons.storage_outlined),
+                  label: const Text('Сохранённые серверы'),
+                ),
+              if (job.result case final result?) ServerInstallResultDetails(result: result),
+              if (job.error case final error?) Text(error),
+            ],
+          ),
+        );
+      }),
+      if (!_panelTab && !hasConfig) ...[
         (_) => _sectionTitle('Аккаунт ВКонтакте'),
         (_) => GlassCard(
               child: vk.hasToken
@@ -506,7 +560,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => const SizedBox(height: 18),
         (_) => _sectionTitle('Аккаунт ВБ Чата'),
         (_) => GlassCard(child: WbChatSessionActions(forRouter: isOpenWrt)),
-      ] else ...[
+      ] else if (!_panelTab) ...[
         (_) => _sectionTitle('Основные настройки'),
         (_) => GlassCard(child: _buildMainBlock(isOpenWrt: isOpenWrt)),
         (_) => const SizedBox(height: 18),
@@ -561,7 +615,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // backdrop blur without changing the glass effect on individual cards.
     return BackdropGroup(
       child: ListView.builder(
-        key: PageStorageKey(hasConfig ? 'settings-page' : 'account-settings'),
+        key: PageStorageKey(_panelTab ? 'server-panel' : hasConfig ? 'settings-page' : 'account-settings'),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
         itemCount: items.length,
         itemBuilder: (context, index) => Center(
@@ -1443,10 +1497,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  bool? _killSwitch;
+  bool _killBusy = false;
+  Future<void> _updateKillSwitch([bool? enabled]) async {
+    if (_killBusy) return;
+    _killBusy = true;
+    try {
+      final value = await const MethodChannel('com.lalune/native')
+          .invokeMethod<bool>('killSwitch', enabled);
+      if (mounted) setState(() => _killSwitch = value);
+    } catch (_) {
+      if (mounted) setState(() => _killSwitch = null);
+    } finally {
+      _killBusy = false;
+    }
+  }
+
   Widget _buildAndroidAdvancedBlock() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_killSwitch != null)
+          _toggleRow('Kill Switch', _killSwitch!, _updateKillSwitch)
+        else
+          TextButton(onPressed: () => _updateKillSwitch(), child: const Text('Проверить Kill Switch')),
+        const Text(
+          'При сбое VPN блокирует трафик других приложений до переподключения '
+          'или отключения через уведомление. Автосон при этом выключен. '
+          'При остановке процесса защита прекращается.',
+          style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white70),
+        ),
+        const SizedBox(height: 12),
+        if (_killSwitch != true) ...[
         _toggleRow('Auto-sleep tunnel', _s.androidAutoSleepTunnel, (value) {
           setState(() => _s = _s.copyWith(androidAutoSleepTunnel: value));
           _markDirty();
@@ -1458,6 +1540,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               color: Colors.white.withOpacity(0.55)),
         ),
         const SizedBox(height: 12),
+        ],
         Text(
           'Кнопка в шторке',
           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600,
@@ -1739,7 +1822,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             icon: const Icon(Icons.router, size: 16),
             label: const Text('Подключить роутер (OpenWRT / Keenetic)'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF2FBF71),
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 12),
               shape: RoundedRectangleBorder(

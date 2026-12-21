@@ -41,6 +41,7 @@ import 'state/providers.dart';
 import 'state/update_provider.dart';
 import 'state/vpn_notifier.dart';
 import 'seasonal_effects.dart';
+import 'theme/effect_budget.dart';
 import 'theme/app_theme.dart';
 import 'theme/assets.dart';
 import 'theme/seasonal_theme.dart';
@@ -90,6 +91,7 @@ class _LaLuneAppState extends State<LaLuneApp> {
   static const _preferenceKey = 'lalune.season';
   LaLuneSeason _season = LaLuneSeason.classic;
   ThemePack? _pack;
+  bool _drifts = true;
   bool _changing = true;
   SharedPreferences? _preferences;
   final _loaded = <LaLuneSeason, ThemePack>{};
@@ -106,6 +108,7 @@ class _LaLuneAppState extends State<LaLuneApp> {
     } catch (error) {
       debugPrint('Theme preference unavailable: $error');
     }
+    _drifts = _preferences?.getBool("lalune.drifts") ?? true;
     final saved = LaLuneSeason.byArchiveName(
       _preferences?.getString(_preferenceKey),
     );
@@ -160,6 +163,15 @@ class _LaLuneAppState extends State<LaLuneApp> {
       pack: _pack,
       changing: _changing,
       onSelect: _selectTheme,
+      drifts: _drifts,
+      onDrifts: (value) async {
+        setState(() => _drifts = value);
+        try {
+          await _preferences?.setBool('lalune.drifts', value);
+        } catch (error) {
+          debugPrint('Snow preference: $error');
+        }
+      },
       child: MaterialApp(
         title: 'LaLune',
         debugShowCheckedModeBanner: false,
@@ -180,6 +192,7 @@ class RootShell extends ConsumerStatefulWidget {
 }
 
 class _RootShellState extends ConsumerState<RootShell> {
+  final _home = ValueNotifier(true);
   final _pendingLinks = <String>[];
   final _linkHttpClient = http.Client();
   late final _localLinkApi = ApiClient(httpClient: _linkHttpClient);
@@ -289,6 +302,7 @@ class _RootShellState extends ConsumerState<RootShell> {
   @override
   void dispose() {
     _configLinkChannel.setMethodCallHandler(null);
+    _home.dispose();
     _linkHttpClient.close();
     super.dispose();
   }
@@ -324,7 +338,7 @@ class _RootShellState extends ConsumerState<RootShell> {
     final deviceWidth = MediaQuery.sizeOf(context).width;
     final wallpaper = seasonal?.pack?.artwork(
       Assets.background,
-      cacheWidth: deviceWidth < 720 ? 960 : 1440,
+      cacheWidth: compactEffects ? 540 : (deviceWidth < 720 ? 960 : 1440),
     );
     return Scaffold(
       body: Stack(
@@ -361,7 +375,16 @@ class _RootShellState extends ConsumerState<RootShell> {
               ),
             ),
           ),
-          SeasonalEffects(season: season.archiveName),
+          ValueListenableBuilder<bool>(
+            valueListenable: _home,
+            builder: (_, home, child) {
+              // The interactive layer already supplies falling snow here.
+              if (compactEffects && home && season == LaLuneSeason.christmas &&
+                  seasonal!.drifts) return const SizedBox.expand();
+              return child!;
+            },
+            child: SeasonalEffects(season: season.archiveName),
+          ),
           BackdropGroup(
             child: SafeArea(
               child: Column(
@@ -372,6 +395,7 @@ class _RootShellState extends ConsumerState<RootShell> {
                     _BackendOfflineBanner(),
                   Expanded(
                     child: TabPager(
+                      onPageChanged: (page) => _home.value = page == 0,
                       pages: [
                         ConnectionPage(onReload: _reloadConnection),
                         const SettingsPage(),

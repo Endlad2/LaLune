@@ -1,12 +1,53 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lalune/theme/app_theme.dart';
 import 'package:lalune/widgets/glass_card.dart';
 import 'package:lalune/widgets/glass_dialog.dart';
 import 'package:lalune/widgets/navbar.dart';
 import 'package:lalune/widgets/point_dialog.dart';
 
 void main() {
+  testWidgets('glass buttons retain click targets without per-button blur', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              ElevatedButton(
+                onPressed: () => taps++,
+                child: const Text('Primary'),
+              ),
+              FilledButton(
+                onPressed: () => taps++,
+                child: const Text('Confirm'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final decorations = tester.widgetList<DecoratedBox>(
+      find.byType(DecoratedBox),
+    );
+    expect(
+      decorations.where((widget) {
+        final decoration = widget.decoration;
+        return decoration is BoxDecoration &&
+            decoration.gradient is LinearGradient;
+      }),
+      hasLength(2),
+    );
+    expect(find.byType(BackdropFilter), findsNothing);
+    await tester.tap(find.text('Primary'));
+    await tester.tap(find.text('Confirm'));
+    expect(taps, 2);
+  });
+
   testWidgets(
     'Android cards stay tinted and navigation uses one bounded blur',
     (tester) async {
@@ -50,23 +91,19 @@ void main() {
         theme: ThemeData(platform: TargetPlatform.android),
         home: Scaffold(
           body: Builder(
-            builder:
-                (context) => Column(
-                  children: [
-                    TextButton(
-                      onPressed:
-                          () => showPointDialog<void>(
-                            context: context,
-                            builder:
-                                (_) => const GlassAlertDialog(
-                                  title: Text('Dialog'),
-                                ),
-                          ),
-                      child: const Text('Open'),
-                    ),
-                    NavBar(currentIndex: 0, onSelect: (_) {}),
-                  ],
+            builder: (context) => Column(
+              children: [
+                TextButton(
+                  onPressed: () => showPointDialog<void>(
+                    context: context,
+                    builder: (_) =>
+                        const GlassAlertDialog(title: Text('Dialog')),
+                  ),
+                  child: const Text('Open'),
                 ),
+                NavBar(currentIndex: 0, onSelect: (_) {}),
+              ],
+            ),
           ),
         ),
       ),

@@ -8,8 +8,10 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:http/http.dart' as http;
 
 import '../api/api_client.dart';
+import '../api/release_updates.dart';
 import '../utils/keep_awake.dart';
 import '../utils/log_exporter.dart';
 
@@ -30,6 +32,28 @@ class OpenWrtInstaller {
   /// скрипт выбирает на роутере по DISTRIB_ARCH.
   static const backendBaseUrl =
       'https://github.com/Endlad2/LaLune/releases/latest/download';
+
+  static const _shellProbe = r'''
+if [ -x /opt/bin/opkg ]; then
+  printf '%s\n' LALUNE_ENTWARE
+elif [ -d /etc/ndm ]; then
+  printf '%s\n' LALUNE_KEENETIC_NO_ENTWARE
+elif [ -r /etc/openwrt_release ]; then
+  printf '%s\n' LALUNE_OPENWRT
+fi
+''';
+
+  static String? routerEnvironment(String output) {
+    final lines = output.split('\n').map((line) => line.trim()).toSet();
+    for (final marker in const [
+      'LALUNE_ENTWARE',
+      'LALUNE_KEENETIC_NO_ENTWARE',
+      'LALUNE_OPENWRT',
+    ]) {
+      if (lines.contains(marker)) return marker;
+    }
+    return null;
+  }
 
   /// Dropbear отвергает слишком длинную exec-команду ("String too long"), а скрипт установки
   /// больше этого лимита. Поэтому сначала кладём его на роутер файлом, потом запускаем коротко.
@@ -118,21 +142,23 @@ class OpenWrtInstaller {
   /// Backend для [abi]: сначала скачиваем на телефоне, иначе берём встроенную копию.
   static Future<Uint8List?> _obtainBackend(
     String abi,
-    void Function(String message)? onProgress,
-  ) async {
+    void Function(String message)? onProgress, {
+    String baseUrl = backendBaseUrl,
+  }) async {
     final name =
         abi == 'aarch64' ? 'lalune-openwrt-backend' : 'lalune-openwrt-backend-$abi';
-    return _obtainReleaseAsset(name, onProgress);
+    return _obtainReleaseAsset(name, onProgress, baseUrl: baseUrl);
   }
 
   static Future<Uint8List?> _obtainReleaseAsset(
     String name,
-    void Function(String message)? onProgress,
-  ) async {
+    void Function(String message)? onProgress, {
+    String baseUrl = backendBaseUrl,
+  }) async {
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
       try {
-        final request = await client.getUrl(Uri.parse('$backendBaseUrl/$name'));
+        final request = await client.getUrl(Uri.parse('$baseUrl/$name'));
         final response = await request.close().timeout(const Duration(seconds: 60));
         if (response.statusCode == 200) {
           final builder = BytesBuilder(copy: false);
@@ -156,8 +182,35 @@ class OpenWrtInstaller {
   }
 
   /// Готовый скрипт установки (используется и в тестах).
-  static String installScript() =>
-      _installScript.replaceAll('__BACKEND_BASE__', backendBaseUrl);
+  static String installScript({
+    bool keenetic = false,
+    String baseUrl = backendBaseUrl,
+  }) => _installScript
+      .replaceAll('__BACKEND_BASE__', baseUrl)
+      .replaceAll('__KEENETIC__', keenetic ? '1' : '0');
+
+  static Future<String> _keeneticReleaseBaseUrl() async {
+    final client = http.Client();
+    try {
+      final result = await ReleaseUpdates(
+        client,
+        installedTag: '0.0.0',
+        includePreviews: previewUpdates,
+        acceptAssets: (assets) =>
+            assets.containsKey('lalune-openwrt-backend') &&
+            assets.containsKey('lalune-openwrt-backend-ramips') &&
+            assets.containsKey('lalune-openwrt-backend-armv7'),
+      ).check().timeout(const Duration(seconds: 20));
+      final tag = result.update?.tag;
+      if (tag == null) {
+        throw StateError('В $releaseRepository не найден релиз с пакетами Keenetic.');
+      }
+      return Uri.https('github.com', '/$releaseRepository/releases/download/$tag')
+          .toString();
+    } finally {
+      client.close();
+    }
+  }
 
   static const _algorithms = SSHAlgorithms(
     kex: [
@@ -241,7 +294,7 @@ class OpenWrtInstaller {
       trace.writeln('[${DateTime.now().toIso8601String()}] $msg');
     }
     logTrace('=== LaLune OpenWRT Install ===');
-    logTrace('Host: $host, User: $username, Client OS: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})');
+    logTrace('Host: $host:$port, User: $username, Client OS: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})');
     logTrace('Backend URL: $backendBaseUrl');
 
     Future<String> buildAndSaveLog({
@@ -283,9 +336,50 @@ class OpenWrtInstaller {
       await client.authenticated;
       logTrace('SSH connected & authenticated');
 
+      stage = 'проверка среды роутера';
+      final sshVersion = client.remoteVersion ?? '';
+      logTrace('SSH server: $sshVersion');
+      String? environment;
+      try {
+        final result = await client
+            .runWithResult(_shellProbe)
+            .timeout(const Duration(seconds: 8));
+        environment = routerEnvironment(utf8.decode(
+          result.stdout,
+          allowMalformed: true,
+        ));
+      } catch (error) {
+        logTrace('Shell probe failed: ${error.runtimeType}');
+      }
+      logTrace('Router environment: ${environment ?? "unknown"}');
+      if (environment == null || environment == 'LALUNE_KEENETIC_NO_ENTWARE') {
+        final keenetic = environment == 'LALUNE_KEENETIC_NO_ENTWARE' ||
+            (port == 22 && sshVersion.trim() == 'SSH-2.0-server');
+        final error = keenetic
+            ? 'Открыта консоль KeeneticOS или отсутствует Entware. Для установки '
+                'LaLune нужен SSH Entware (обычно root, порт 222). Сам компонент '
+                'OPKG не устанавливает Entware. Если штатная ОС не показывает '
+                'совместимый накопитель Entware, этот способ установки недоступен.'
+            : 'Не удалось подтвердить OpenWrt или Entware через SSH. Проверьте, '
+                'что выбран порт SSH с доступом к командной оболочке роутера.';
+        logTrace(error);
+        return OpenWrtInstallResult(
+          ok: false,
+          message: error,
+          log: await buildAndSaveLog(),
+        );
+      }
+
+      final keenetic = environment == 'LALUNE_ENTWARE';
+      stage = 'выбор пакета роутера';
+      final baseUrl = keenetic ? await _keeneticReleaseBaseUrl() : backendBaseUrl;
+      logTrace('Router package URL: $baseUrl');
+
       // Bundle the architecture-independent LuCI panel with the app so the
       // router does not need direct GitHub access to install the web UI.
-      final luciPanel = await _loadAsset('assets/openwrt/luci-app-lalune.tar.gz');
+      final luciPanel = environment == 'LALUNE_OPENWRT'
+          ? await _loadAsset('assets/openwrt/luci-app-lalune.tar.gz')
+          : null;
       if (luciPanel != null) {
         stage = 'загрузка LuCI панели';
         onProgress?.call('Передаю LuCI-панель на роутер...');
@@ -301,7 +395,7 @@ class OpenWrtInstaller {
           return OpenWrtInstallResult(ok: false, message: panelError, log: fullLog);
         }
         logTrace('LuCI panel archive uploaded (${luciPanel.length} bytes)');
-      } else {
+      } else if (environment == 'LALUNE_OPENWRT') {
         logTrace('LuCI panel asset missing in this app build; router will try the release download');
       }
 
@@ -309,17 +403,17 @@ class OpenWrtInstaller {
       // съедает почти всю память, и OOM-killer убивает уже сам скрипт установки.
       stage = 'остановка старого backend';
       onProgress?.call('Освобождаю память на роутере...');
-      try {
+      if (!keenetic) try {
         await client.run('/etc/init.d/lalune stop >/dev/null 2>&1; '
             'killall lalune-openwrt-backend >/dev/null 2>&1; '
             'killall csqtt-client csqttr-client rovs-client >/dev/null 2>&1; sleep 2; '
             'echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true');
       } catch (_) {}
-      logTrace('Old backend stopped & caches dropped');
+      if (!keenetic) logTrace('Old backend stopped & caches dropped');
 
       stage = 'выполнение скрипта установки';
       onProgress?.call('Установка backend и зависимостей...');
-      final script = installScript();
+      final script = installScript(keenetic: keenetic, baseUrl: baseUrl);
       var result = await _runScript(client, script);
       var stdout = utf8.decode(result.stdout, allowMalformed: true);
       var stderr = utf8.decode(result.stderr, allowMalformed: true);
@@ -349,9 +443,9 @@ class OpenWrtInstaller {
         final home = utf8
             .decode((await client.run(r'echo "$HOME"')), allowMalformed: true)
             .trim();
-        final dir = (home.isEmpty ? '/root' : home) + '/la-lune';
+        final dir = keenetic ? '/opt/bin' : '${home.isEmpty ? '/root' : home}/la-lune';
         await client.run('mkdir -p "$dir"');
-        final target = '$dir/lalune-openwrt-backend';
+        final target = keenetic ? '$dir/lalune-backend' : '$dir/lalune-openwrt-backend';
         void setStage(String s) => stage = s;
 
         if (lean) {
@@ -399,7 +493,7 @@ final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag
           }
         } else {
           onProgress?.call('Роутер не достучался до GitHub. Загружаю backend с телефона...');
-          final bytes = await _obtainBackend(abi, onProgress);
+          final bytes = await _obtainBackend(abi, onProgress, baseUrl: baseUrl);
           if (bytes == null) {
 logTrace('Full backend asset missing for abi=$abi');
 final diag = await _collectRouterDiagnostics(client);
@@ -512,9 +606,10 @@ final fullLog = await buildAndSaveLog(stdout: stdout, stderr: stderr, diag: diag
   static const _installScript = r'''
 set -eu
 
-IS_KEENETIC=0
-if [ -d /opt/etc ] || [ -x /opt/bin/opkg ] || [ -d /etc/ndm ]; then
-  IS_KEENETIC=1
+IS_KEENETIC=__KEENETIC__
+if [ "$IS_KEENETIC" = 1 ] && [ ! -x /opt/bin/opkg ]; then
+  echo 'Entware is required on KeeneticOS (/opt/bin/opkg)' >&2
+  exit 25
 fi
 
 BACKEND_BASE="__BACKEND_BASE__"
@@ -778,7 +873,7 @@ fi
 mem_kb="$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
 LEAN=0
 [ "${mem_kb:-0}" -gt 0 ] && [ "${mem_kb:-0}" -lt 196608 ] && LEAN=1
-if [ "${LALUNE_PREUPLOADED:-0}" != 1 ] && [ "$LEAN" = 1 ]; then
+if [ "$IS_KEENETIC" = 0 ] && [ "${LALUNE_PREUPLOADED:-0}" != 1 ] && [ "$LEAN" = 1 ]; then
   log 'low-memory router: need lean build uploaded from the phone'
   echo "LALUNE_NEED_UPLOAD abi=$abi lean=1" >&2
   exit 28
@@ -786,7 +881,7 @@ fi
 if [ "${LALUNE_PREUPLOADED:-0}" = 1 ] && [ -s "$BACKEND_PATH" ]; then
   log 'using backend uploaded from the phone'
 else
-  log 'downloading LaLune OpenWRT backend'
+  log "downloading LaLune package for $abi"
   if ! download "$BACKEND_URL" "$BACKEND_PATH"; then
     echo "LALUNE_NEED_UPLOAD abi=$abi" >&2
     exit 28

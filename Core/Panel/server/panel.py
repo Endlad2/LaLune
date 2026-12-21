@@ -3,6 +3,8 @@ import base64
 import contextlib
 import datetime as dt
 import hmac
+import hashlib
+from http.cookies import SimpleCookie, CookieError
 import html
 import io
 import ipaddress
@@ -14,13 +16,18 @@ import re
 import secrets
 import sqlite3
 import ssl
+import socket
+import threading
+import time
 import urllib.error
 import urllib.parse as url
 import urllib.request
 import uuid
 from http import HTTPStatus as HTTP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from host_info import HostInfo
 
+INSTALLABLE_CORES = ("RoVS", "ToTS", "MRTT")
 PROTOCOLS = ("RoVS", "CSQTTR", "ToTS", "Jorey")
 FIELDS = {
     "RoVS": ("url", "token", "host", "port", "hashes", "caPem"),
@@ -28,7 +35,8 @@ FIELDS = {
     "ToTS": ("url", "token", "provider", "providerData"),
     "Jorey": ("url", "token", "wss", "https", "tlsName", "caPem"),
 }
-SECRET_FIELDS = {"token", "providerData"}
+SECRET_FIELDS = {"token", "providerData", "wbSession"}
+TOTS_PROVIDERS = frozenset(("vk", "vk-workspace", "jazz", "ya-docs", "mail-docs", "wb-chat", "max", "cups", "telemost"))
 NOW = lambda: dt.datetime.now(dt.timezone.utc)
 MAX_BODY = 128 * 1024
 
@@ -118,6 +126,43 @@ def normalized_settings(protocol, data, old):
             address(clean[key])
         if "-----BEGIN CERTIFICATE-----" not in clean["caPem"]:
             bad("Укажите доверенный CA в формате PEM")
+    if protocol == "ToTS":
+        patch = data.get("providerPatch", {})
+        if not isinstance(patch, dict) or any(key not in TOTS_PROVIDERS or not isinstance(value, dict) for key, value in patch.items()):
+            bad("Некорректные данные провайдера ToTS")
+        # A blank form leaves other saved providers untouched.
+        if patch:
+            clean["providerData"] = {**clean["providerData"], **patch}
+        options = data.get("providerUi", old.get("providerUi", {}))
+        if not isinstance(options, dict) or any(
+            name not in TOTS_PROVIDERS or not isinstance(value, dict)
+            or type(value.get("enabled")) is not bool
+            or type(value.get("share")) is not int or not 0 <= value["share"] <= 100
+            for name, value in options.items()
+        ):
+            bad("Некорректные настройки провайдеров")
+        clean["providerUi"] = options
+        session = data.get("wbSession", old.get("wbSession", ""))
+        if session:
+            try:
+                if not isinstance(session, str) or len(session.encode()) > 65536:
+                    raise ValueError()
+                account = json.loads(session)
+                if not isinstance(account, dict) or account.get("version") != 1:
+                    raise ValueError()
+                account_id = account.get("user_id")
+                access = account.get("access_token")
+                if not isinstance(account_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", account_id) or account_id in (".", ".."):
+                    raise ValueError()
+                if not isinstance(access, str) or not re.fullmatch(r"[!-~]+", access):
+                    raise ValueError()
+                validation_key = account.get("validation_key")
+                if validation_key is not None and (not isinstance(validation_key, str) or not re.fullmatch(r"[!-~]+", validation_key)):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                bad("Некорректный файл .wb-session")
+            clean["wbAccount"] = account_id
+            clean["wbSession"] = session
     return clean
 
 
@@ -126,7 +171,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def upstream(settings, path, body=None, method="POST"):
+def upstream(settings, path, body=None, method="POST", *, expect_list=False, timeout=100):
     request = urllib.request.Request(
         settings["url"].rstrip("/") + path,
         data=json.dumps(body).encode() if body is not None else None,
@@ -135,12 +180,17 @@ def upstream(settings, path, body=None, method="POST"):
     )
     try:
         context = ssl.create_default_context(cadata=settings.get("caPem") or None)
-        opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=context))
-        with opener.open(request, timeout=100) as response:
+        handlers = [NoRedirect(), urllib.request.HTTPSHandler(context=context)]
+        if url.urlsplit(settings["url"]).hostname in ("127.0.0.1", "::1", "localhost"):
+            handlers.append(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*handlers)
+        with opener.open(request, timeout=timeout) as response:
             payload = response.read(MAX_BODY + 1)
         if not payload:
             return {}
         result = json.loads(payload)
+        if expect_list and isinstance(result, list):
+            return result
         if not isinstance(result, dict) or result.get("ok") is False:
             raise ValueError()
         return result
@@ -154,11 +204,20 @@ def provision(protocol, settings, name, expires):
     if protocol == "ToTS":
         identity = str(uuid.uuid4())
         days = validity_days(expires)
-        result = upstream(settings, "/v1/configs", {
+        provider_data = settings["providerData"]
+        request = {
             "device_id": identity, "password": secrets.token_hex(24),
-            "provider": settings["provider"], "provider_data": settings["providerData"],
+            "provider": settings["provider"], "provider_data": provider_data,
             "valid_days": days,
-        })
+        }
+        wb = provider_data.get("wb-chat")
+        if isinstance(wb, dict) and settings.get("wbSession"):
+            wb = {**wb}
+            if wb.get("server_user_id", settings["wbAccount"]) == settings["wbAccount"]:
+                wb["server_user_id"] = settings["wbAccount"]
+                request["provider_data"] = {**provider_data, "wb-chat": wb}
+                request["wb_chat_server_session"] = settings["wbSession"]
+        result = upstream(settings, "/v1/configs", request)
         link = result.get("uri")
         if not isinstance(link, str) or not re.fullmatch(r"tots://[A-Za-z0-9_-]+={0,2}", link):
             with contextlib.suppress(PanelError):
@@ -221,11 +280,19 @@ def initialize(path):
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL);
         CREATE TABLE IF NOT EXISTS settings (protocol TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS provider_presets (
+          id TEXT PRIMARY KEY, protocol TEXT NOT NULL, label TEXT NOT NULL,
+          data TEXT NOT NULL, UNIQUE(protocol, label)
+        );
         CREATE TABLE IF NOT EXISTS configs (
           id TEXT PRIMARY KEY, name TEXT NOT NULL, protocol TEXT NOT NULL,
           group_id TEXT REFERENCES groups(id), expiry INTEGER NOT NULL,
           link TEXT NOT NULL, upstream_id TEXT NOT NULL, upstream_expiry TEXT NOT NULL,
           created INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS traffic_quotas (
+          config_id TEXT PRIMARY KEY REFERENCES configs(id),
+          bytes INTEGER NOT NULL, reached INTEGER NOT NULL DEFAULT 0
         );
         """)
 
@@ -233,6 +300,46 @@ def initialize(path):
 def setting(db, protocol):
     row = db.execute("SELECT data FROM settings WHERE protocol=?", (protocol,)).fetchone()
     return json.loads(row["data"]) if row else {}
+
+
+def configure_installed_core(database, protocol, detected):
+    if not detected:
+        raise ValueError("Ядро запущено, но реквизиты управления не найдены")
+    with contextlib.closing(connect(database)) as db, db:
+        # Keep the operator's provider data and per-core defaults.
+        saved = {**setting(db, protocol), **detected}
+        if protocol == "ToTS":
+            saved.setdefault("provider", "telemost")
+            saved.setdefault("providerData", {})
+        if protocol in FIELDS:
+            saved = normalized_settings(protocol, saved, saved)
+        if protocol == "RoVS":
+            clients = upstream(saved, "/api/clients", method="GET", expect_list=True, timeout=8)
+            if not isinstance(clients, list):
+                raise ValueError("RoVS не вернул список клиентов")
+        elif protocol == "MRTT":
+            result = upstream(saved, "/admin/passwords", method="GET", timeout=8)
+            if not isinstance(result.get("passwords"), list):
+                raise ValueError("MRTT не вернул список ключей")
+        elif protocol == "ToTS":
+            # The native API rejects short passwords before provisioning anything.
+            request = urllib.request.Request(
+                saved["url"] + "/v1/configs",
+                data=json.dumps({
+                    "device_id": str(uuid.uuid4()), "password": "x", "valid_days": 1,
+                    "provider": "telemost", "provider_data": {},
+                }).encode(),
+                headers={"Authorization": "Bearer " + saved["token"], "Content-Type": "application/json"},
+            )
+            opener = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(request, timeout=8):
+                    raise ValueError("ToTS неожиданно принял проверочный запрос")
+            except urllib.error.HTTPError as error:
+                with error:
+                    if error.code != HTTP.BAD_REQUEST or b"password too short" not in error.read(256):
+                        raise ValueError("API ToTS не подтвердил настройки управления") from error
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (protocol, json.dumps(saved)))
 
 
 def client_fields(db, body):
@@ -243,12 +350,112 @@ def client_fields(db, body):
     return name, group
 
 
+def provider_settings(db, protocol, settings, body):
+    if protocol not in ("RoVS", "CSQTTR", "ToTS"):
+        return settings
+    picked = body.get("preset_id")
+    if picked:
+        row = db.execute("SELECT data FROM provider_presets WHERE id=? AND protocol=?", (picked, protocol)).fetchone()
+        if row is None:
+            bad("Набор провайдера не найден")
+        values = json.loads(row["data"])
+    else:
+        values = body.get("provider_options", {})
+    if not isinstance(values, dict):
+        bad("Некорректные параметры провайдера")
+    result = dict(settings)
+    if protocol in ("RoVS", "CSQTTR"):
+        if "provider_options" in body or picked:
+            hashes = values.get("hashes", "")
+            if not isinstance(hashes, str) or len(hashes) > 4096:
+                bad("Некорректные хеши")
+            values = {"hashes": hashes.strip()}
+            result.update(values)
+    elif "provider_options" in body or picked:
+        provider = values.get("provider") or settings["provider"]
+        data = values.get("providerData") or {}
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                bad("Данные провайдера должны быть JSON")
+        if not isinstance(data, dict):
+            bad("Данные провайдера должны быть JSON-объектом")
+        values = {"provider": text(provider, "Провайдер", 80), "providerData": data}
+        result.update(values)
+    if protocol == "ToTS" and not picked and "provider_options" not in body:
+        flags = settings.get("providerUi", {})
+        if flags:
+            result["providerData"] = {
+                key: value for key, value in settings.get("providerData", {}).items()
+                if flags.get(key, {}).get("enabled", True)
+            }
+            for key in ("vk-workspace", "max"):
+                if flags.get(key, {}).get("enabled"):
+                    result["providerData"].setdefault(key, {})
+            if flags.get("wb-chat", {}).get("enabled") and settings.get("wbSession"):
+                result["providerData"].setdefault("wb-chat", {})
+    label = body.get("preset_label")
+    if label:
+        label = text(label, "Название набора", 80)
+        db.execute(
+            "INSERT INTO provider_presets VALUES (?, ?, ?, ?) ON CONFLICT(protocol, label) DO UPDATE SET data=excluded.data",
+            (uuid.uuid4().hex, protocol, label, json.dumps(values)),
+        )
+    return result
+
+
 def public_config(row):
     result = dict(row)
     result.pop("upstream_id")
     result["subscription"] = "/config/" + row["id"]
     result["import"] = "lalune://" + encoded(row["link"])
     return result
+
+
+def enforce_rovs_quotas(database):
+    with contextlib.closing(connect(database)) as db:
+        limits = db.execute("""SELECT config_id, bytes, link FROM traffic_quotas
+            JOIN configs ON id=config_id WHERE reached=0 AND protocol='RoVS'""").fetchall()
+        if not limits:
+            return 0
+        configured = setting(db, "RoVS")
+    if not configured:
+        return 0
+    clients = upstream(configured, "/api/clients", method="GET", expect_list=True, timeout=5)
+    if not isinstance(clients, list):
+        return 0
+    over = []
+    for limit in limits:
+        password = url.parse_qs(url.urlsplit(limit["link"]).query).get("password", [""])[0]
+        client = next((row for row in clients if isinstance(row, dict) and row.get("password") == password), None)
+        if not password or client is None:
+            continue
+        up, down = client.get("up"), client.get("down")
+        if type(up) is int and type(down) is int and min(up, down) >= 0 and up + down >= limit["bytes"]:
+            over.append((limit["config_id"], password))
+    if not over:
+        return 0
+    result = upstream(configured, "/api/clients/batch-toggle",
+                      {"active": False, "passwords": [password for _, password in over]}, timeout=5)
+    if result.get("updated") != len(over):
+        return 0
+    with contextlib.closing(connect(database)) as db, db:
+        db.executemany("UPDATE traffic_quotas SET reached=1 WHERE config_id=?", ((key,) for key, _ in over))
+    return len(over)
+
+
+def start_quota_monitor(server):
+    def run():
+        waiter = threading.Event()
+        while not waiter.wait(10):
+            try:
+                count = enforce_rovs_quotas(server.database)
+                if count:
+                    server.host.log(f"Доступ приостановлен по лимиту трафика: {count}")
+            except (PanelError, sqlite3.Error):
+                continue
+    threading.Thread(target=run, daemon=True, name="rovs-quotas").start()
 
 
 def page(title, content):
@@ -270,14 +477,16 @@ class Handler(BaseHTTPRequestHandler):
         # Paths include subscription bearer secrets.
         pass
 
-    def send(self, status, data, content_type="application/json"):
-        if content_type == "application/json":
+    def send(self, status, data, content_type="application/json", *, cookie=None):
+        if content_type == "application/json" and not isinstance(data, bytes):
             data = json.dumps(data, ensure_ascii=False).encode()
         elif isinstance(data, str):
             data = data.encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -285,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def json_body(self):
+        if self.headers.get_content_type() != "application/json":
+            raise PanelError(HTTP.UNSUPPORTED_MEDIA_TYPE, "Ожидается application/json")
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= MAX_BODY:
@@ -305,15 +516,69 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         self.dispatch("PUT")
 
+    def session_value(self):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return cookies["lalune_session"].value if "lalune_session" in cookies else ""
+
+    def authenticated(self):
+        token = self.headers.get("Authorization", "").encode()
+        if hmac.compare_digest(token, self.server.authorization):
+            return True
+        value = self.session_value()
+        with self.server.auth_lock:
+            return self.server.sessions.get(value, 0) > time.monotonic()
+
+    def login(self):
+        if not self.server.login_hash:
+            raise PanelError(HTTP.NOT_FOUND, "Вход по паролю не настроен")
+        data = self.json_body()
+        user = data.get("username")
+        password = data.get("password")
+        if not isinstance(user, str) or not isinstance(password, str) or len(password) > 256:
+            bad("Укажите логин и пароль")
+        now = time.monotonic()
+        with self.server.auth_lock:
+            self.server.attempts = [attempt for attempt in self.server.attempts if attempt > now - 60]
+            if len(self.server.attempts) >= 12:
+                raise PanelError(HTTP.TOO_MANY_REQUESTS, "Попробуйте войти через минуту")
+            self.server.attempts.append(now)
+        salt, wanted = self.server.login_hash.split(":", 1)
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 310_000).hex()
+        if user != "admin" or not hmac.compare_digest(digest, wanted):
+            raise PanelError(HTTP.UNAUTHORIZED, "Неверный логин или пароль")
+        duration = 8 * 60 * 60
+        value = secrets.token_urlsafe(32)
+        with self.server.auth_lock:
+            self.server.sessions = {key: expiry for key, expiry in self.server.sessions.items() if expiry > now}
+            if len(self.server.sessions) >= 64:
+                self.server.sessions.pop(next(iter(self.server.sessions)))
+            self.server.sessions[value] = now + duration
+            self.server.attempts.clear()
+        return self.send(HTTP.OK, {"ok": True}, cookie=f"lalune_session={value}; Path=/; Max-Age={duration}; HttpOnly; Secure; SameSite=Strict")
+
     def dispatch(self, method):
         path = url.urlsplit(self.path).path
         try:
             if path == "/health" and method == "GET":
                 return self.send(HTTP.OK, {"status": "ok"})
+            if path == "/api/auth/mode" and method == "GET":
+                return self.send(HTTP.OK, {"password": bool(self.server.login_hash)})
+            if path == "/api/auth/login" and method == "POST":
+                return self.login()
             if path.startswith("/api/"):
-                token = self.headers.get("Authorization", "").encode()
-                if not hmac.compare_digest(token, self.server.authorization):
-                    raise PanelError(HTTP.UNAUTHORIZED, "Введите токен панели")
+                if not self.authenticated():
+                    raise PanelError(HTTP.UNAUTHORIZED, "Войдите в панель")
+                if path == "/api/auth/session" and method == "GET":
+                    return self.send(HTTP.OK, {"ok": True})
+                if path == "/api/auth/logout" and method == "POST":
+                    self.json_body()
+                    with self.server.auth_lock:
+                        self.server.sessions.pop(self.session_value(), None)
+                    return self.send(HTTP.OK, {"ok": True}, cookie="lalune_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
                 with contextlib.closing(connect(self.server.database)) as db, db:
                     status, payload = self.api(db, path, method)
                 return self.send(status, payload)
@@ -323,7 +588,8 @@ class Handler(BaseHTTPRequestHandler):
                 root = self.server.web
                 file = (root / path.lstrip("/")).resolve() if path != "/" else root / "index.html"
                 if file.is_relative_to(root) and file.is_file():
-                    return self.send(HTTP.OK, file.read_bytes(), mimetypes.guess_type(file)[0] or "application/octet-stream")
+                    content_type = {".js": "text/javascript", ".wasm": "application/wasm", ".webmanifest": "application/manifest+json"}.get(file.suffix)
+                    return self.send(HTTP.OK, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
             raise PanelError(HTTP.NOT_FOUND, "Страница не найдена")
         except PanelError as error:
             if path.startswith("/config/"):
@@ -338,8 +604,67 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(HTTP.INTERNAL_SERVER_ERROR, {"error": "Внутренняя ошибка панели"})
 
     def api(self, db, path, method):
+        if path == "/api/metrics" and method == "GET":
+            return HTTP.OK, self.server.host.metrics()
+        if path == "/api/logs" and method == "GET":
+            return HTTP.OK, {"text": self.server.host.logs()}
+        if path == "/api/terminal" and method == "GET":
+            return HTTP.OK, {"url": self.server.terminal_url}
+        if path == "/api/online" and method == "GET":
+            active = {}
+            for protocol in ("RoVS", "CSQTTR"):
+                configured = setting(db, protocol)
+                if configured:
+                    try:
+                        clients = upstream(configured, "/api/clients", method="GET", expect_list=True, timeout=3)
+                        if isinstance(clients, list) and all(isinstance(item, dict) and type(item.get("active_sessions")) is int for item in clients):
+                            active[protocol] = sum(item["active_sessions"] > 0 for item in clients)
+                        else:
+                            active[protocol] = None
+                    except PanelError:
+                        active[protocol] = None
+            return HTTP.OK, {"active": active}
+        if path == "/api/provider-presets" and method == "GET":
+            rows = db.execute("SELECT id, protocol, label FROM provider_presets ORDER BY label").fetchall()
+            return HTTP.OK, {"presets": [dict(row) for row in rows]}
+        if path == "/api/host/swap" and method == "POST":
+            size = self.json_body().get("gib")
+            if type(size) is not int or size not in (1, 2, 4, 8, 16):
+                bad("Выберите объём 1, 2, 4, 8 или 16 ГиБ")
+            try:
+                return HTTP.OK, self.server.host.action("swap", str(size))
+            except (ValueError, OSError) as error:
+                bad(str(error))
+        if path == "/api/host/install" and method == "GET":
+            return HTTP.OK, self.server.host.core_status()
+        if path == "/api/host/install" and method == "POST":
+            body = self.json_body()
+            protocol = body.get("protocol")
+            if protocol != "all" and protocol not in INSTALLABLE_CORES:
+                bad("Для этого ядра штатная автоматическая установка пока недоступна")
+            host = body.get("host")
+            try:
+                if not host:
+                    name = url.urlsplit(self.server.public_url).hostname
+                    if not name:
+                        raise ValueError()
+                    host = socket.gethostbyname(name)
+                host = str(ipaddress.IPv4Address(host))
+            except (ValueError, OSError, TypeError):
+                bad("Не удалось определить IPv4 VPS. Укажите адрес вручную.")
+            protocols = INSTALLABLE_CORES if protocol == "all" else (protocol,)
+            try:
+                self.server.host.start_cores(
+                    protocols, host,
+                    lambda name, config: configure_installed_core(self.server.database, name, config),
+                )
+            except ValueError as error:
+                bad(str(error))
+            return HTTP.ACCEPTED, self.server.host.core_status()
         if path == "/api/configs" and method == "GET":
-            rows = db.execute("SELECT * FROM configs ORDER BY created DESC, id").fetchall()
+            rows = db.execute("""SELECT configs.*, traffic_quotas.bytes AS quota_bytes,
+                traffic_quotas.reached AS quota_reached FROM configs
+                LEFT JOIN traffic_quotas ON config_id=id ORDER BY created DESC, id""").fetchall()
             return HTTP.OK, {"configs": [public_config(row) for row in rows]}
         if path == "/api/groups" and method == "GET":
             rows = db.execute("SELECT * FROM groups ORDER BY name").fetchall()
@@ -352,11 +677,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings" and method == "GET":
             return HTTP.OK, {
                 protocol: {k: ("" if k in SECRET_FIELDS else v) for k, v in setting(db, protocol).items()}
-                for protocol in PROTOCOLS
+                for protocol in (*PROTOCOLS, "MRTT")
             }
         if path.startswith("/api/settings/") and method == "PUT":
             protocol = path.rsplit("/", 1)[-1]
-            clean = normalized_settings(protocol, self.json_body(), setting(db, protocol))
+            current = setting(db, protocol)
+            data = self.json_body()
+            if protocol == "ToTS" and "providerPatch" in data:
+                data["providerData"] = current.get("providerData", {})
+            clean = normalized_settings(protocol, data, current)
             db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (protocol, json.dumps(clean)))
             return HTTP.OK, {"status": "saved"}
         if method == "PUT" and re.fullmatch(r"/api/configs/[A-Za-z0-9_-]{32}", path):
@@ -372,15 +701,30 @@ class Handler(BaseHTTPRequestHandler):
             protocol = body.get("protocol")
             if protocol not in PROTOCOLS:
                 bad("Выберите протокол")
-            expiry = day(body.get("expiry"))
+            if "days" in body:
+                days = body["days"]
+                if type(days) is not int or not 0 <= days <= 3650:
+                    bad("Срок должен быть от 0 до 3650 дней")
+                expiry = int(NOW().timestamp()) + days * 86400 if days else 0
+            else:
+                expiry = day(body.get("expiry"))
+            traffic = body.get("traffic_gib", 0)
+            if type(traffic) is not int or not 0 <= traffic <= 102400:
+                bad("Лимит трафика должен быть целым числом от 0 до 102400 ГиБ")
+            if traffic and protocol != "RoVS":
+                bad("Лимит трафика сейчас поддерживается для RoVS")
             settings = setting(db, protocol)
             if not settings:
                 raise PanelError(HTTP.CONFLICT, "Сначала настройте сервер этого протокола")
             identity = secrets.token_urlsafe(24)
+            settings = provider_settings(db, protocol, settings, body)
             link, upstream_id, upstream_expiry = provision(protocol, settings, name, expiry)
             db.execute("INSERT INTO configs VALUES (?,?,?,?,?,?,?,?,?)", (
                 identity, name, protocol, group, expiry, link, upstream_id, upstream_expiry, int(NOW().timestamp())
             ))
+            if traffic:
+                db.execute("INSERT INTO traffic_quotas(config_id, bytes) VALUES (?,?)", (identity, traffic * 1024 ** 3))
+            self.server.host.log(f"Создан профиль {protocol}")
             return HTTP.CREATED, public_config(db.execute("SELECT * FROM configs WHERE id=?", (identity,)).fetchone())
         raise PanelError(HTTP.NOT_FOUND, "Метод API не найден")
 
@@ -433,9 +777,17 @@ def create_server(address, database, web, token, public_url=""):
     initialize(database)
     server = ThreadingHTTPServer(address, Handler)
     server.authorization = ("Bearer " + token).encode()
+    login_hash = os.getenv("PANEL_LOGIN_HASH", "")
+    server.login_hash = login_hash if re.fullmatch(r"[0-9a-f]{32}:[0-9a-f]{64}", login_hash) else ""
+    server.auth_lock = threading.Lock()
+    server.sessions = {}
+    server.attempts = []
     server.database = database
     server.web = Path(web).resolve()
     server.public_url = public_url.rstrip("/")
+    server.host = HostInfo(Path(database).resolve().parent)
+    terminal = url.urlsplit(os.getenv("PANEL_TERMINAL_URL", ""))
+    server.terminal_url = terminal.geturl() if terminal.scheme == "https" and terminal.hostname and not terminal.username else ""
     return server
 
 
@@ -444,5 +796,7 @@ if __name__ == "__main__":
     token = os.environ.get("PANEL_TOKEN", "")
     if len(token) < 24:
         raise SystemExit("PANEL_TOKEN must be at least 24 characters")
-    create_server(("0.0.0.0", 8080), os.environ.get("PANEL_DATABASE", "/data/panel.sqlite3"),
-                  os.environ.get("PANEL_WEB", "/app/web"), token, os.environ.get("PANEL_PUBLIC_URL", "")).serve_forever()
+    server = create_server((os.environ.get("PANEL_BIND", "0.0.0.0"), int(os.environ.get("PANEL_PORT", "8080"))), os.environ.get("PANEL_DATABASE", "/data/panel.sqlite3"),
+                           os.environ.get("PANEL_WEB", "/app/web"), token, os.environ.get("PANEL_PUBLIC_URL", ""))
+    start_quota_monitor(server)
+    server.serve_forever()

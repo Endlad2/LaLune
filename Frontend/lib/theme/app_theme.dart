@@ -138,12 +138,21 @@ ThemeData buildAppTheme({LaLuneSeason season = LaLuneSeason.classic}) {
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
     ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: Colors.transparent,
+        disabledForegroundColor: const Color(0x99FFFFFF),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ).copyWith(backgroundBuilder: _glassButton(palette)),
+    ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style:
           ElevatedButton.styleFrom(
-            backgroundColor: palette.accent,
+            backgroundColor: Colors.transparent,
             foregroundColor: Colors.white,
-            disabledBackgroundColor: palette.accent.withOpacity(0.32),
+            disabledBackgroundColor: Colors.transparent,
             disabledForegroundColor: Colors.white.withOpacity(0.55),
             padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
             shape: RoundedRectangleBorder(
@@ -156,6 +165,7 @@ ThemeData buildAppTheme({LaLuneSeason season = LaLuneSeason.classic}) {
             ),
             elevation: 0,
           ).copyWith(
+            backgroundBuilder: _glassButton(palette),
             overlayColor: WidgetStateProperty.resolveWith((states) {
               if (states.contains(WidgetState.pressed)) {
                 return Colors.white.withOpacity(0.16);
@@ -235,4 +245,33 @@ ThemeData buildAppTheme({LaLuneSeason season = LaLuneSeason.classic}) {
       ),
     ),
   );
+}
+
+/// Reuses the surface already blurred by the active modal/card instead of
+/// allocating another backdrop filter for every button in a scrolling list.
+ButtonLayerBuilder _glassButton(SeasonPalette palette) {
+  return (context, states, child) {
+    final disabled = states.contains(WidgetState.disabled);
+    final accent = palette.accent;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Colors.white.withOpacity(disabled ? 0.12 : 0.27),
+        ),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(
+              const Color(0x33FFFFFF),
+              accent,
+            ).withOpacity(disabled ? 0.12 : 0.42),
+            accent.withOpacity(disabled ? 0.07 : 0.22),
+          ],
+        ),
+      ),
+      child: child,
+    );
+  };
 }

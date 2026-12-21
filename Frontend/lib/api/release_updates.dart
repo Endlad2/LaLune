@@ -11,25 +11,41 @@ const installedRelease = String.fromEnvironment(
   'LALUNE_RELEASE_TAG',
   defaultValue: 'dev',
 );
+const releaseRepository = String.fromEnvironment(
+  'LALUNE_RELEASE_REPOSITORY',
+  defaultValue: 'Endlad2/LaLune',
+);
+const previewUpdates = bool.fromEnvironment('LALUNE_PREVIEW_UPDATES');
 
 class ReleaseUpdates {
-  ReleaseUpdates(this.client, {this.installedTag = installedRelease});
+  ReleaseUpdates(
+    this.client, {
+    this.installedTag = installedRelease,
+    this.includePreviews = previewUpdates,
+    this.acceptAssets,
+  });
 
   final http.Client client;
   final String installedTag;
+  final bool includePreviews;
+  final bool Function(Map<String, ReleaseAsset>)? acceptAssets;
 
   static final _tagPattern = RegExp(
     r'^v?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?(?:-([0-9a-f]{7,40}))?$',
     caseSensitive: false,
   );
-  static const _repo = '/repos/Endlad2/LaLune/releases';
+  static const _repo = '/repos/$releaseRepository/releases';
   static String _canonical(String version) =>
       version.trim().toLowerCase().replaceFirst(RegExp(r'^v'), '');
 
-  Future<Map<String, dynamic>?> _release(String path) async {
+  Future<Object?> _getReleaseData(String path) async {
     final response = await client
         .get(
-          Uri.https('api.github.com', '$_repo/$path'),
+          Uri.https(
+            'api.github.com',
+            path.isEmpty ? _repo : '$_repo/$path',
+            path.isEmpty ? {'per_page': '100'} : null,
+          ),
           headers: {'Accept': 'application/vnd.github+json'},
         )
         .timeout(const Duration(seconds: 8));
@@ -37,13 +53,90 @@ class ReleaseUpdates {
     if (response.statusCode != 200) {
       throw StateError('GitHub Releases: HTTP ${response.statusCode}');
     }
-    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(response.bodyBytes));
+  }
+
+  Future<Map<String, dynamic>?> _release(String path) async =>
+      await _getReleaseData(path) as Map<String, dynamic>?;
+
+  Future<Map<String, dynamic>?> _latest() async {
+    if (!includePreviews) {
+      final stable = await _release('latest');
+      final tag = stable?['tag_name'];
+      if (acceptAssets == null ||
+          (stable != null &&
+              tag is String &&
+              acceptAssets!(_assets(stable, tag)))) {
+        return stable;
+      }
+    }
+    final releases = await _getReleaseData('') as List<dynamic>? ?? [];
+    final previews =
+        releases.whereType<Map<String, dynamic>>().where((entry) {
+          final tag = entry['tag_name'];
+          return entry['draft'] == false &&
+              (includePreviews || entry['prerelease'] == false) &&
+              tag is String &&
+              _tagPattern.hasMatch(tag) &&
+              DateTime.tryParse(entry['published_at'] as String? ?? '') !=
+                  null &&
+              (acceptAssets?.call(_assets(entry, tag)) ?? true);
+        }).toList();
+    previews.sort((a, b) {
+      final version = _compareVersions(
+        _tagPattern.firstMatch(b['tag_name'] as String)!,
+        _tagPattern.firstMatch(a['tag_name'] as String)!,
+      );
+      return version != 0
+          ? version
+          : DateTime.parse(
+            b['published_at'] as String,
+          ).compareTo(DateTime.parse(a['published_at'] as String));
+    });
+    return previews.isEmpty ? null : previews.first;
+  }
+
+  static int _compareVersions(RegExpMatch a, RegExpMatch b) {
+    for (var i = 1; i <= 3; i++) {
+      final result = int.parse(a[i] ?? '0').compareTo(int.parse(b[i] ?? '0'));
+      if (result != 0) return result;
+    }
+    return 0;
+  }
+
+  Map<String, ReleaseAsset> _assets(Map<String, dynamic> release, String tag) {
+    final result = <String, ReleaseAsset>{};
+    for (final item in release['assets'] as List<dynamic>? ?? []) {
+      if (item is! Map<String, dynamic>) continue;
+      final name = item['name'];
+      final digest = item['digest'];
+      final size = item['size'];
+      if (name is! String ||
+          !RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]+$').hasMatch(name) ||
+          digest is! String ||
+          !RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(digest) ||
+          size is! int ||
+          size <= 0 ||
+          item['state'] != 'uploaded') {
+        continue;
+      }
+      result[name] = ReleaseAsset(
+        name: name,
+        url: Uri.https(
+          'github.com',
+          '/$releaseRepository/releases/download/$tag/$name',
+        ),
+        size: size,
+        sha256: digest.substring(7),
+      );
+    }
+    return Map.unmodifiable(result);
   }
 
   /// Published tags like 1.0.1-7fb0953 use a git SHA, not a SemVer
   /// prerelease identifier. Never compare the SHA lexically.
   Future<({String latestTag, UpdateInfo? update})> check() async {
-    final latest = await _release('latest');
+    final latest = await _latest();
     if (latest == null) return (latestTag: '', update: null);
     final tag = latest['tag_name'] as String? ?? '';
     final published = DateTime.tryParse(
@@ -53,7 +146,7 @@ class ReleaseUpdates {
     if (remote == null ||
         published == null ||
         latest['draft'] == true ||
-        latest['prerelease'] == true) {
+        (!includePreviews && latest['prerelease'] == true)) {
       throw const FormatException('Invalid GitHub release');
     }
 
@@ -62,13 +155,7 @@ class ReleaseUpdates {
       return (latestTag: tag, update: null);
     }
 
-    var comparison = 0;
-    for (var i = 1; i <= 3; i++) {
-      comparison = int.parse(
-        remote[i] ?? '0',
-      ).compareTo(int.parse(local[i] ?? '0'));
-      if (comparison != 0) break;
-    }
+    final comparison = _compareVersions(remote, local);
     if (comparison == 0) {
       // The exact installed build can legitimately be newer than /latest.
       // Compare publication times for same-base releases, not their hashes.
@@ -92,8 +179,9 @@ class ReleaseUpdates {
         changelog: (latest['body'] as String? ?? '').trim(),
         // Construct the exact project link instead of trusting arbitrary
         // links in a remote changelog.
-        url: Uri.https('github.com', '/Endlad2/LaLune/releases/tag/$tag'),
+        url: Uri.https('github.com', '/$releaseRepository/releases/tag/$tag'),
         publishedAt: published,
+        assets: _assets(latest, tag),
       ),
     );
   }

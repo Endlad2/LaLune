@@ -20,44 +20,25 @@ BoxDecoration _dialogGlassDecoration(
   required bool blurBackdrop,
   required bool android,
 }) {
-  final baseTop =
-      android
-          ? Color.alphaBlend(
-            const Color(0x10FFFFFF),
-            palette.surface,
-          ).withOpacity(0.76)
-          : !blurBackdrop
-          ? Color.alphaBlend(const Color(0x10FFFFFF), palette.surface)
-          : requested != null
-          ? requested.withOpacity(0.54)
-          : palette.surface.withOpacity(0.56);
-  final baseBottom =
-      android
-          ? palette.background.withOpacity(0.70)
-          : !blurBackdrop
-          ? palette.background
-          : requested != null
-          ? requested.withOpacity(0.46)
-          : palette.background.withOpacity(0.48);
-
+  final tint = requested ?? palette.surface;
+  final opacity = blurBackdrop ? (android ? 0.60 : 0.55) : 0.86;
   return BoxDecoration(
+    borderRadius: borderRadius,
     gradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      colors: [baseTop, baseBottom],
+      stops: const [0, 0.25, 0.75, 1],
+      colors: [
+        Color.alphaBlend(const Color(0x33FFFFFF), tint).withOpacity(opacity),
+        tint.withOpacity(opacity),
+        palette.background.withOpacity(opacity + 0.08),
+        Color.alphaBlend(
+          palette.highlight.withOpacity(0.13),
+          palette.background,
+        ).withOpacity(opacity + 0.08),
+      ],
     ),
-    borderRadius: borderRadius,
-    border: Border.all(color: Colors.white.withOpacity(0.18), width: 1),
-    boxShadow:
-        blurBackdrop && !android
-            ? [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.38),
-                blurRadius: 28,
-                offset: const Offset(0, 12),
-              ),
-            ]
-            : null,
+    border: Border.all(color: const Color(0x52FFFFFF)),
   );
 }
 
@@ -80,7 +61,7 @@ Widget _glassLayer(
     child: child,
   );
   final Widget panel;
-  if (android) {
+  if (android && blurBackdrop) {
     panel = AndroidFrost(child: surface);
   } else if (blurBackdrop) {
     final blur = _dialogBlurSigma();
@@ -139,7 +120,7 @@ class GlassAlertDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(18);
+    final radius = BorderRadius.circular(24);
     final theme = Theme.of(context);
 
     Widget? titleWidget;
@@ -235,7 +216,7 @@ class GlassDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(18);
+    final radius = BorderRadius.circular(24);
     return Dialog(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,

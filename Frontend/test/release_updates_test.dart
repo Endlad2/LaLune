@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:lalune/api/release_updates.dart';
+import 'package:lalune/api/release_install.dart';
 import 'package:lalune/models/update_info.dart';
 import 'package:lalune/widgets/update_dialog.dart';
 
@@ -18,6 +19,7 @@ http.Response _payload({
   String date = _date,
   String? name = 'Версия 1.0.1',
   String? body = 'Исправлена кнопка подключения',
+  List<Map<String, dynamic>> assets = const [],
 }) => http.Response.bytes(
   utf8.encode(
     jsonEncode({
@@ -26,6 +28,7 @@ http.Response _payload({
       'body': body,
       'published_at': date,
       'html_url': 'https://unrelated.example/',
+      'assets': assets,
     }),
   ),
   200,
@@ -33,6 +36,101 @@ http.Response _payload({
 );
 
 void main() {
+  test(
+    'selects the highest installable preview despite later CI releases',
+    () async {
+      Map<String, Object> preview(String tag, String date, {bool apk = true}) =>
+          {
+            'tag_name': tag,
+            'draft': false,
+            'prerelease': true,
+            'published_at': date,
+            'assets': [
+              if (apk)
+                {
+                  'name': 'LaLune-Android.apk',
+                  'state': 'uploaded',
+                  'size': 4096,
+                  'digest': 'sha256:${'a' * 64}',
+                },
+            ],
+          };
+
+      final client = MockClient(
+        (_) async => http.Response(
+          jsonEncode([
+            preview('1.1.9-0000000', '2026-12-12T13:00:00Z', apk: false),
+            preview('1.1.7-23be91b', '2026-12-12T12:00:00Z'),
+            preview('1.1.8-eca2c3b', '2026-12-12T11:00:00Z'),
+          ]),
+          200,
+        ),
+      );
+      final result =
+          await ReleaseUpdates(
+            client,
+            installedTag: '1.1.7-1b3ffd4',
+            includePreviews: true,
+            acceptAssets: (assets) => assets.containsKey('LaLune-Android.apk'),
+          ).check();
+      expect(result.latestTag, '1.1.8-eca2c3b');
+      expect(result.update!.assets['LaLune-Android.apk'], isNotNull);
+    },
+  );
+
+  test('skips releases without a complete desktop package', () async {
+    Map<String, Object> asset(String name) => {
+      'name': name,
+      'state': 'uploaded',
+      'size': 4096,
+      'digest': 'sha256:${'a' * 64}',
+    };
+    Map<String, Object> release(
+      String tag,
+      List<Map<String, Object>> assets, {
+      bool preview = false,
+    }) => {
+      'tag_name': tag,
+      'draft': false,
+      'prerelease': preview,
+      'published_at': _date,
+      'assets': assets,
+    };
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/latest')) {
+        return _payload(tag: '1.1.25', assets: [asset('LaLune-Android.apk')]);
+      }
+      expect(request.url.queryParameters['per_page'], '100');
+      return http.Response(
+        jsonEncode([
+          release('1.1.24', [asset('LaLune-Linux-arm64.zip')]),
+          release('1.1.23-1111111', [
+            asset('LaLune-Linux-arm64.zip'),
+            asset('Backend-Linux-arm64.zip'),
+          ], preview: true),
+          release('1.1.20', [
+            asset('LaLune-Linux-arm64.zip'),
+            asset('Backend-Linux-arm64.zip'),
+          ]),
+        ]),
+        200,
+      );
+    });
+    final result =
+        await ReleaseUpdates(
+          client,
+          installedTag: '1.1.19',
+          acceptAssets:
+              (assets) =>
+                  ReleaseInstall.matchingAsset(
+                    assets,
+                    'LaLune-Linux-arm64.zip',
+                  ) !=
+                  null,
+        ).check();
+    expect(result.update?.tag, '1.1.20');
+  });
+
   test(
     'loads the latest release name, UTF-8 changelog and exact project link',
     () async {
@@ -93,6 +191,43 @@ void main() {
     );
   });
 
+  test('uses verified metadata and constructs the exact asset URL', () async {
+    final digest = 'a' * 64;
+    final client = MockClient(
+      (_) async => _payload(
+        assets: [
+          {
+            'name': 'LaLune-Android.apk',
+            'state': 'uploaded',
+            'size': 4096,
+            'digest': 'sha256:$digest',
+            'browser_download_url': 'https://unrelated.example/download',
+          },
+          {
+            'name': 'LaLune-Windows.zip',
+            'state': 'uploaded',
+            'size': 4096,
+            'digest': null,
+          },
+          {
+            'name': '../LaLune.apk',
+            'state': 'uploaded',
+            'size': 4096,
+            'digest': 'sha256:$digest',
+          },
+        ],
+      ),
+    );
+    final result = await ReleaseUpdates(client, installedTag: '1.0.0').check();
+    final asset = result.update!.assets.values.single;
+    expect(asset.sha256, digest);
+    expect(asset.size, 4096);
+    expect(
+      asset.url.toString(),
+      'https://github.com/Endlad2/LaLune/releases/download/$_tag/LaLune-Android.apk',
+    );
+  });
+
   testWidgets('update modal shows changelog and opens the exact release', (
     tester,
   ) async {
@@ -129,7 +264,8 @@ void main() {
     );
     await tester.tap(find.text('Проверить'));
     await tester.pumpAndSettle();
-    expect(find.text('Доступно обновление: Версия 1.0.1'), findsOneWidget);
+    expect(find.text('Доступно обновление LaLune'), findsOneWidget);
+    expect(find.text(_tag), findsOneWidget);
     expect(find.text('Исправлена кнопка подключения'), findsOneWidget);
     await tester.tap(find.text('Открыть релиз'));
     await tester.pumpAndSettle();

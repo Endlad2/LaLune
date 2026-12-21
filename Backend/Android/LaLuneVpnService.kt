@@ -134,6 +134,20 @@ class LaLuneVpnService : VpnService() {
         @Volatile var snapshotMessage: String = ""
         @Volatile private var activeService: LaLuneVpnService? = null
 
+        fun killSwitch(context: Context): Boolean =
+            context.getSharedPreferences("vpn_policy", Context.MODE_PRIVATE).getBoolean("kill", false)
+
+        fun setKillSwitch(context: Context, enabled: Boolean) {
+            context.getSharedPreferences("vpn_policy", Context.MODE_PRIVATE).edit()
+                .putBoolean("kill", enabled).apply()
+            activeService?.let {
+                if (!enabled && it.guard != null) {
+                    if (it.isRunning) it.clearGuard() else it.stopFlow()
+                }
+                else it.tunnelUpdates.trySend(Unit)
+            }
+        }
+
         fun probeTunnelLatency(configId: Long): Long? = activeService?.measureLatency(configId)
 
         fun notifyStatus(
@@ -227,11 +241,48 @@ class LaLuneVpnService : VpnService() {
                 isRunning = true
                 snapshotTunnelSleeping = false
                 publishState("connecting", false, "Подключение")
+                holdTraffic()
                 startFlow()
             }
             "STOP", ACTION_STOP -> stopFlow()
         }
         return START_STICKY
+    }
+
+    @Volatile private var guard: ParcelFileDescriptor? = null
+
+    // Replace the VPN before closing the failed transport. No packet reader
+    // is attached to this interface. The core itself must be able to retry.
+    private fun holdTraffic(): Boolean {
+        if (!killSwitch(this) || stopping) return false
+        if (guard != null) return true
+        guard = runCatching {
+            Builder().setSession("LaLune · Kill Switch")
+                .addAddress("192.0.2.1", 32).addRoute("0.0.0.0", 0)
+                .addAddress("fd00:1::1", 128).addRoute("::", 0)
+                .addDisallowedApplication(packageName).establish()
+        }.getOrNull()
+        if (guard == null) notifyLog(this, "[VPN] Не удалось включить блокировку трафика")
+        return guard != null
+    }
+
+    private fun clearGuard() {
+        runCatching { guard?.close() }
+        guard = null
+    }
+
+    private fun onTunnelFailure() {
+        if (!isRunning || stopping) return
+        if (!holdTraffic()) return stopFlow()
+        isRunning = false
+        flowJob?.cancel()
+        notificationTickerJob?.cancel()
+        scope.launch {
+            tunnelMutex.withLock { releaseSessionLocked() }
+            withContext(Dispatchers.Main) {
+                if (!stopping && !isRunning) publishState("error", false, "Kill Switch · Трафик заблокирован")
+            }
+        }
     }
 
     private fun startFlow() {
@@ -273,7 +324,7 @@ class LaLuneVpnService : VpnService() {
                     tunnelUpdates.trySend(Unit)
                 } else if (isRunning) {
                     publishState("error", false, "Не удалось запустить $snapshotProtocol")
-                    withContext(Dispatchers.Main) { stopFlow() }
+                    withContext(Dispatchers.Main) { onTunnelFailure() }
                 }
             } else {
                 val logsFile = File(filesDir, "la-lune/logs.log")
@@ -408,7 +459,13 @@ class LaLuneVpnService : VpnService() {
         val value = normalizeIpPrefix(entry)
         val separator = value.lastIndexOf('/')
         require(separator > 0 && separator < value.lastIndex) { "invalid IP/CIDR: $entry" }
-        val address = InetAddress.getByName(value.substring(0, separator))
+        val literal = value.substring(0, separator).trim()
+        if (!literal.contains(':')) {
+            val prefix = requireNotNull(Ipv4RouteSet.parse(value)) { "invalid IPv4 literal" }
+            return prefix.address() to prefix.bits
+        }
+        require(literal.all { it in "0123456789abcdefABCDEF:." }) { "invalid IPv6 literal" }
+        val address = InetAddress.getByName(literal)
         val prefixLength = value.substring(separator + 1).toInt()
         val maxPrefixLength = if (address.address.size == 4) 32 else 128
         require(prefixLength in 0..maxPrefixLength) { "invalid prefix length: $entry" }
@@ -425,7 +482,7 @@ class LaLuneVpnService : VpnService() {
     private suspend fun reconcileTunnel(): Boolean = tunnelMutex.withLock {
         if (!isRunning || !coreReady) return@withLock true
         val routing = readRoutingSettings()
-        val autoSleep = routing.optBoolean(SETTING_AUTO_SLEEP, true)
+        val autoSleep = !killSwitch(this) && routing.optBoolean(SETTING_AUTO_SLEEP, true)
         autoSleepEnabled = autoSleep
         val interactive = isDeviceInteractive()
 
@@ -446,9 +503,8 @@ class LaLuneVpnService : VpnService() {
         }
 
         if (tunEstablished && soarTun != 0L && !SoarTunNative.tunRunning(soarTun)) {
-            teardownTunnelOnlyLocked("Soar TUN bridge stopped")
             publishState("error", false, "Мост TUN для Soar завершился")
-            scope.launch(Dispatchers.Main) { stopFlow() }
+            scope.launch(Dispatchers.Main) { onTunnelFailure() }
             return@withLock true
         }
 
@@ -462,7 +518,7 @@ class LaLuneVpnService : VpnService() {
         if (!establishTunLocked(routing)) {
             if (isRunning && packetRuntime != null && !snapshotConnected) {
                 publishState("error", false, "Не удалось создать TUN для $snapshotProtocol")
-                scope.launch(Dispatchers.Main) { stopFlow() }
+                scope.launch(Dispatchers.Main) { onTunnelFailure() }
                 return@withLock true
             }
             // Keep retrying, but never report the tunnel as asleep while the
@@ -507,8 +563,10 @@ class LaLuneVpnService : VpnService() {
 
             val configuredIps = routing.optString("ipRoutingIps", "")
                 .lines()
+                .map { it.substringBefore('#') }
+                .flatMap { it.split(',', ';') }
                 .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .filter { it.isNotEmpty() }
                 .distinct()
             val ipMode = routing.optString("ipRoutingMode", "blacklist")
             // The SOCKS bridge maps domain names to virtual addresses. An IP
@@ -528,16 +586,26 @@ class LaLuneVpnService : VpnService() {
                     Log.w(TAG, "IP whitelist is empty: no destination IP routes will be added")
                 }
             } else {
-                builder.addRoute(InetAddress.getByName("0.0.0.0"), 0)
-                configuredIps.forEach { entry ->
+                val parsedIps = configuredIps.mapNotNull { entry ->
                     try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            builder.excludeRoute(parseIpPrefix(entry).let { (address, prefixLength) -> IpPrefix(address, prefixLength) })
-                        } else {
-                            Log.w(TAG, "IP blacklist exclusions require Android 13+; cannot bypass '$entry' on this Android version")
-                        }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Invalid blacklist IP/CIDR '$entry': ${e.message}")
+                        parseIpPrefix(entry)
+                    } catch (e: IllegalArgumentException) {
+                        Log.w(TAG, "Invalid blacklist IP/CIDR: ${e.message}")
+                        null
+                    } catch (e: java.net.UnknownHostException) {
+                        Log.w(TAG, "Invalid blacklist IP/CIDR")
+                        null
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    builder.addRoute(InetAddress.getByName("0.0.0.0"), 0)
+                    parsedIps.forEach { (address, prefixLength) ->
+                        builder.excludeRoute(IpPrefix(address, prefixLength))
+                    }
+                } else {
+                    val excludedV4 = configuredIps.mapNotNull { Ipv4RouteSet.parse(it) }
+                    Ipv4RouteSet.complement(excludedV4).forEach { prefix ->
+                        builder.addRoute(prefix.address(), prefix.bits)
                     }
                 }
             }
@@ -549,14 +617,10 @@ class LaLuneVpnService : VpnService() {
                 .filter { (!usesPacketCore && !isSoar) || it != packageName }
                 .distinct()
             if (appMode == "whitelist") {
-                // With an allow-list Android cannot simultaneously add the VPN
-                // host to the disallow-list. Therefore at least one *other* app
-                // must be allowed for ToTS; otherwise an empty allow-list means
-                // "all apps" and the native transport would recurse into
-                // its own TUN.
-                if ((usesPacketCore || isSoar) && selectedPackages.isEmpty()) {
-                    Log.e(TAG, "ToTS app whitelist is empty after excluding the LaLune package")
-                    notifyLog(this@LaLuneVpnService, "[VPN] $snapshotProtocol: выберите хотя бы одно приложение для whitelist")
+                // An untouched Android Builder allow-list means all applications,
+                // not an empty set. Fail explicitly rather than widening the policy.
+                if (selectedPackages.isEmpty()) {
+                    notifyLog(this@LaLuneVpnService, "[VPN] Выберите хотя бы одно приложение для белого списка")
                     return false
                 }
                 var allowedCount = 0
@@ -568,9 +632,9 @@ class LaLuneVpnService : VpnService() {
                         Log.w(TAG, "Cannot allow app '$packageName': ${e.message}")
                     }
                 }
-                if ((usesPacketCore || isSoar) && allowedCount == 0) {
-                    Log.e(TAG, "ToTS app whitelist has no valid applications")
-                    notifyLog(this@LaLuneVpnService, "[VPN] $snapshotProtocol: whitelist не содержит доступных приложений")
+                if (allowedCount == 0) {
+                    Log.e(TAG, "App allow-list has no installed applications")
+                    notifyLog(this@LaLuneVpnService, "[VPN] Белый список не содержит доступных приложений")
                     return false
                 }
             } else {
@@ -607,6 +671,7 @@ class LaLuneVpnService : VpnService() {
                 return false
             }
 
+            clearGuard()
             if (isSoar) {
                 val handle = runCatching {
                     val port = SoarNative.port(soarProxy)
@@ -678,6 +743,7 @@ class LaLuneVpnService : VpnService() {
             true
         } catch (e: Exception) {
             Log.e(TAG, "establishTun: ${e.message}", e)
+            if (isRunning) holdTraffic()
             teardownTunnelOnlyLocked("establish failed")
             false
         }
@@ -729,7 +795,7 @@ class LaLuneVpnService : VpnService() {
                                 plain.startsWith("JOREY_TUN_READY ") -> coreTunReady.complete(true)
                             line.contains("[CORE] process exited") -> {
                                 if (!coreTunReady.complete(false) && joreyLink != null && isRunning) {
-                                    scope.launch(Dispatchers.Main) { stopFlow() }
+                                    scope.launch(Dispatchers.Main) { onTunnelFailure() }
                                 }
                             }
                             line.startsWith("Error:") -> coreTunReady.complete(false)
@@ -925,6 +991,7 @@ class LaLuneVpnService : VpnService() {
     private fun stopFlow() {
         if (stopping) return
         stopping = true
+        clearGuard()
         isRunning = false
         flowJob?.cancel()
         notificationTickerJob?.cancel()
@@ -958,6 +1025,7 @@ class LaLuneVpnService : VpnService() {
 
     override fun onDestroy() {
         isRunning = false
+        clearGuard()
         unregisterReceiver(sleepReceiver)
         tunnelUpdates.close()
         scope.cancel()
@@ -967,6 +1035,13 @@ class LaLuneVpnService : VpnService() {
         snapshotSessionId = ""
         snapshotConfigId = 0
         super.onDestroy()
+    }
+
+    private fun totsNotificationText(workers: TotsWorkers, rx: Long, tx: Long): String {
+        val count = if (workers.target > 0) "${workers.active}/${workers.target}" else workers.active.toString()
+        val mib = 1024.0 * 1024
+        val traffic = String.format(java.util.Locale.ROOT, "↓ %.2f · ↑ %.2f МБ", rx / mib, tx / mib)
+        return "Воркеры: $count · $traffic"
     }
 
     private fun buildNotification(): Notification {
@@ -997,22 +1072,22 @@ class LaLuneVpnService : VpnService() {
         )
 
         val isTots = snapshotProtocol.equals(CoreManager.PROTO_TOTS, ignoreCase = true)
-        val displayedActive = if (isTots) snapshotTotsWorkers.active else activeSessions
-        val displayedTraffic = if (isTots) {
-            String.format(java.util.Locale.ROOT, "%.2f",
-                (tunTxBytes.get().toDouble() + tunRxBytes.get().toDouble()) / 1048576.0)
-        } else trafficMB
+        val workers = snapshotTotsWorkers
         val text = when (connectionState) {
+            "error" -> connectionMessage
             "checking" -> "Проверка"
-            "connected" -> if (snapshotTunnelSleeping) MESSAGE_SLEEPING
-                           else if (isTots && displayedActive == 0) "Подключение"
-                           else "Активных: $displayedActive | Трафик: $displayedTraffic МБ"
+            "connected" -> when {
+                snapshotTunnelSleeping -> MESSAGE_SLEEPING
+                isTots -> totsNotificationText(workers, tunRxBytes.get(), tunTxBytes.get())
+                else -> "Активных: $activeSessions | Трафик: $trafficMB МБ"
+            }
             else -> "Подключение"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("LaLune")
+            .setContentTitle(if (isTots) "LaLune · ToTS" else "LaLune")
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(openPending)
             .setOngoing(true)

@@ -1596,6 +1596,21 @@ mod tots_log_tests {
     use super::*;
 
     #[test]
+    fn parses_colored_windows_tots_status() {
+        let line = concat!(
+            "ToTS status \x1b[3mtun_tx_mb\x1b[0m\x1b[2m=\x1b[0m1.5 ",
+            "tun_rx_mb=2.25 \x1b[3mworkers\x1b[0m\x1b[2m=\x1b[0m100 workers_target=100 ",
+            "workers_vk_workspace=80 workers_max=20",
+        );
+        let stats = parse_tots_status(line).unwrap();
+        assert_eq!((stats.workers, stats.workers_target), (100, 100));
+        assert_eq!((stats.workers_vk_workspace, stats.workers_max), (80, 20));
+        assert_eq!((stats.rx_bytes, stats.tx_bytes), (2_359_296, 1_572_864));
+        let ready = "ToTS worker pool ready \x1b[3mworkers\x1b[0m=100 workers_target=100";
+        assert_eq!(parse_tots_worker_status(ready), Some((100, 100)));
+    }
+
+    #[test]
     fn parses_tots_status_counters_and_workers() {
         let line = "2026-11-20T10:00:00Z INFO tots_client::workers: ToTS status tun_tx_mb=1.5 tun_rx_mb=2.25 workers=7 workers_target=10 workers_vk=3 workers_jazz=2 workers_ya_docs=1 workers_mail_docs=1 workers_cups=0 rtt_min_ms=12.0";
         let stats = parse_tots_status(line).expect("ToTS status line should parse");

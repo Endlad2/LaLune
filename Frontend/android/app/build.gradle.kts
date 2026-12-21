@@ -30,6 +30,9 @@ val releaseKeystorePath = releaseSigningProperties.getProperty(
     "../../Assets/apk-key/my-release-key.jks",
 )
 
+// Separate preview package, without sharing production data or loopback port.
+val sideBySidePreview = System.getenv("LALUNE_ANDROID_PREVIEW") == "true"
+
 android {
     namespace = "com.lalune.lalune"
     compileSdk = flutter.compileSdkVersion
@@ -46,6 +49,7 @@ android {
 
     defaultConfig {
         applicationId = "com.lalune.lalune"
+        manifestPlaceholders["laluneAppLabel"] = if (sideBySidePreview) "LaLune Test" else "LaLune"
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -62,6 +66,9 @@ android {
     }
 
     buildTypes {
+        configureEach {
+            if (sideBySidePreview) applicationIdSuffix = ".test"
+        }
         release {
             if (System.getenv("LALUNE_CI_UNSIGNED") != "true") {
                 signingConfig = signingConfigs.getByName("release")
