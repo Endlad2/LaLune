@@ -36,6 +36,7 @@ const Map<String, Map<String, String>> dnsPresets = {
     'AdGuard (без фильтрации)':
         'quic://unfiltered.adguard-dns.com|94.140.14.140',
     'AdGuard (с фильтрацией)': 'quic://dns.adguard-dns.com|94.140.14.14',
+    'Quad9': 'quic://dns.quad9.net|9.9.9.9',
   },
 };
 

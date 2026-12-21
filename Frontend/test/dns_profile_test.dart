@@ -19,6 +19,13 @@ void main() {
     );
     expect(validateDnsAddress('dot', 'tls://example.org|unknown'), isNotNull);
     expect(validateDnsAddress('doq', 'quic://name:70000'), isNotNull);
+    final quad9 = dnsPresets['doq']!['Quad9']!;
+    expect(quad9, 'quic://dns.quad9.net|9.9.9.9');
+    expect(validateDnsAddress('doq', quad9), isNull);
+    expect(
+      defaultDnsAddress('doq'),
+      'quic://unfiltered.adguard-dns.com|94.140.14.140',
+    );
     expect(validateDnsAddress('auto', '9.9.9.9'), isNotNull);
   });
 
