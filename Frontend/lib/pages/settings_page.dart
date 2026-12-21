@@ -92,6 +92,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _mrttTurnHostsCtl = TextEditingController();
 
   final _ipRoutingIpsCtl = TextEditingController();
+  final _iosRoutingDomainsCtl = TextEditingController();
   String _ipRoutingMode = 'blacklist';
   String _androidAppRoutingMode = 'blacklist';
   Set<String> _androidVpnApps = <String>{};
@@ -162,6 +163,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _mrttDeviceIdCtl.dispose();
     _mrttTurnHostsCtl.dispose();
     _ipRoutingIpsCtl.dispose();
+    _iosRoutingDomainsCtl.dispose();
     super.dispose();
   }
 
@@ -207,6 +209,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _desktopSocks5Mode = s.desktopSocks5Mode;
     _ipRoutingMode = _isDesktop ? 'blacklist' : s.ipRoutingMode;
     _ipRoutingIpsCtl.text = s.ipRoutingIps;
+    _iosRoutingDomainsCtl.text = s.iosRoutingDomains;
     _androidAppRoutingMode = s.androidAppRoutingMode;
     _androidVpnApps = s.androidVpnApps.toSet();
 
@@ -326,6 +329,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       desktopSocks5Mode: _desktopSocks5Mode,
       ipRoutingMode: _ipRoutingMode,
       ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
+      iosRoutingDomains: _iosRoutingDomainsCtl.text.trim(),
       androidAppRoutingMode: _androidAppRoutingMode,
       androidVpnApps: _androidVpnApps.toList()..sort(),
       totsWorkers: (int.tryParse(_totsWorkersCtl.text.trim()) ?? 1).clamp(1, 256).toInt(),
@@ -350,6 +354,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ? stored.copyWith(
             ipRoutingMode: _ipRoutingMode,
             ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
+            iosRoutingDomains: _iosRoutingDomainsCtl.text.trim(),
             androidAppRoutingMode: _androidAppRoutingMode,
             androidVpnApps: _androidVpnApps.toList()..sort(),
           )
@@ -523,7 +528,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           (_) => const SizedBox(height: 18),
         ],
         (_) => _sectionTitle('Маршрутизация VPN'),
-        (_) => GlassCard(child: _buildRoutingBlock()),
+        (_) => GlassCard(child: _buildRoutingBlock(isOpenWrt: isOpenWrt)),
         (_) => const SizedBox(height: 18),
         if (!_isJorey) ...[
           (_) => _sectionTitle(
@@ -732,18 +737,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  Widget _buildRoutingBlock() {
+  Widget _buildRoutingBlock({required bool isOpenWrt}) {
+    final isIos = !isOpenWrt && defaultTargetPlatform == TargetPlatform.iOS;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('IP-адреса', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
+        Text(isIos ? 'IP-адреса и домены' : 'IP-адреса', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
             color: Colors.white.withOpacity(0.9))),
         const SizedBox(height: 5),
-        Text('Настройка общая для поддерживаемых протоколов. Можно указывать IPv4, IPv6 и CIDR — по одному на строку.',
+        Text(isIos
+            ? 'Применяется через Incy при переподключении. Поддерживаются IPv4 и IPv4/CIDR. Служебные и локальные адреса всегда идут напрямую.'
+            : 'Настройка общая для поддерживаемых протоколов. Можно указывать IPv4, IPv6 и CIDR — по одному на строку.',
             style: TextStyle(fontSize: 11.5, height: 1.45, color: Colors.white.withOpacity(0.55))),
         const SizedBox(height: 10),
         _rowDropdown(
-          'Режим IP',
+          isIos ? 'Режим маршрутизации' : 'Режим IP',
           _ipRoutingMode == 'whitelist' ? 'Белый список' : 'Чёрный список',
           _isDesktop ? const ['Чёрный список'] : const ['Чёрный список', 'Белый список'],
           (v) {
@@ -761,8 +769,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
             decoration: InputDecoration(
               labelText: 'IP / CIDR',
-              hintText: '192.168.1.10\n10.0.0.0/8\n2001:db8::/32',
-              helperText: _ipRoutingMode == 'whitelist'
+              hintText: isIos ? '203.0.113.8\n198.51.100.0/24' : '192.168.1.10\n10.0.0.0/8\n2001:db8::/32',
+              helperText: isIos
+                  ? (_ipRoutingMode == 'whitelist' ? 'Только указанные адреса и домены идут через VPN.' : 'Указанные адреса и домены идут напрямую.')
+                  : _ipRoutingMode == 'whitelist'
                   ? 'Белый список: только эти IP идут через VPN.'
                   : (_isDesktop
                       ? 'Чёрный список: эти IP идут напрямую, остальные — через VPN. На Windows/Linux применяются IPv4 и IPv4/CIDR; IPv6 у текущего desktop TUN и так не перехватывается.'
@@ -773,6 +783,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onChanged: (_) => _markDirty(),
           ),
         ),
+        if (isIos)
+          TextField(
+            controller: _iosRoutingDomainsCtl,
+            minLines: 2,
+            maxLines: 6,
+            keyboardType: TextInputType.multiline,
+            decoration: const InputDecoration(
+              labelText: 'Домены',
+              helperText: 'Один на строку. Поддомены включаются автоматически.',
+              hintText: 'example.org',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (_) => _markDirty(),
+          ),
         if (_isAndroid) ...[
           const SizedBox(height: 16),
           const Divider(height: 1),

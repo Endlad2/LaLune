@@ -121,6 +121,11 @@ public final class Backend {
         log("[BACKEND] LaLune iOS backend started on http://\(HOST):\(PORT)")
     }
 
+    /// Recover the control-plane listener without tearing down the data plane.
+    func recoverHttpListener() {
+        httpServer?.recoverIfNeeded()
+    }
+
     public func stop() {
         running = false
         tunnel?.stop()
@@ -151,7 +156,7 @@ public final class Backend {
                                    "core": CoreManager.shared.readLatest(),
                                    "ui": VERSION]))
             case ("POST", "/shutdown"):
-                stop(); return (200, json(["ok": true]))
+                DispatchQueue.main.async { self.stop() }; return (200, json(["ok": true]))
 
             case ("GET", "/configs"):
                 return (200, loadConfigsJson())
@@ -865,7 +870,7 @@ public final class Backend {
             finishRovsCalls()
             let defaults = defaultSettings()
             let nested = settings["rovsSettings"] as? [String: Any] ?? [:]
-            for key in ["peer", "password", "vkHashes", "workers", "autoApiWorkers", "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds", "captchaMode", "vkAuthMode", "turnTransport", "turnHost", "turnPort", "validateVkHashes", "allowHashRedistribution", "enableSmartTunnel", "showCoreLogs", "shareVpn", "desktopSocks5Mode", "ipRoutingMode", "ipRoutingIps"] {
+            for key in ["peer", "password", "vkHashes", "workers", "autoApiWorkers", "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds", "captchaMode", "vkAuthMode", "turnTransport", "turnHost", "turnPort", "validateVkHashes", "allowHashRedistribution", "enableSmartTunnel", "showCoreLogs", "shareVpn", "desktopSocks5Mode", "ipRoutingMode", "ipRoutingIps", "iosRoutingDomains"] {
                 settings[key] = nested[key] ?? defaults[key]
             }
             settings["workers"] = min(100, max(5, nested["workers"] as? Int ?? 10))

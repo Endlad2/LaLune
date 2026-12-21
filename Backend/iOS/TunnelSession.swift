@@ -217,19 +217,20 @@ final class TunnelSession {
         let turnTransport = settings["turnTransport"] as? String ?? "udp"
         let validate = settings["validateVkHashes"] as? Bool ?? false
         self.callModeEnabled = settings["iosCallMode"] as? Bool ?? true
-        var extraIPs = Self.splitList(settings["ipRoutingIps"] as? String)
-        let extraDomains = Self.splitList(settings["directDomains"] as? String)
+        var extraIPs: [String] = []
+        var peerDomains: [String] = []
         // The core's own peer must stay outside the proxy: incy routes the
         // whole device, including our sockets, so a tunnelled peer would loop
         // the core's transport back into itself.
         if let peerIP = Self.ipv4FromHostPort(peer) {
             extraIPs.append("\(PacketCodec.ipv4String(peerIP))/32")
+        } else if let host = Ipv4Routing.normalizeDomain(peer) {
+            peerDomains.append(host)
         }
 
         // Local networks plus the services our own core depends on (VK calls,
         // CDN, updates) must never be sent through the proxy.
-        let routes = Ipv4Routing(localRanges: true, extraCidrs: extraIPs,
-                                 extraDomains: extraDomains, includeServices: true)
+        let routes = Ipv4Routing.profile(settings: settings, requiredIPs: extraIPs, requiredDomains: peerDomains, includeServices: true)
         self.routing = routes
         self.running = true
         self.resetReadiness()
@@ -339,7 +340,7 @@ final class TunnelSession {
         }
         // Incy's existing bypass list currently accepts IPv4 CIDRs only.
         // Do not start a system tunnel whose resolver sockets could loop.
-        var bypass = Self.splitList(settings["ipRoutingIps"] as? String)
+        var bypass: [String] = []
         for resolver in resolvers {
             let parts = resolver.split(separator: ":", omittingEmptySubsequences: false)
             guard (1...2).contains(parts.count),
@@ -376,9 +377,7 @@ final class TunnelSession {
     }
 
     private func routesForSoar(bypass: [String], settings: [String: Any]) {
-        routing = Ipv4Routing(localRanges: true, extraCidrs: bypass,
-                              extraDomains: Self.splitList(settings["directDomains"] as? String),
-                              includeServices: false)
+        routing = Ipv4Routing.profile(settings: settings, requiredIPs: bypass, includeServices: false)
     }
 
     private func resetReadiness() {
@@ -715,11 +714,11 @@ final class TunnelSession {
                           completion: @escaping (Result<StartResult, Error>) -> Void) {
         setPhase("opening-incy")
         let incy = makeIncyConfig(port: port)
-        guard let routingURL = incy.routingProfileURL,
+        guard incy.routingPayloadIsValid, let routingURL = incy.routingProfileURL,
               let connectURL = IncyConfig.connectURL else {
             if requireRouting {
                 teardownLocked()
-                fail("Не удалось настроить маршруты Soar для Incy", completion: completion)
+                fail("Не удалось настроить маршруты для Incy", completion: completion)
                 return
             }
             setPhase("connected")
@@ -735,7 +734,7 @@ final class TunnelSession {
             "directDomains=\(incy.domainArgument.split(separator: ",").count)")
         if requireRouting, !routingOpened {
             teardownLocked()
-            fail("Incy не открыл настройки маршрутизации Soar", completion: completion)
+            fail("Incy не открыл настройки маршрутизации", completion: completion)
             return
         }
         incyOpened = routingOpened
@@ -754,7 +753,7 @@ final class TunnelSession {
             let connectOpened = self.openURL(connectURL)
             if requireRouting, !connectOpened {
                 self.teardownLocked()
-                self.fail("Не удалось открыть Incy для Soar", completion: completion)
+                self.fail("Не удалось открыть Incy", completion: completion)
                 return
             }
             self.incyOpened = routingOpened && connectOpened
@@ -773,7 +772,8 @@ final class TunnelSession {
         // `bypassCidrs` already contains loopback; IncyConfig dedupes anyway.
         return IncyConfig(host: "127.0.0.1", port: port, name: "LaLune",
                           bypassCidrs: routes.bypassCidrs,
-                          bypassDomains: routes.bypassDomains)
+                          bypassDomains: routes.bypassDomains, whitelist: routes.whitelist,
+                          proxyCidrs: routes.proxyCidrs, proxyDomains: routes.proxyDomains)
     }
 
     private func counters(for datagram: Ipv4Datagram) {
@@ -990,13 +990,6 @@ final class TunnelSession {
         return PacketCodec.ipv4Address(String(peer[peer.startIndex..<separator]))
     }
 
-    private static func splitList(_ value: String?) -> [String] {
-        guard let value = value else { return [] }
-        return value
-            .split(whereSeparator: { $0 == "," || $0 == "\n" || $0 == ";" || $0 == " " })
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-    }
 
 }
 

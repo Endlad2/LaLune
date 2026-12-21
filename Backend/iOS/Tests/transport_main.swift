@@ -395,6 +395,34 @@ func testIncyDiagnostics() {
                  "diagnostics сериализуется в JSON")
 }
 
+func testIncySplitRouting() {
+    runner.suite("INCY split routing")
+    let settings = ["ipRoutingMode": "whitelist", "ipRoutingIps": "203.0.113.8 / 30\n10.1.1.1",
+                    "iosRoutingDomains": "Example.org.\napi.vk.com\nhttps://invalid/path"]
+    let policy = Ipv4Routing.profile(settings: settings, requiredIPs: ["203.0.113.8"], includeServices: true)
+    runner.check(policy.whitelist, "whitelist changes unmatched traffic to direct")
+    runner.equal(policy.proxyCidrs, ["203.0.113.9/32", "203.0.113.10/31"], "exclude peer and LAN from proxy CIDRs")
+    runner.equal(policy.proxyDomains, ["example.org"], "exclude service and malformed domains")
+    let config = IncyConfig(port: 1180, bypassCidrs: policy.bypassCidrs,
+                            bypassDomains: policy.bypassDomains, whitelist: policy.whitelist,
+                            proxyCidrs: policy.proxyCidrs, proxyDomains: policy.proxyDomains)
+    runner.check(config.routingPayloadIsValid, "whitelist export round trips")
+    let encoded = String(config.routingProfileLink.dropFirst("incy://routing/onadd/".count))
+    if let base64 = encoded.removingPercentEncoding, let data = Data(base64Encoded: base64),
+       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        runner.equal(json["GlobalProxy"] as? String, "false", "unmatched connections bypass the proxy")
+        runner.equal(json["ProxySites"] as? [String], ["example.org"], "proxy domain reaches INCY")
+    } else {
+        runner.check(false, "whitelist export decodes")
+    }
+    let blacklist = Ipv4Routing.profile(settings: ["ipRoutingIps": "203.0.113.8",
+                                                    "iosRoutingDomains": "example.org"],
+                                        requiredIPs: [], includeServices: false)
+    runner.check(!blacklist.whitelist, "preserve default global proxy")
+    runner.check(blacklist.matchesDomain("sub.example.org"), "blacklist matches domain at a label boundary")
+    runner.check(blacklist.bypassCidrs.contains("203.0.113.8/32"), "blacklist exports user IP as direct")
+}
+
 // MARK: - Запуск
 
 // @main, а не top-level код: файл называется transport_main.swift (префикс
@@ -412,6 +440,7 @@ struct TransportTests {
         testIncySubscriptionRoutingProfile()
         testIncyTemplates()
         testIncyDiagnostics()
+        testIncySplitRouting()
         testResolverLiteralAndCache()
         testResolverCoalescing()
         testResolverIgnoresForeignIDs()

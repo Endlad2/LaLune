@@ -40,16 +40,24 @@ struct IncyConfig {
     /// Доменные исключения (суффиксы), которые идут напрямую.
     var bypassDomains: [String]
 
+    var whitelist: Bool
+    var proxyCidrs: [String]
+    var proxyDomains: [String]
+
     init(host: String = "127.0.0.1",
          port: UInt16,
          name: String = "LaLune",
          bypassCidrs: [String] = [],
-         bypassDomains: [String] = []) {
+         bypassDomains: [String] = [], whitelist: Bool = false,
+         proxyCidrs: [String] = [], proxyDomains: [String] = []) {
         self.host = host
         self.port = port
         self.name = name
         self.bypassCidrs = bypassCidrs
         self.bypassDomains = bypassDomains
+        self.whitelist = whitelist
+        self.proxyCidrs = proxyCidrs
+        self.proxyDomains = proxyDomains
     }
 
     // MARK: - Аргументы
@@ -87,7 +95,8 @@ struct IncyConfig {
     var routingProfileLink: String {
         let profile: [String: Any] = [
             "Name": "LaLune Core Bypass",
-            "GlobalProxy": "true",
+            "GlobalProxy": whitelist ? "false" : "true",
+            "RouteOrder": "direct-block-proxy",
             "LastUpdated": String(Int(Date().timeIntervalSince1970)),
             // Keep the profile self-contained. INCY accepts defaults for these
             // fields, but explicit DNS settings avoid depending on a client
@@ -101,8 +110,8 @@ struct IncyConfig {
             "FakeDNS": "false",
             "DirectIp": bypassArgument.split(separator: ",").map(String.init),
             "DirectSites": domainArgument.split(separator: ",").map(String.init),
-            "ProxyIp": [String](),
-            "ProxySites": [String](),
+            "ProxyIp": proxyCidrs,
+            "ProxySites": proxyDomains,
             "BlockIp": [String](),
             "BlockSites": [String](),
         ]
@@ -177,7 +186,9 @@ struct IncyConfig {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return false }
         return object["Name"] as? String == "LaLune Core Bypass"
-            && object["GlobalProxy"] as? String == "true"
+            && object["GlobalProxy"] as? String == (whitelist ? "false" : "true")
+            && object["ProxyIp"] as? [String] == proxyCidrs
+            && object["ProxySites"] as? [String] == proxyDomains
             && object["DirectIp"] is [String]
             && object["DirectSites"] is [String]
     }

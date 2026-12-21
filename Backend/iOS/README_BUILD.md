@@ -16,8 +16,8 @@ Network Extension entitlement и таргет-расширение **не нуж
    `Runner` (это делает шаг «Copy iOS backend sources» в `build-apple.yml`).
 2. `Runner-Bridging-Header.h` должен импортировать `LaLuneCoreBridge.h` —
    иначе Swift не увидит `csqtt_run`/`csqttr_run_extended`.
-3. `Backend.shared.attach(window:)` и `Backend.shared.run()` вызывать из
-   `SceneDelegate`, после `makeKeyAndVisible()`.
+3. `Runner/AppDelegate.swift` запускает Backend и подключает каналы Flutter к
+   окну из Main.storyboard; этот вариант не полагается на SceneDelegate.
 4. Линковать `-lcsqtt_ios_core -lcsqttr_ios_core` и `AVFoundation`.
 
 ## Entitlements (Runner)
@@ -31,7 +31,7 @@ Network Extension entitlement и таргет-расширение **не нуж
 
 ## Info.plist (Runner)
 
-- `UIBackgroundModes`: `fetch`, `processing`, `network-authentication`, `audio`
+- `UIBackgroundModes`: `audio` (исторический режим Incy; не системное расширение).
 - `NSMicrophoneUsageDescription` — «режим звонка» (запись не сохраняется)
 - `LSApplicationQueriesSchemes`: `incy`, `vk`, `tg` — иначе `canOpenURL`
   для deeplink в incy всегда возвращает `false`
@@ -46,3 +46,9 @@ Backend/iOS/Tests/run-tests.sh
 
 Скрипты тестов используют Swift из репозитория (`.swift-tools/`) и пишут кеш
 внутрь репозитория, потому что системный кеш может быть read-only.
+
+
+После `flutter build ios-framework` CI вызывает
+`python3 ../../scripts/prepare-ios-frameworks.py .` из `Frontend/ios`,
+затем `xcodegen generate --spec project.generated.yml`. Список линковки
+собирается из iPhoneOS XCFramework, а не поддерживается вручную.

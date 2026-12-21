@@ -25,20 +25,10 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 
-	<!-- Background modes: fetch/processing для watchdog, audio — чтобы ядро
-	     и локальный SOCKS5 жили в фоне (системный туннель поднимает incy). -->
+	<!-- Legacy Incy mode is linked to the app process, not a packet tunnel. -->
 	<key>UIBackgroundModes</key>
 	<array>
-		<string>fetch</string>
-		<string>network-authentication</string>
-		<string>processing</string>
 		<string>audio</string>
-	</array>
-
-	<!-- BGTaskScheduler identifier (должен совпадать с AppDelegate). -->
-	<key>BGTaskSchedulerPermittedIdentifiers</key>
-	<array>
-		<string>com.lalune.lalune.refresh</string>
 	</array>
 
 	<!-- Разрешения на сеть, локальный сервер, ATS -->
