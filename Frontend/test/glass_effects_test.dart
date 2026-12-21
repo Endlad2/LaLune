@@ -8,6 +8,40 @@ import 'package:lalune/widgets/navbar.dart';
 import 'package:lalune/widgets/point_dialog.dart';
 
 void main() {
+  testWidgets('Android cards and navbar leave the wallpaper visible', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.android),
+        home: Scaffold(
+          body: Column(
+            children: [
+              const GlassCard(child: Text('Профили')),
+              NavBar(currentIndex: 0, onSelect: (_) {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final widget in [GlassCard, NavBar]) {
+      final surfaces = tester.widgetList<DecoratedBox>(
+        find.descendant(
+          of: find.byType(widget),
+          matching: find.byType(DecoratedBox),
+        ),
+      );
+      final glass = surfaces
+          .map((surface) => surface.decoration)
+          .whereType<BoxDecoration>()
+          .map((decoration) => decoration.gradient)
+          .whereType<LinearGradient>()
+          .single;
+      expect(glass.colors.every((color) => color.a < 0.5), isTrue);
+      expect(glass.colors[1].a, lessThan(0.3));
+    }
+  });
+
   testWidgets('glass buttons retain click targets without per-button blur', (
     tester,
   ) async {

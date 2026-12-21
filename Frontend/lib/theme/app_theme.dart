@@ -60,6 +60,39 @@ class SeasonPalette {
       of(SeasonalTheme.maybeOf(context)?.season ?? LaLuneSeason.classic);
 }
 
+/// A low-opacity tint over the wallpaper, with brighter edges than the
+/// centre. Kept separate from blur so Android cards can scroll without
+/// allocating a filter for each card.
+BoxDecoration glassSurfaceDecoration({
+  required SeasonPalette palette,
+  required BorderRadius radius,
+  required bool isNavigation,
+  double depth = 0.07,
+}) {
+  final boost = depth.clamp(0.0, 0.30) * 0.3;
+  final tint = Color.alphaBlend(
+    palette.highlight.withValues(alpha: 0.16),
+    palette.surface,
+  );
+  return BoxDecoration(
+    borderRadius: radius,
+    gradient: LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const [0, 0.45, 0.76, 1],
+      colors: [
+        tint.withValues(alpha: (isNavigation ? 0.42 : 0.35) + boost),
+        palette.surface.withValues(alpha: (isNavigation ? 0.24 : 0.22) + boost),
+        palette.background.withValues(
+          alpha: (isNavigation ? 0.29 : 0.19) + boost,
+        ),
+        tint.withValues(alpha: (isNavigation ? 0.34 : 0.29) + boost),
+      ],
+    ),
+    border: Border.all(color: const Color(0x66FFFFFF), width: 0.8),
+  );
+}
+
 ThemeData buildAppTheme({LaLuneSeason season = LaLuneSeason.classic}) {
   final palette = SeasonPalette.of(season);
   final base = ThemeData.dark(useMaterial3: true);
