@@ -170,6 +170,13 @@ struct Ipv4Routing {
             }
     }
 
+    // The packet core classifies hostnames only after seeing the flow.
+    // In a domain allowlist, capture candidate IPv4 traffic and let the core
+    // pass nonmatching traffic directly. For IP-only lists retain OS routing.
+    var coreDomainRules: [String] { whitelist ? proxyDomains : bypassDomains }
+    var coreClassifiesAllowlist: Bool { whitelist && !coreDomainRules.isEmpty }
+    var coreAllowlistCidrs: [String] { coreClassifiesAllowlist ? proxyCidrs : [] }
+
     // MARK: - IPv4
 
     /// Попадает ли адрес (host byte order) хотя бы в один CIDR.

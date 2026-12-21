@@ -162,6 +162,9 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
 
+      - name: Test Soar packet adapter
+        run: cargo test --locked --manifest-path Core/Soar/Cargo.toml --lib
+
       - name: Build the iOS Soar XCFramework
         run: bash scripts/build-soar-ios.sh
 

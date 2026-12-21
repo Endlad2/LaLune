@@ -69,6 +69,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('iOS Soar saves its domain and IPv4 rules in the same list', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Map<String, dynamic>? saved;
+    final client = MockClient((request) async {
+      if (request.url.path == '/settings' && request.method != 'GET') {
+        saved = jsonDecode(request.body) as Map<String, dynamic>;
+      }
+      return http.Response(switch (request.url.path) {
+        '/settings' when request.method == 'GET' => jsonEncode(
+          Settings(
+            ipRoutingMode: 'whitelist',
+            ipRoutingIps: '203.0.113.0/24',
+            iosRoutingDomains: 'initial.example',
+          ).toJson(),
+        ),
+        '/configs' => '[{"id":11,"protocol":"Soar","name":"iOS Soar"}]',
+        '/configs/selected' => '{"id":11}',
+        '/vk/token/state' => '{"hasToken":false}',
+        _ => '{"ok":true}',
+      }, 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [apiClientProvider.overrideWithValue(ApiClient(httpClient: client))],
+      child: const MaterialApp(home: Scaffold(body: SettingsPage())),
+    ));
+    await tester.pumpAndSettle();
+    final list = find.byType(Scrollable).first;
+    final domain = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == 'Домены',
+    );
+    await tester.scrollUntilVisible(domain, 220, scrollable: list);
+    expect(find.text('initial.example'), findsOneWidget);
+    await tester.enterText(domain, 'only.example');
+    final save = find.text('Сохранить настройки');
+    await tester.scrollUntilVisible(save, 280, scrollable: list);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saved?['iosRoutingDomains'], 'only.example');
+    expect(saved?['ipRoutingIps'], '203.0.113.0/24');
+    expect(saved?['ipRoutingMode'], 'whitelist');
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.iOS}));
+
   testWidgets('ToTS reads the Workspace profile and saves its worker share', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(800, 1400);
