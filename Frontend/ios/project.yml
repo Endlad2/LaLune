@@ -9,7 +9,8 @@ options:
 
 settings:
   base:
-    SWIFT_VERSION: "5.9"
+    SWIFT_VERSION: "5.0"
+    LALUNE_IOS_BUNDLE_ID: com.lalune.lalune
     IPHONEOS_DEPLOYMENT_TARGET: "16.7"
     ENABLE_BITCODE: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -49,11 +50,14 @@ targets:
       - path: Entitlements
         buildPhase: none
     dependencies:
+      - target: LaLuneTunnel
+        embed: true
+      - sdk: NetworkExtension.framework
       - framework: Soar/LaluneSoar.xcframework
         embed: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lalune.lalune
+        PRODUCT_BUNDLE_IDENTIFIER: "$(LALUNE_IOS_BUNDLE_ID)"
         PRODUCT_NAME: LaLune
         INFOPLIST_FILE: Runner/Info.plist
         CODE_SIGN_STYLE: Automatic
@@ -64,55 +68,18 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_MACCATALYST: NO
 
-        # Каждый плагин с нативным кодом обязан быть и в путях поиска, и в
-        # OTHER_LDFLAGS, и в Embed-скрипте: GeneratedPluginRegistrant.m делает
-        # `@import <plugin>;`, и пропущенный плагин валит сборку ошибкой
-        # «Module '<plugin>' not found». Список совпадает с
-        # .flutter-plugins-dependencies → plugins.ios.
+        # prepare-ios-frameworks.py fills these from the actual Flutter export.
         FRAMEWORK_SEARCH_PATHS:
           - "$(inherited)"
-          - "$(PROJECT_DIR)/Flutter/Release/Flutter.xcframework/ios-arm64"
-          - "$(PROJECT_DIR)/Flutter/Release/App.xcframework/ios-arm64"
-          - "$(PROJECT_DIR)/Flutter/Release/file_picker.xcframework/ios-arm64"
-          - "$(PROJECT_DIR)/Flutter/Release/url_launcher_ios.xcframework/ios-arm64"
-          - "$(PROJECT_DIR)/Flutter/Release/mobile_scanner.xcframework/ios-arm64"
-          - "$(PROJECT_DIR)/Flutter/Release/share_plus.xcframework/ios-arm64"
-          - "$(PROJECT_DIR)/Flutter/Release/shared_preferences_foundation.xcframework/ios-arm64"
-
-        # Ядро CSQTT/CSQTTR линкуется прямо в приложение: системного туннеля
-        # (NetworkExtension) больше нет, системный VPN поднимает incy, а мы
-        # отдаём ему локальный SOCKS5.
-        LIBRARY_SEARCH_PATHS:
-          - "$(inherited)"
-          - "$(PROJECT_DIR)/Core"
+          # @flutter_search_paths@
 
         OTHER_LDFLAGS:
           - "$(inherited)"
-          - "-framework"
-          - "Flutter"
-          - "-framework"
-          - "App"
-          - "-framework"
-          - "file_picker"
-          - "-framework"
-          - "url_launcher_ios"
-          - "-framework"
-          - "mobile_scanner"
-          - "-framework"
-          - "share_plus"
-          - "-framework"
-          - "shared_preferences_foundation"
+          # @flutter_link_flags@
           - "-framework"
           - "WebKit"
           - "-framework"
           - "AuthenticationServices"
-          - "-framework"
-          - "AVFoundation"
-          - "-framework"
-          - "AudioToolbox"
-          - "-lcsqtt_ios_core"
-          - "-lcsqttr_ios_core"
-          - "-lrovs_ios_core"
 
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
@@ -127,16 +94,17 @@ targets:
           FW_DST="${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}"
           mkdir -p "$FW_DST"
 
-          for fw in Flutter App file_picker url_launcher_ios mobile_scanner share_plus shared_preferences_foundation; do
-            SRC="${SRCROOT}/Flutter/Release/${fw}.xcframework/ios-arm64/${fw}.framework"
-            if [ -d "$SRC" ]; then
+          while IFS= read -r relative; do
+            SRC="${SRCROOT}/${relative}"
+            fw="$(basename "$SRC" .framework)"
+            test -f "$SRC/$fw"
+            # Statically linked plugin frameworks must not be embedded.
+            if file -b "$SRC/$fw" | grep -q 'dynamically linked shared library'; then
               rm -rf "$FW_DST/${fw}.framework"
               cp -R "$SRC" "$FW_DST/"
               echo "Embedded: ${fw}.framework"
-            else
-              echo "WARNING: not found ${SRC}"
             fi
-          done
+          done < "${SRCROOT}/flutter-device-frameworks.txt"
 
     postBuildScripts:
       - name: "Copy Flutter Assets"
@@ -147,22 +115,59 @@ targets:
           DST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
           mkdir -p "$DST"
 
-          SRC="${SRCROOT}/Flutter/Release/App.xcframework/ios-arm64/App.framework/flutter_assets"
+          APP_FRAMEWORK="$(grep '/App.framework$' "${SRCROOT}/flutter-device-frameworks.txt")"
+          SRC="${SRCROOT}/${APP_FRAMEWORK}/flutter_assets"
           if [ -d "$SRC" ]; then
             rm -rf "$DST/flutter_assets"
             cp -R "$SRC" "$DST/"
             echo "Copied flutter_assets"
           else
             echo "WARNING: flutter_assets not found at $SRC"
-            ALT="${SRCROOT}/Flutter/Release/App.xcframework/ios-arm64/flutter_assets"
+            ALT="${SRCROOT}/$(dirname "$APP_FRAMEWORK")/flutter_assets"
             if [ -d "$ALT" ]; then
               cp -R "$ALT" "$DST/"
               echo "Copied flutter_assets (fallback)"
+            else
+              echo "error: Missing Flutter assets" >&2
+              exit 1
             fi
           fi
 
-    # NetworkExtension-расширение больше не используется: системный VPN
-    # поднимает incy, LaLune работает как локальный SOCKS5-прокси.
+  LaLuneTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Tunnel
+        excludes:
+          - Info.plist
+          - .gitkeep
+      - path: ../../Backend/iOS/PacketCodec.swift
+      - path: ../../Backend/iOS/PacketPump.swift
+      - path: ../../Backend/iOS/Ipv4Routing.swift
+      - path: ../../Backend/iOS/TunnelTypes.swift
+      - path: ../../Backend/iOS/TcpStack.swift
+      - path: ../../Backend/iOS/UdpNat.swift
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - framework: Soar/LaluneSoar.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(LALUNE_IOS_BUNDLE_ID).tunnel"
+        INFOPLIST_FILE: Tunnel/Info.plist
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Entitlements/LaLuneTunnel.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SWIFT_OBJC_BRIDGING_HEADER: ../../Backend/iOS/LaLuneCoreBridge.h
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/Core"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lcsqtt_ios_core"
+          - "-lcsqttr_ios_core"
+          - "-lrovs_ios_core"
 
 schemes:
   Runner:

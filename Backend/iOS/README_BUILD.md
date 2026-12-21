@@ -1,48 +1,30 @@
-# Сборка iOS backend
+# Building LaLune for iOS
 
-## Требования
+The Apple workflow builds an **unsigned** device IPA. The package check
+requires `LaLuneTunnel.appex`, the correct extension identity, matching app
+and extension versions, and both arm64 executables. This doesn't prove the
+package can install or launch until both targets are signed.
 
-- Xcode 15+, iOS 16.7+
-- App Group `group.com.lalune`
-- Статические библиотеки ядра: `libcsqtt_ios_core.a`, `libcsqttr_ios_core.a`
-  (кладутся в `Frontend/ios/Core/` шагом CI)
+## TestFlight archive
 
-Network Extension entitlement и таргет-расширение **не нужны**: системный VPN
-поднимает приложение incy, LaLune работает как локальный SOCKS5-прокси.
+Use the Flutter SDK version from the Apple workflow. Prepare native libraries
+and assets as in that workflow and generate the Xcode project:
 
-## Интеграция
-
-1. Скопировать все `Backend/iOS/*.swift` и `LaLuneCoreBridge.h` в target
-   `Runner` (это делает шаг «Copy iOS backend sources» в `build-apple.yml`).
-2. `Runner-Bridging-Header.h` должен импортировать `LaLuneCoreBridge.h` —
-   иначе Swift не увидит `csqtt_run`/`csqttr_run_extended`.
-3. `Backend.shared.attach(window:)` и `Backend.shared.run()` вызывать из
-   `SceneDelegate`, после `makeKeyAndVisible()`.
-4. Линковать `-lcsqtt_ios_core -lcsqttr_ios_core` и `AVFoundation`.
-
-## Entitlements (Runner)
-
-```
-<key>com.apple.security.application-groups</key>
-<array>
-    <string>group.com.lalune</string>
-</array>
+```sh
+cd Frontend/ios
+sh sync-backend.sh
+python3 ../../scripts/prepare-ios-frameworks.py .
+xcodegen generate --spec project.generated.yml
 ```
 
-## Info.plist (Runner)
+Open the regenerated `Runner.xcodeproj`. Both `Runner` and `LaLuneTunnel`
+must use the same Apple Developer team. Register the parent iOS bundle ID
+and its `.tunnel` child ID with Network Extensions / packet tunnel enabled
+in both signing profiles; the app retains its existing shared container
+entitlement, which its profile must also allow. With a custom app ID, set
+`LALUNE_IOS_BUNDLE_ID` for both targets. Match `MARKETING_VERSION` and
+`CURRENT_PROJECT_VERSION` across both and increment the build number before
+archiving. Archive the Runner scheme for a generic iOS device and sign/export
+it for App Store Connect. Do not upload the unsigned GitHub artifact.
 
-- `UIBackgroundModes`: `fetch`, `processing`, `network-authentication`, `audio`
-- `NSMicrophoneUsageDescription` — «режим звонка» (запись не сохраняется)
-- `LSApplicationQueriesSchemes`: `incy`, `vk`, `tg` — иначе `canOpenURL`
-  для deeplink в incy всегда возвращает `false`
-- `NSLocalNetworkUsageDescription` — локальный API на 127.0.0.1:1062
-
-## Проверка перед сборкой
-
-```
-# чистая компиляция всех файлов без iOS SDK (только парсинг/типы Foundation-части)
-Backend/iOS/Tests/run-tests.sh
-```
-
-Скрипты тестов используют Swift из репозитория (`.swift-tools/`) и пишут кеш
-внутрь репозитория, потому что системный кеш может быть read-only.
+For controlled device checks see [README.md](README.md).

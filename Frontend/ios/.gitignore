@@ -43,3 +43,6 @@ Runner/LaLuneCoreBridge.h
 # CocoaPods artefacts from `flutter build ios-framework` (see ios/Podfile).
 Pods/
 Podfile.lock
+
+/project.generated.yml
+/flutter-device-frameworks.txt

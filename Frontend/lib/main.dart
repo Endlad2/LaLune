@@ -12,8 +12,8 @@
 //               (манифест runas → UAC), WM_CLOSE → POST /shutdown.
 //   * Android — MainActivity.onCreate → Backend(ctx).attachActivity(this).run(),
 //               watchdog каждые 3 сек перезапускает Backend при смерти.
-//   * iOS     — AppDelegate → Backend.shared.attach(window:).run(),
-//               watchdog каждые 3 сек перезапускает Backend.
+//   * iOS     — AppDelegate → Backend.shared.run(); возврат в приложение
+//               восстанавливает HTTP-слушатель, не сбрасывая VPN.
 //
 // OpenWRT:
 //   Пользователь может подключиться к роутеру через

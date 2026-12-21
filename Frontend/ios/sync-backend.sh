@@ -12,13 +12,14 @@ SRC="$ROOT/Backend/iOS"
 DST="Runner"
 
 mkdir -p "$DST"
+for obsolete in TunnelTypes PacketCodec TcpStack UdpNat DnsMessage TunnelResolver \
+  PacketPump TunnelSocks5Server Ipv4Routing; do
+  rm -f "$DST/$obsolete.swift"
+done
 
 for source in \
   Backend.swift HttpServer.swift CoreManager.swift VkWebViewController.swift \
-  TunnelSession.swift TunnelTypes.swift PacketCodec.swift \
-  TcpStack.swift UdpNat.swift DnsMessage.swift TunnelResolver.swift \
-  PacketPump.swift TunnelSocks5Server.swift Ipv4Routing.swift \
-  IncyConfig.swift CallKeepAlive.swift; do
+  TunnelSession.swift; do
   cp "$SRC/$source" "$DST/$source"
 done
 

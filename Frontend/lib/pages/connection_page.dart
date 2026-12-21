@@ -21,7 +21,6 @@ import '../utils/open_url.dart';
 import '../utils/profile_ping.dart';
 import '../utils/vpn_label.dart';
 import '../widgets/config_selector.dart';
-import '../widgets/ios_socks_notice.dart';
 import '../widgets/moon_button.dart';
 import '../widgets/qr_scanner_dialog.dart';
 import '../widgets/toast.dart';
@@ -663,10 +662,6 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
               ],
               const ThemePickerButton(),
               const SizedBox(width: 10),
-              if (isIosPlatform) ...[
-                const IosSocksNoticeButton(),
-                const SizedBox(width: 10),
-              ],
               _AddButton(onTap: _showAddDialog),
             ],
           ),

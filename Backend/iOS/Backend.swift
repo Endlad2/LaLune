@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // LaLune backend для iOS 16.7+.
-// HTTP-сервер на 127.0.0.1:1062, ядро CSQTT в процессе приложения, VK через
-// собственный WKWebView (VkWebViewController).
+// HTTP-сервер на 127.0.0.1:1062 в приложении, сетевое ядро в расширении.
 //
 // Точка входа: Backend.shared.attach(window:).run()
 //
-// Без NetworkExtension: системный VPN поднимает приложение incy, которому мы
-// отдаём локальный SOCKS5 (TunnelSession). Порт SOCKS5 — 1080 или следующий
-// свободный.
+// Системный VPN запускается через NetworkExtension.
 
 import Foundation
 #if canImport(FoundationNetworking)
@@ -69,8 +66,7 @@ public final class Backend {
     private var eventSubscribers: [UUID: (String) -> Void] = [:]
     private var httpServer: HttpServer?
     private var running = false
-    private var activeConfigId: Int64 = 0
-    /// Owns the core, the userspace stack and the incy registration.
+    /// Controls the system VPN; the packet tunnel extension owns the core.
     private var tunnel: TunnelSession?
     // Serialize explicit VPN mutations with a measurement's entire lifetime.
     // Recursive because a measurement nests connect/measure/disconnect.
@@ -121,6 +117,15 @@ public final class Backend {
         log("[BACKEND] LaLune iOS backend started on http://\(HOST):\(PORT)")
     }
 
+    /// Recover the control-plane listener without tearing down the data plane.
+    func recoverHttpListener() {
+        httpServer?.recoverIfNeeded()
+    }
+
+    func setForeground(_ value: Bool) {
+        tunnel?.setForeground(value)
+    }
+
     public func stop() {
         running = false
         tunnel?.stop()
@@ -144,14 +149,13 @@ public final class Backend {
             switch (method, path) {
             case ("GET", "/ping"):
                 return (200, json(["ok": true, "version": VERSION,
-                                   "os": "ios", "arch": "arm64", "uptime": 0,
-                                   "socks5Port": Int(makeTunnel().snapshot().socksPort)]))
+                                   "os": "ios", "arch": "arm64", "uptime": 0]))
             case ("GET", "/version"):
                 return (200, json(["api": 1, "backend": VERSION,
                                    "core": CoreManager.shared.readLatest(),
                                    "ui": VERSION]))
             case ("POST", "/shutdown"):
-                stop(); return (200, json(["ok": true]))
+                DispatchQueue.main.async { self.stop() }; return (200, json(["ok": true]))
 
             case ("GET", "/configs"):
                 return (200, loadConfigsJson())
@@ -217,17 +221,9 @@ public final class Backend {
                 }
             case ("GET", "/vpn/stats"):
                 return vpnStats()
-            case ("GET", "/vpn/incy"):
-                return vpnIncy(query: "")
-            case ("POST", "/vpn/incy"):
-                return vpnIncy(query: query)
-            case ("GET", "/vpn/incy-subscription"):
-                guard let contents = makeTunnel().incySubscriptionContents() else {
-                    return (503, "LaLune tunnel is not connected\n")
-                }
-                return (200, contents)
             case ("GET", "/vpn/tunconf"):
-                return (200, "{}")
+                let state = makeTunnel().snapshot()
+                return (200, json(["tunnelIp": state.tunnelIP]))
 
             case ("GET", "/logs"):
                 return (200, jsonArrayFromLogs())
@@ -260,7 +256,7 @@ public final class Backend {
                 return (200, json(["path": CoreManager.shared.corePath() ?? ""]))
             case ("GET", "/core/protocols"):
                 return (200, """
-                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"},{"id":"Soar","displayName":"Soar","repo":"getlantern/soar-rs","realtime":false,"description":"DNS-туннель для TCP через Incy","coreAsset":"embedded"}]
+                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"},{"id":"Soar","displayName":"Soar","repo":"getlantern/soar-rs","realtime":false,"description":"DNS-туннель через системный VPN","coreAsset":"embedded"}]
                 """)
             case ("DELETE", "/core"):
                 if let p = CoreManager.shared.corePath() {
@@ -325,14 +321,11 @@ public final class Backend {
                 return (200, json(["ok": true]))
 
             case ("GET", "/platform/capabilities"):
-                let snapshot = makeTunnel().snapshot()
                 return (200, json([
-                    "canShowWebView": true, "canRunTun": false,
+                    "canShowWebView": true, "canRunTun": true,
                     "canAutoUpdate": false, "canSendNotifications": true,
                     "canOpenExternalUrl": true, "os": "ios", "platform": "mobile",
-                    "canSocks5": true, "requiresIncy": true,
-                    "mode": "socks5-incy",
-                    "socks5Port": Int(snapshot.socksPort),
+                    "canSocks5": false, "mode": "native-tun",
                 ]))
             case ("POST", "/platform/open-url"):
                 if let data = body.data(using: .utf8),
@@ -365,10 +358,7 @@ public final class Backend {
                     "appDir": appDir.path,
                     "vpnConnected": snapshot.connected,
                     "vpnState": snapshot.state,
-                    "socks5Port": Int(snapshot.socksPort),
                     "tunnelIp": snapshot.tunnelIP,
-                    "incyOpened": snapshot.incyOpened,
-                    "callMode": snapshot.callMode,
                 ]))
             case ("POST", "/debug/echo"):
                 return (200, body)
@@ -414,11 +404,7 @@ public final class Backend {
             "captchaMode": "auto", "vkAuthMode": "vkcalls",
             "allowHashRedistribution": false, "validateVkHashes": false,
             "enableSmartTunnel": false, "showCoreLogs": false,
-            "shareVpn": false,
-            // iOS-only: локальный «режим звонка» (аудиосессия .voiceChat с
-            // тихим локально сгенерированным звуком) держит ядро и SOCKS5
-            // живыми в фоне. Отключается в settings.json.
-            "iosCallMode": true
+            "shareVpn": false
         ]
     }
 
@@ -426,12 +412,9 @@ public final class Backend {
         guard let data = try? Data(contentsOf: settingsURL),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return defaultSettings() }
-        // Existing installs predate the iOS-only call-mode switch; older
-        // builds stored iosFakeCall/iosBackgroundAudio instead.
         var settings = obj
-        if settings["iosCallMode"] == nil {
-            settings["iosCallMode"] = (settings["iosBackgroundAudio"] as? Bool)
-                ?? (settings["iosFakeCall"] as? Bool) ?? true
+        ["iosCallMode", "iosBackgroundAudio", "iosFakeCall"].forEach {
+            settings.removeValue(forKey: $0)
         }
         return settings
     }
@@ -736,7 +719,7 @@ public final class Backend {
     }
 
     // ============================================================
-    //  VPN — in-process core + userspace stack + incy
+    //  VPN — system NetworkExtension
     // ============================================================
 
     private func withVpnOperation(_ operation: () -> (Int, String)) -> (Int, String) {
@@ -749,35 +732,10 @@ public final class Backend {
         if let tunnel = tunnel { return tunnel }
         let session = TunnelSession(
             log: { [weak self] line in self?.log(line) },
-            emit: { [weak self] event in self?.emitEvent(self?.json(event) ?? "{}") },
-            openURL: { [weak self] url in
-                guard let self = self else { return false }
-                return self.openExternalURL(url)
-            }
+            emit: { [weak self] event in self?.emitEvent(self?.json(event) ?? "{}") }
         )
         tunnel = session
         return session
-    }
-
-    /// Opens a URL through the shared application. Must run on the main queue.
-    private func openExternalURL(_ url: URL) -> Bool {
-        // UIApplication requires the main thread; this helper is only called
-        // from the session queue or an HTTP worker, never from main.
-        guard !Thread.isMainThread else { return false }
-        let sem = DispatchSemaphore(value: 0)
-        var opened = false
-        DispatchQueue.main.async {
-            guard UIApplication.shared.canOpenURL(url) else {
-                sem.signal()
-                return
-            }
-            UIApplication.shared.open(url, options: [:]) { success in
-                opened = success
-                sem.signal()
-            }
-        }
-        _ = sem.wait(timeout: .now() + 8)
-        return opened
     }
 
     private struct MeasureRequest: Decodable {
@@ -865,7 +823,7 @@ public final class Backend {
             finishRovsCalls()
             let defaults = defaultSettings()
             let nested = settings["rovsSettings"] as? [String: Any] ?? [:]
-            for key in ["peer", "password", "vkHashes", "workers", "autoApiWorkers", "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds", "captchaMode", "vkAuthMode", "turnTransport", "turnHost", "turnPort", "validateVkHashes", "allowHashRedistribution", "enableSmartTunnel", "showCoreLogs", "shareVpn", "desktopSocks5Mode", "ipRoutingMode", "ipRoutingIps"] {
+            for key in ["peer", "password", "vkHashes", "workers", "autoApiWorkers", "authMode", "externalHashesUrl", "obfs", "fingerprint", "clientIds", "captchaMode", "vkAuthMode", "turnTransport", "turnHost", "turnPort", "validateVkHashes", "allowHashRedistribution", "enableSmartTunnel", "showCoreLogs", "shareVpn", "desktopSocks5Mode", "ipRoutingMode", "ipRoutingIps", "iosRoutingDomains"] {
                 settings[key] = nested[key] ?? defaults[key]
             }
             settings["workers"] = min(100, max(5, nested["workers"] as? Int ?? 10))
@@ -912,17 +870,13 @@ public final class Backend {
             return (504, err("tunnel start timed out"))
         }
         switch outcome {
-        case .success(let started):
-            activeConfigId = configId
+        case .success:
             if !temporary {
                 saveSelectedConfigId(configId)
             }
-            log("[VPN] connected, SOCKS5 port \(started.port), incy \(started.incyOpened ? "opened" : "not opened")")
+            log("[VPN] системный туннель подключён")
             return (200, json([
-                "ok": true, "status": "connected",
-                "socks5Port": Int(started.port),
-                "incyOpened": started.incyOpened,
-                "incyUrl": started.incyURL,
+                "ok": true, "status": "connected", "mode": "native-tun",
             ]))
         case .failure(let error):
             if isRovs { finishRovsCalls() }
@@ -935,7 +889,6 @@ public final class Backend {
         let session = makeTunnel()
         let snapshot = session.snapshot()
         guard snapshot.state != "disconnected" else {
-            activeConfigId = 0
             return (200, json(["ok": true]))
         }
         let sem = DispatchSemaphore(value: 0)
@@ -944,7 +897,6 @@ public final class Backend {
             log("[VPN] disconnect timed out")
             return (504, err("VPN did not disconnect"))
         }
-        activeConfigId = 0
         finishRovsCalls()
         log("[VPN] disconnect")
         return (200, json(["ok": true]))
@@ -956,36 +908,22 @@ public final class Backend {
             "state": snapshot.state,
             "phase": snapshot.phase,
             "connected": snapshot.connected,
-            "uptimeSec": 0,
+            "uptimeSec": snapshot.connectedAt.map { max(0, Int(Date().timeIntervalSince($0))) } ?? 0,
             "configId": snapshot.configId,
             "message": snapshot.message,
-            "since": "",
-            "socks5Port": Int(snapshot.socksPort),
+            "since": snapshot.connectedAt.map { ISO8601DateFormatter().string(from: $0) } ?? "",
             "tunnelIp": snapshot.tunnelIP,
-            "incyOpened": snapshot.incyOpened,
-            "callMode": snapshot.callMode,
             "platform": "ios",
-            "mode": "socks5-incy",
+            "mode": "native-tun",
         ]))
     }
 
     private func vpnStats() -> (Int, String) {
         let snapshot = makeTunnel().snapshot()
         return (200, json([
-            "rxBytes": Int(snapshot.rxBytes), "txBytes": Int(snapshot.txBytes),
-            "rxRate": 0, "txRate": 0,
+            "rxBytes": snapshot.rxBytes, "txBytes": snapshot.txBytes,
+            "rxRate": snapshot.rxRate, "txRate": snapshot.txRate,
             "activeSessions": snapshot.activeConnections,
-            "socks5Port": Int(snapshot.socksPort),
-        ]))
-    }
-
-    private func vpnIncy(query: String) -> (Int, String) {
-        let template = queryValue(query, "template")
-        let (opened, url) = makeTunnel().reapplyIncy(template: template)
-        return (200, json([
-            "opened": opened,
-            "url": url,
-            "hint": opened ? "" : "Установите incy и повторите, либо импортируйте SOCKS5 127.0.0.1:\(makeTunnel().snapshot().socksPort) вручную",
         ]))
     }
 
@@ -1022,7 +960,6 @@ public final class Backend {
         }
         let measured = measureLatency(session)
         _ = vpnDisconnect()
-        activeConfigId = current.configId
         return measured
     }
 

@@ -64,7 +64,7 @@ jobs:
                   "$(git rev-parse -q --verify "refs/tags/${STABLE}^{commit}" || true)" == "$GITHUB_SHA" ]]; then
               TAG="$STABLE"
             fi
-          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+          elif [ "$GITHUB_EVENT_NAME" = push ] || [ "$GITHUB_REF" != refs/heads/main ]; then
             TAG="apple-ci-${GITHUB_SHA:0:7}"
           else
             TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
@@ -92,9 +92,6 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.resolve-release.outputs.source_ref }}
 
-      - name: Run iOS tunnel unit tests
-        run: bash Backend/iOS/Tests/run-tests.sh
-
       - name: Select Xcode
         run: |
           set -euo pipefail
@@ -106,6 +103,12 @@ jobs:
           fi
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Test iOS routing and framework assembly
+        run: |
+          bash Backend/iOS/Tests/run-tests.sh
+          bash Backend/iOS/Tests/run-transport-tests.sh
+          python3 -m unittest discover -s scripts -p 'test_*ios*.py'
 
       - name: Identify iOS SDK and CocoaPods
         id: ios_tools
@@ -166,7 +169,7 @@ jobs:
         id: ipa
         with:
           path: Frontend/ios/build/LaLune.ipa
-          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
+          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'scripts/prepare-ios-frameworks.py', 'scripts/verify-ios-tunnel-bundle.py', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
 
       - uses: actions/cache@v4
         id: frameworks
@@ -201,17 +204,10 @@ jobs:
           # остальное копируется из Backend/iOS.
           sh Frontend/ios/sync-backend.sh
 
-          for required in TunnelSession.swift TunnelSocks5Server.swift TcpStack.swift \
-                          UdpNat.swift PacketPump.swift IncyConfig.swift \
-                          CallKeepAlive.swift LaLuneCoreBridge.h; do
-            if [ ! -f "Frontend/ios/Runner/$required" ]; then
-              echo "::error::$required missing"
-              exit 1
-            fi
+          for required in TunnelSession.swift LaLuneCoreBridge.h; do
+            test -f "Frontend/ios/Runner/$required"
           done
-
-          # NetworkExtension больше не используется: системный VPN — incy.
-          rm -rf Frontend/ios/Tunnel
+          test -f Frontend/ios/Tunnel/PacketTunnelProvider.swift
 
       - name: Copy assets
         if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
@@ -327,38 +323,20 @@ jobs:
 
           ls -la ios/Flutter/Release/ || true
 
-          # Every iOS plugin must have produced an xcframework: project.yml
-          # links them by name, and GeneratedPluginRegistrant.m imports their
-          # modules. A missing one fails later with a confusing
-          # "Module '<plugin>' not found", so check here instead.
-          MISSING=0
-          for fw in Flutter App file_picker url_launcher_ios mobile_scanner share_plus shared_preferences_foundation; do
-            if [ ! -d "ios/Flutter/Release/${fw}.xcframework" ]; then
-              echo "::error::ios/Flutter/Release/${fw}.xcframework is missing"
-              MISSING=1
-            fi
-          done
-          if [ "$MISSING" -ne 0 ]; then
-            find ios/Flutter -maxdepth 3 -name '*.xcframework' -print 2>/dev/null || true
-            exit 1
-          fi
-
       - name: Generate Xcode project
         if: steps.ipa.outputs.cache-hit != 'true'
         working-directory: Frontend/ios
         run: |
           set -e
-          xcodegen generate
+          python3 ../../scripts/prepare-ios-frameworks.py .
+          xcodegen generate --spec project.generated.yml
           PBX=Runner.xcodeproj/project.pbxproj
           if grep -q 'objectVersion = 77;' "$PBX"; then
             sed -i '' 's/objectVersion = 77;/objectVersion = 56;/g' "$PBX"
           fi
           grep -q 'TunnelSession.swift' "$PBX" || { echo "::error::TunnelSession.swift NOT in project"; exit 1; }
-          grep -q 'TunnelSocks5Server.swift' "$PBX" || { echo "::error::TunnelSocks5Server.swift NOT in project"; exit 1; }
-          if grep -q 'PacketTunnelProvider.swift' "$PBX"; then
-            echo "::error::NetworkExtension tunnel must not be in the project"
-            exit 1
-          fi
+          grep -q 'PacketTunnelProvider.swift' "$PBX" || { echo "::error::PacketTunnelProvider.swift NOT in project"; exit 1; }
+          grep -q 'LaLuneTunnel.appex' "$PBX" || { echo "::error::TUN extension dependency missing"; exit 1; }
 
       - name: Show destinations (diagnostics)
         if: steps.ipa.outputs.cache-hit != 'true'
@@ -464,6 +442,7 @@ jobs:
             || { echo "::error::every xcodebuild attempt failed"; exit 1; }
 
       - name: Verify the built bundle
+        shell: bash
         if: steps.ipa.outputs.cache-hit != 'true'
         working-directory: Frontend/ios
         run: |
@@ -484,7 +463,36 @@ jobs:
           echo "LALUNE_IOS_APP=$APP" >> "$GITHUB_ENV"
           echo "Using $APP"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
-          file "$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          EXEC="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          test -x "$EXEC"
+          lipo -verify_arch arm64 "$EXEC"
+          test -f "$APP/flutter_assets/AssetManifest.bin"
+          test -f "$APP/Frameworks/App.framework/App"
+          test -f "$APP/Frameworks/Flutter.framework/Flutter"
+          verify_links() {
+            local dependencies dependency
+            dependencies="$(otool -L "$1")"
+            while IFS= read -r dependency; do
+              case "$dependency" in
+                @rpath/*.framework/*)
+                  test -f "$APP/Frameworks/${dependency#@rpath/}" || {
+                    echo "::error::Missing runtime dependency $dependency for $1"
+                    return 1
+                  } ;;
+              esac
+            done < <(awk 'NR > 1 {print $1}' <<<"$dependencies")
+          }
+          EXT="$APP/PlugIns/LaLuneTunnel.appex"
+          python3 ../../scripts/verify-ios-tunnel-bundle.py "$APP" "$EXT"
+          EXT_EXEC="$EXT/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$EXT/Info.plist")"
+          lipo -verify_arch arm64 "$EXT_EXEC"
+          verify_links "$EXT_EXEC"
+          verify_links "$EXEC"
+          for framework in "$APP"/Frameworks/*.framework; do
+            binary="$framework/$(basename "$framework" .framework)"
+            lipo -verify_arch arm64 "$binary"
+            verify_links "$binary"
+          done
           if [ -d "$APP/Contents" ]; then
             echo "::error::$APP is a macOS bundle, not an iOS one"
             exit 1

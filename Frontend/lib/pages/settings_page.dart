@@ -523,7 +523,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           (_) => const SizedBox(height: 18),
         ],
         (_) => _sectionTitle('Маршрутизация VPN'),
-        (_) => GlassCard(child: _buildRoutingBlock()),
+        (_) => GlassCard(child: _buildRoutingBlock(isOpenWrt: isOpenWrt)),
         (_) => const SizedBox(height: 18),
         if (!_isJorey) ...[
           (_) => _sectionTitle(
@@ -732,18 +732,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  Widget _buildRoutingBlock() {
+  Widget _buildRoutingBlock({required bool isOpenWrt}) {
+    final isIos = !isOpenWrt && defaultTargetPlatform == TargetPlatform.iOS;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('IP-адреса', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
             color: Colors.white.withOpacity(0.9))),
         const SizedBox(height: 5),
-        Text('Настройка общая для поддерживаемых протоколов. Можно указывать IPv4, IPv6 и CIDR — по одному на строку.',
+        Text(isIos
+            ? 'Применяется при переподключении. Поддерживаются IPv4 и CIDR. IPv6 не передаётся через текущий TUN.'
+            : 'Настройка общая для поддерживаемых протоколов. Можно указывать IPv4, IPv6 и CIDR — по одному на строку.',
             style: TextStyle(fontSize: 11.5, height: 1.45, color: Colors.white.withOpacity(0.55))),
         const SizedBox(height: 10),
         _rowDropdown(
-          'Режим IP',
+          isIos ? 'Режим маршрутизации' : 'Режим IP',
           _ipRoutingMode == 'whitelist' ? 'Белый список' : 'Чёрный список',
           _isDesktop ? const ['Чёрный список'] : const ['Чёрный список', 'Белый список'],
           (v) {
@@ -761,8 +764,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
             decoration: InputDecoration(
               labelText: 'IP / CIDR',
-              hintText: '192.168.1.10\n10.0.0.0/8\n2001:db8::/32',
-              helperText: _ipRoutingMode == 'whitelist'
+              hintText: isIos ? '203.0.113.8\n198.51.100.0/24' : '192.168.1.10\n10.0.0.0/8\n2001:db8::/32',
+              helperText: isIos
+                  ? (_ipRoutingMode == 'whitelist' ? 'Только указанные IPv4-подсети идут через VPN.' : 'Указанные IPv4-подсети идут напрямую.')
+                  : _ipRoutingMode == 'whitelist'
                   ? 'Белый список: только эти IP идут через VPN.'
                   : (_isDesktop
                       ? 'Чёрный список: эти IP идут напрямую, остальные — через VPN. На Windows/Linux применяются IPv4 и IPv4/CIDR; IPv6 у текущего desktop TUN и так не перехватывается.'

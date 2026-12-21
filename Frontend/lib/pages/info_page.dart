@@ -14,7 +14,6 @@ import '../state/providers.dart';
 import '../theme/assets.dart';
 import '../theme/seasonal_theme.dart';
 import '../widgets/glass_card.dart';
-import '../widgets/ios_socks_notice.dart';
 import '../widgets/toast.dart';
 import '../widgets/update_dialog.dart';
 import '../widgets/point_dialog.dart';
@@ -238,10 +237,6 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                         ),
                       ),
                     ),
-                    if (isIosPlatform) ...[
-                      const SizedBox(width: 8),
-                      const IosSocksNoticeIcon(),
-                    ],
                   ],
                 ),
               ]),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Автономные тесты чистых частей iOS-транспорта: Ipv4Routing и IncyConfig.
+// Автономные тесты чистых частей iOS-транспорта: Ipv4Routing и DNS.
 // Запускаются на Linux без Xcode и без Network.framework:
 //
 //   Backend/iOS/Tests/run-transport-tests.sh
@@ -220,179 +220,22 @@ func testRoutingDomains() {
                  "невалидные домены отброшены, валидные нормализованы")
 }
 
-// MARK: - IncyConfig
+// MARK: - Split routing
 
-func testIncyDefaultURL() {
-    runner.suite("IncyConfig: URL по умолчанию")
-
-    let config = IncyConfig(host: "127.0.0.1", port: 1080, name: "LaLune",
-                            bypassCidrs: ["10.0.0.0/8"], bypassDomains: ["vk.com"])
-    guard let url = config.url(template: nil) else {
-        runner.check(false, "url(template: nil) вернул nil")
-        return
-    }
-    let text = url.absoluteString
-    runner.equal(text, "incy://add/socks://127.0.0.1:1080#LaLune",
-                 "INCY получает protocol URI SOCKS в пути add")
-    runner.check(!text.contains("{"), "не осталось плейсхолдеров")
-    runner.check(!text.contains("?socks5="), "неиспользуемый query-формат не отправляется")
-
-    // bypassArgument: пользовательские CIDR + локальные, без дублей.
-    // 10.0.0.0/8 передан явно и входит в localCidrs, поэтому остаётся один раз,
-    // но на своём (первом) месте — порядок сохраняется.
-    let expected = "10.0.0.0/8,0.0.0.0/8,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,"
-        + "192.168.0.0/16,224.0.0.0/4,240.0.0.0/4,255.255.255.255/32"
-    runner.equal(config.bypassArgument, expected, "bypassArgument объединяет списки без дублей")
-    runner.equal(config.bypassArgument.components(separatedBy: "10.0.0.0/8").count, 2,
-                 "10.0.0.0/8 встречается ровно один раз")
-    runner.check(!config.bypassArgument.contains("167772160"),
-                 "bypassArgument без сырых UInt32")
-
-    // Локальный диапазон не дублируется, если его передали явно.
-    let withLocal = IncyConfig(port: 1080, bypassCidrs: ["10.0.0.0/8", "127.0.0.0/8"])
-    runner.equal(withLocal.bypassArgument.components(separatedBy: "127.0.0.0/8").count, 2,
-                 "127.0.0.0/8 встречается ровно один раз")
-
-    // Пустой bypass: локальные диапазоны всё равно уходят в incy.
-    let empty = IncyConfig(port: 1080, bypassCidrs: [], bypassDomains: [])
-    runner.equal(empty.bypassArgument, Ipv4Routing.localCidrs.joined(separator: ","),
-                 "пустой bypass заменяется локальными диапазонами")
-    runner.equal(empty.domainArgument, "", "пустой domainArgument")
-    let emptyURL = empty.url(template: nil)?.absoluteString ?? ""
-    runner.equal(emptyURL, "incy://add/socks://127.0.0.1:1080#LaLune",
-                 "пустые исключения не ломают импорт SOCKS")
-}
-
-func testIncyEncoding() {
-    runner.suite("IncyConfig: percent-encoding")
-
-    let config = IncyConfig(host: "127.0.0.1", port: 1180,
-                            name: "my proxy, a+b",
-                            bypassCidrs: ["192.168.0.0/16"],
-                            bypassDomains: ["vk.com", "userapi.com"])
-    let text = config.url(template: nil)?.absoluteString ?? ""
-    runner.check(text.contains("socks://127.0.0.1:1180#my%20proxy%2C%20a%2Bb"),
-                 "имя сервера percent-encoded после SOCKS URI: \(text)")
-
-    // Хост со спецсимволами тоже экранируется.
-    let weird = IncyConfig(host: "127.0.0.1&x=1", port: 1)
-    let weirdText = weird.url(template: nil)?.absoluteString ?? ""
-    runner.check(weirdText.contains("127.0.0.1%26x%3D1"),
-                 "& и = в хосте экранированы: \(weirdText)")
-
-    // Кириллица в имени — в UTF-8 percent-encoding.
-    let cyrillic = IncyConfig(port: 1080, name: "Луна")
-    let cyrillicText = cyrillic.url(template: nil)?.absoluteString ?? ""
-    runner.check(cyrillicText.contains("#%D0%9B%D1%83%D0%BD%D0%B0"),
-                 "кириллица кодируется в UTF-8: \(cyrillicText)")
-}
-
-func testIncySubscriptionRoutingProfile() {
-    runner.suite("IncyConfig: подписка и обход ядра")
-
-    let config = IncyConfig(port: 1180,
-                            bypassCidrs: ["109.66.236.217/32"],
-                            bypassDomains: ["turn.vk.com", "vk.com"])
-    let contents = config.subscriptionContents
-    let lines = contents.split(separator: "\n").map(String.init)
-    runner.equal(lines.count, 2, "подписка содержит SOCKS-сервер и профиль маршрутов")
-    runner.equal(lines.first, "socks://127.0.0.1:1180#LaLune", "строка локального SOCKS")
-
-    guard lines.count == 2,
-          let parts = URLComponents(string: lines[1]),
-          let encodedPath = parts.percentEncodedPath.split(separator: "/").last,
-          let encoded = String(encodedPath).removingPercentEncoding,
-          let data = Data(base64Encoded: encoded),
-          let profile = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        runner.check(false, "routing link содержит читаемый base64 JSON")
-        return
-    }
-    let directIPs = profile["DirectIp"] as? [String] ?? []
-    let directSites = profile["DirectSites"] as? [String] ?? []
-    runner.check(directIPs.contains("109.66.236.217/32"), "peer ядра исключён из прокси")
-    runner.check(directIPs.contains("127.0.0.0/8"), "loopback исключён из прокси")
-    runner.check(directSites.contains("turn.vk.com"), "TURN домен идёт напрямую")
-    runner.equal(profile["GlobalProxy"] as? String, "true", "остальной трафик остаётся в прокси")
-    runner.equal(profile["RemoteDNSType"] as? String, "DoH", "удалённый DNS задан явно")
-    runner.equal(profile["DomesticDNSType"] as? String, "DoU", "локальный DNS задан явно")
-    runner.equal(profile["DomainStrategy"] as? String, "IPIfNonMatch",
-                 "стратегия доменной маршрутизации задана явно")
-
-    runner.equal(config.subscriptionImportURL()?.absoluteString,
-                 "incy://add/http://127.0.0.1:1062/vpn/incy-subscription",
-                 "deeplink импортирует локальную подписку")
-    runner.equal(IncyConfig.connectURL?.absoluteString, "incy://connect",
-                 "команда Incy автоматически подключает выбранный сервер")
-    runner.equal(Int(IncyConfig.socksPort), 1180,
-                 "порт SOCKS остаётся постоянным для сохранённого сервера")
-    runner.check(config.routingProfileURL?.absoluteString.hasPrefix(
-        "incy://routing/onadd/") == true,
-        "routing profile использует канонический path deeplink")
-    runner.check(config.routingPayloadIsValid,
-                 "routing payload проходит локальную проверку перед открытием INCY")
-    let routingQueryItems = URLComponents(url: config.routingProfileURL!,
-                                          resolvingAgainstBaseURL: false)?.queryItems ?? []
-    runner.check(routingQueryItems.isEmpty,
-                 "payload не зависит от query-параметра data")
-}
-
-func testIncyTemplates() {
-    runner.suite("IncyConfig: пользовательский шаблон")
-
-    let config = IncyConfig(host: "127.0.0.1", port: 1080, name: "LaLune",
-                            bypassCidrs: ["10.0.0.0/8"], bypassDomains: ["vk.com"])
-
-    let custom = config.url(template: "incy://import?socks={host}:{port}&tag={name}")?
-        .absoluteString ?? ""
-    runner.equal(custom, "incy://import?socks=127.0.0.1:1080&tag=LaLune",
-                 "пользовательский шаблон: подставлены только известные плейсхолдеры")
-
-    // Неизвестные плейсхолдеры остаются как есть.
-    let unknown = config.url(template: "incy://add?socks5={host}:{port}&extra={unknown}")?
-        .absoluteString ?? ""
-    runner.check(unknown.contains("extra=%7Bunknown%7D"),
-                 "неизвестный плейсхолдер экранирован и не ломает URL: \(unknown)")
-
-    // Пустой шаблон = шаблон по умолчанию.
-    let blank = config.url(template: "")?.absoluteString ?? ""
-    let fallback = config.url(template: nil)?.absoluteString ?? ""
-    runner.equal(blank, fallback, "пустой шаблон трактуется как nil")
-
-    // Шаблон без параметров.
-    let plain = config.url(template: "incy://status")?.absoluteString ?? ""
-    runner.equal(plain, "incy://status", "шаблон без плейсхолдеров не меняется")
-
-    // Заведомо невалидный URL — nil, без падения.
-    runner.check(config.url(template: ":// no scheme") == nil,
-                 "невалидный шаблон даёт nil")
-}
-
-func testIncyDiagnostics() {
-    runner.suite("IncyConfig: diagnostics")
-
-    let config = IncyConfig(host: "127.0.0.1", port: 1080, name: "LaLune",
-                            bypassCidrs: ["10.0.0.0/8", "192.168.0.0/16"],
-                            bypassDomains: ["vk.com", "userapi.com"])
-    let diagnostics = config.diagnostics()
-
-    runner.equal(diagnostics["host"] as? String, "127.0.0.1", "host")
-    runner.equal(diagnostics["port"] as? Int, 1080, "port — Int, а не UInt16")
-    runner.equal(diagnostics["bypassCount"] as? Int, Ipv4Routing.localCidrs.count,
-                 "bypassCount учитывает локальные диапазоны и дедупликацию")
-    runner.equal(diagnostics["domainCount"] as? Int, 2, "domainCount")
-    runner.equal(diagnostics["routingPayloadValid"] as? Bool, true,
-                 "routingPayloadValid")
-    let url = diagnostics["url"] as? String ?? ""
-    runner.check(url.hasPrefix("incy://add/socks://"), "url присутствует в диагностике")
-
-    let empty = IncyConfig(port: 1080).diagnostics()
-    runner.equal(empty["bypassCount"] as? Int, Ipv4Routing.localCidrs.count,
-                 "пустой bypass: count = число локальных диапазонов")
-    runner.equal(empty["domainCount"] as? Int, 0, "пустые домены: count = 0")
-
-    // JSON-сериализуемость: /vpn/incy отдаёт именно JSON.
-    runner.check(JSONSerialization.isValidJSONObject(diagnostics),
-                 "diagnostics сериализуется в JSON")
+func testSplitRouting() {
+    runner.suite("Native split routing")
+    let settings = ["ipRoutingMode": "whitelist", "ipRoutingIps": "203.0.113.8 / 30\n10.1.1.1",
+                    "iosRoutingDomains": "Example.org.\napi.vk.com\nhttps://invalid/path"]
+    let policy = Ipv4Routing.profile(settings: settings, requiredIPs: ["203.0.113.8"], includeServices: true)
+    runner.check(policy.whitelist, "whitelist changes unmatched traffic to direct")
+    runner.equal(policy.proxyCidrs, ["203.0.113.9/32", "203.0.113.10/31"], "exclude peer and LAN from proxy CIDRs")
+    runner.equal(policy.proxyDomains, ["example.org"], "exclude service and malformed domains")
+    let blacklist = Ipv4Routing.profile(settings: ["ipRoutingIps": "203.0.113.8",
+                                                    "iosRoutingDomains": "example.org"],
+                                        requiredIPs: [], includeServices: false)
+    runner.check(!blacklist.whitelist, "preserve default global proxy")
+    runner.check(blacklist.matchesDomain("sub.example.org"), "blacklist matches domain at a label boundary")
+    runner.check(blacklist.bypassCidrs.contains("203.0.113.8/32"), "blacklist exports user IP as direct")
 }
 
 // MARK: - Запуск
@@ -407,11 +250,7 @@ struct TransportTests {
         testRoutingValidation()
         testRoutingDefaults()
         testRoutingDomains()
-        testIncyDefaultURL()
-        testIncyEncoding()
-        testIncySubscriptionRoutingProfile()
-        testIncyTemplates()
-        testIncyDiagnostics()
+        testSplitRouting()
         testResolverLiteralAndCache()
         testResolverCoalescing()
         testResolverIgnoresForeignIDs()

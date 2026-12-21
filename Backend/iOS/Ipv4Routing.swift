@@ -58,6 +58,24 @@ struct Ipv4Routing {
         "lalune",
     ]
 
+    /// Compile a normalized route policy for the native iOS packet tunnel.
+    /// Keep mandatory bypasses separate from the user's list in both modes.
+    static func profile(settings: [String: Any], requiredIPs: [String],
+                        requiredDomains: [String] = [], includeServices: Bool) -> Ipv4Routing {
+        let whitelist = settings["ipRoutingMode"] as? String == "whitelist"
+        return Ipv4Routing(
+            localRanges: true, extraCidrs: requiredIPs + (whitelist ? [] : entries(settings["ipRoutingIps"])),
+            extraDomains: requiredDomains + (whitelist ? [] : entries(settings["iosRoutingDomains"] ?? settings["directDomains"])),
+            includeServices: includeServices, whitelist: whitelist,
+            proxyCidrs: whitelist ? entries(settings["ipRoutingIps"]) : [],
+            proxyDomains: whitelist ? entries(settings["iosRoutingDomains"]) : []
+        )
+    }
+
+    private static func entries(_ value: Any?) -> [String] {
+        (value as? String ?? "").components(separatedBy: CharacterSet(charactersIn: ",;\n\r"))
+    }
+
     // MARK: - Правила
 
     /// Одно правило CIDR в уже нормализованном виде: адрес сети и маска.
@@ -73,10 +91,13 @@ struct Ipv4Routing {
     /// Доменные суффиксы (в нижнем регистре, без ведущей точки).
     let bypassDomains: [String]
 
-    /// `bypassCidrs`, склеенные через запятую — готовый аргумент для incy.
+    /// `bypassCidrs`, склеенные через запятую — нормализованный список подсетей.
     var bypassArgument: String { bypassCidrs.joined(separator: ",") }
 
     private let rules: [Rule]
+    let whitelist: Bool
+    let proxyCidrs: [String]
+    let proxyDomains: [String]
 
     // MARK: - Инициализация
 
@@ -88,7 +109,8 @@ struct Ipv4Routing {
     ///     Передавать их же в `extraDomains` не нужно — дубли отбрасываются,
     ///     но список читается один раз.
     init(localRanges: Bool, extraCidrs: [String] = [], extraDomains: [String] = [],
-         includeServices: Bool = false) {
+         includeServices: Bool = false, whitelist: Bool = false,
+         proxyCidrs: [String] = [], proxyDomains: [String] = []) {
         var cidrs: [String] = []
         var rules: [Rule] = []
         var seen = Set<String>()
@@ -121,6 +143,31 @@ struct Ipv4Routing {
         self.bypassCidrs = cidrs
         self.bypassDomains = domains
         self.rules = rules
+        self.whitelist = whitelist
+        var seenProxy = Set<String>()
+        // A proxy prefix must not swallow a mandatory direct address,
+        // even on clients that prioritize ProxyIp over DirectIp.
+        func subtractBypasses(_ network: UInt32, _ prefix: Int) -> [String] {
+            let mask = prefix == 0 ? 0 : UInt32.max << (32 - prefix)
+            let overlapping = rules.filter {
+                let shared = $0.mask & mask
+                return ($0.network & shared) == (network & shared)
+            }
+            if overlapping.isEmpty { return ["\(PacketCodec.ipv4String(network))/\(prefix)"] }
+            guard !overlapping.contains(where: { $0.mask <= mask }), prefix < 32 else { return [] }
+            let bit = UInt32(1) << (31 - prefix)
+            return subtractBypasses(network, prefix + 1) + subtractBypasses(network | bit, prefix + 1)
+        }
+        self.proxyCidrs = proxyCidrs
+            .compactMap(Ipv4Routing.parseCidr)
+            .flatMap { subtractBypasses($0.network, $0.prefix) }
+            .filter { seenProxy.insert($0).inserted }
+        var seenProxyDomains = Set<String>()
+        self.proxyDomains = proxyDomains.compactMap(Ipv4Routing.normalizeDomain)
+            .filter { proxy in
+                !domains.contains(where: { proxy == $0 || proxy.hasSuffix("." + $0) })
+                    && seenProxyDomains.insert(proxy).inserted
+            }
     }
 
     // MARK: - IPv4
@@ -208,6 +255,12 @@ struct Ipv4Routing {
             if CharacterSet.whitespacesAndNewlines.contains(scalar) { return nil }
             if CharacterSet.controlCharacters.contains(scalar) { return nil }
         }
+        guard value.utf8.count <= 253,
+              value.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ label in
+                  !label.isEmpty && label.utf8.count <= 63
+                  && !label.hasPrefix("-") && !label.hasSuffix("-")
+                  && label.allSatisfy { $0 == "-" || $0.isLetter || $0.isNumber }
+              }) else { return nil }
         return value
     }
 }
