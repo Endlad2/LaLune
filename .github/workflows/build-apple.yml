@@ -129,7 +129,7 @@ jobs:
           curl -fL --retry 3 -o Frontend/ios/Core/libcsqtt_ios_core.a "https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libcsqtt_ios_core.a"
           curl -fL --retry 3 -o Frontend/ios/Core/libcsqttr_ios_core.a "https://github.com/Endlad2/csqttr-core/releases/download/$CSQTTR_TAG/libcsqttr_ios_core.a"
           python3 scripts/fetch-rovs-asset.py librovs_ios_core.a Frontend/ios/Core/librovs_ios_core.a
-          lipo Frontend/ios/Core/librovs_ios_core.a -verify_arch x86_64 arm64
+          for arch in x86_64 arm64; do lipo Frontend/ios/Core/librovs_ios_core.a -verify_arch "$arch"; done
           # Inspect Rust-produced bitcode with the producer's LLVM.
           rustup toolchain install 1.100.1 --profile minimal --component llvm-tools
           SYSROOT="$(rustup run 1.100.1 rustc --print sysroot)"
