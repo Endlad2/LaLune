@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>LaLune использует камеру для сканирования QR-кодов конфигураций и привязок.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -24,10 +26,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 
 	<!-- Разрешения на сеть, локальный сервер, ATS -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>LaLune использует локальный API для связи UI с VPN-ядром.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>LaLune использует фото только для выбора файла, который вы сами импортируете.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
