@@ -90,7 +90,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "All build jobs will use ref $BUILD_REF (version $VERSION)."
 
-  build-jorey-desktop:
+  build-jorey-linux:
     name: Jorey (${{ matrix.target }})
     needs: prepare-version
     if: ${{ !inputs.apple_only }}
@@ -105,10 +105,7 @@ jobs:
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             asset: lalune-jorey-linux-aarch64
-          - runner: windows-2025
-            target: x86_64-pc-windows-msvc
-            asset: lalune-jorey-windows-x86_64.zip
-    steps:
+    steps: &jorey-steps
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare-version.outputs.build_ref }}
@@ -178,6 +175,19 @@ jobs:
           path: ${{ matrix.asset }}
           if-no-files-found: error
 
+  build-jorey-windows:
+    name: Jorey (${{ matrix.target }})
+    needs: prepare-version
+    if: ${{ !inputs.apple_only }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            asset: lalune-jorey-windows-x86_64.zip
+    steps: *jorey-steps
+
   build-jorey-macos:
     name: Jorey (macOS)
     needs: prepare-version
@@ -232,7 +242,7 @@ jobs:
   # ============================================================
   build-desktop-linux:
     name: Desktop Linux (${{ matrix.arch }})
-    needs: [prepare-version, build-token-fetcher, build-max-helper, build-jorey-desktop]
+    needs: [prepare-version, build-token-fetcher, build-max-helper, build-jorey-linux]
     strategy:
       fail-fast: false
       matrix:
@@ -405,7 +415,7 @@ jobs:
   # ============================================================
   build-desktop-windows:
     name: Desktop Windows
-    needs: [prepare-version, build-token-fetcher, build-max-helper, build-jorey-desktop]
+    needs: [prepare-version, build-token-fetcher, build-max-helper, build-jorey-windows]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -2405,7 +2415,8 @@ jobs:
       - prepare-version
       - build-desktop-linux
       - build-desktop-windows
-      - build-jorey-desktop
+      - build-jorey-linux
+      - build-jorey-windows
       - build-jorey-macos
       - build-desktop-openwrt
       - build-openwrt-ramips
