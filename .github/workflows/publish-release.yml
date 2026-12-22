@@ -46,7 +46,7 @@ jobs:
             exit 1
           fi
           expired=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?name=LaLune-release-assets" \
-            --jq '.artifacts[0].expired // "missing"')
+            --jq 'if (.artifacts | length) == 0 then "missing" else (.artifacts[0].expired | tostring) end')
           if [ "$expired" != false ]; then
             echo "::error::The release files of $TAG (run $id) are not available ($expired); build the tag again"
             exit 1
