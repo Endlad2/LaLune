@@ -1927,51 +1927,11 @@ jobs:
           retention-days: 30
 
   build-macos-cores:
-    name: macOS core (${{ matrix.name }})
+    name: macOS cores
     needs: prepare-version
     permissions:
       contents: read
     runs-on: xcode-27
-    strategy:
-      fail-fast: false
-      # Avoid queuing every core build at once on constrained hosted macOS runners.
-      max-parallel: 2
-      matrix:
-        include:
-          - name: csqtt-core
-            repository: Endlad2/csqtt-core
-            revision: 181a0d9f162bb8040c255496af0aeb14828e612e
-            path: rust-client
-            binary: client
-            marker: LATEST.Csqtt
-            version: "2026.10.23.20.54"
-          - name: csqtt-219
-            repository: Endlad2/csqtt-core
-            revision: eda00fce6343430b40413da01791946dccb9c6ff
-            path: rust-client
-            binary: client
-            marker: LATEST.CSQTT-2.1.9
-            version: "2026.09.17.17.36"
-          - name: csqttr-core
-            repository: Endlad2/csqttr-core
-            revision: adac48fd380973121254fc2ccbf814f469e6f79b
-            path: rust-client
-            binary: client
-            marker: LATEST.Csqttr
-            version: "2026.11.14.07.32"
-          - name: rovs-core
-            repository: Endlad2/RoVS
-            revision: e32ec8b2a4567270d1dac73cf50d5e7ad83d131b
-            path: rust-client
-            binary: client
-            marker: LATEST.RoVS
-            version: "2026.12.09.06.50"
-          - name: tots-client
-            repository: Endlad2/ToTS
-            revision: f818d3052312e6fb84917fd14c302697b611934e
-            path: .
-            binary: tots-client
-            marker: LATEST.ToTS
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1989,27 +1949,143 @@ jobs:
           echo "id=$(shasum -a 256 "$RUNNER_TEMP/toolchain.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v4
-        id: core
+        id: core-csqtt-core
         with:
-          path: core-output
-          key: macos-core-${{ runner.arch }}-${{ matrix.name }}-${{ matrix.revision }}-${{ matrix.version || matrix.revision }}-${{ matrix.binary }}-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
+          path: macos-cores/csqtt-core
+          key: macos-core-${{ runner.arch }}-csqtt-core-181a0d9f162bb8040c255496af0aeb14828e612e-2026.10.23.20.54-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
 
       - uses: actions/checkout@v4
-        if: steps.core.outputs.cache-hit != 'true'
+        if: steps.core-csqtt-core.outputs.cache-hit != 'true'
         with:
-          repository: ${{ matrix.repository }}
-          ref: ${{ matrix.revision }}
+          repository: Endlad2/csqtt-core
+          ref: 181a0d9f162bb8040c255496af0aeb14828e612e
           path: core-source
           persist-credentials: false
 
-      - name: Build core from source
-        if: steps.core.outputs.cache-hit != 'true'
-        run: bash scripts/build-macos-core.sh '${{ matrix.name }}' '${{ matrix.path }}' '${{ matrix.binary }}' '${{ matrix.marker }}' '${{ matrix.version || matrix.revision }}'
+      - name: Build csqtt-core from source
+        if: steps.core-csqtt-core.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/build-macos-core.sh 'csqtt-core' 'rust-client' 'client' 'LATEST.Csqtt' '2026.10.23.20.54'
+          mkdir -p macos-cores
+          mv core-output macos-cores/csqtt-core
+          rm -rf core-source
 
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-core-${{ matrix.name }}
-          path: core-output/*
+          name: macos-core-csqtt-core
+          path: macos-cores/csqtt-core/*
+          if-no-files-found: error
+
+      - uses: actions/cache@v4
+        id: core-csqtt-219
+        with:
+          path: macos-cores/csqtt-219
+          key: macos-core-${{ runner.arch }}-csqtt-219-eda00fce6343430b40413da01791946dccb9c6ff-2026.09.17.17.36-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
+
+      - uses: actions/checkout@v4
+        if: steps.core-csqtt-219.outputs.cache-hit != 'true'
+        with:
+          repository: Endlad2/csqtt-core
+          ref: eda00fce6343430b40413da01791946dccb9c6ff
+          path: core-source
+          persist-credentials: false
+
+      - name: Build csqtt-219 from source
+        if: steps.core-csqtt-219.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/build-macos-core.sh 'csqtt-219' 'rust-client' 'client' 'LATEST.CSQTT-2.1.9' '2026.09.17.17.36'
+          mkdir -p macos-cores
+          mv core-output macos-cores/csqtt-219
+          rm -rf core-source
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-core-csqtt-219
+          path: macos-cores/csqtt-219/*
+          if-no-files-found: error
+
+      - uses: actions/cache@v4
+        id: core-csqttr-core
+        with:
+          path: macos-cores/csqttr-core
+          key: macos-core-${{ runner.arch }}-csqttr-core-adac48fd380973121254fc2ccbf814f469e6f79b-2026.11.14.07.32-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
+
+      - uses: actions/checkout@v4
+        if: steps.core-csqttr-core.outputs.cache-hit != 'true'
+        with:
+          repository: Endlad2/csqttr-core
+          ref: adac48fd380973121254fc2ccbf814f469e6f79b
+          path: core-source
+          persist-credentials: false
+
+      - name: Build csqttr-core from source
+        if: steps.core-csqttr-core.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/build-macos-core.sh 'csqttr-core' 'rust-client' 'client' 'LATEST.Csqttr' '2026.11.14.07.32'
+          mkdir -p macos-cores
+          mv core-output macos-cores/csqttr-core
+          rm -rf core-source
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-core-csqttr-core
+          path: macos-cores/csqttr-core/*
+          if-no-files-found: error
+
+      - uses: actions/cache@v4
+        id: core-rovs-core
+        with:
+          path: macos-cores/rovs-core
+          key: macos-core-${{ runner.arch }}-rovs-core-e32ec8b2a4567270d1dac73cf50d5e7ad83d131b-2026.12.09.06.50-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
+
+      - uses: actions/checkout@v4
+        if: steps.core-rovs-core.outputs.cache-hit != 'true'
+        with:
+          repository: Endlad2/RoVS
+          ref: e32ec8b2a4567270d1dac73cf50d5e7ad83d131b
+          path: core-source
+          persist-credentials: false
+
+      - name: Build rovs-core from source
+        if: steps.core-rovs-core.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/build-macos-core.sh 'rovs-core' 'rust-client' 'client' 'LATEST.RoVS' '2026.12.09.06.50'
+          mkdir -p macos-cores
+          mv core-output macos-cores/rovs-core
+          rm -rf core-source
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-core-rovs-core
+          path: macos-cores/rovs-core/*
+          if-no-files-found: error
+
+      - uses: actions/cache@v4
+        id: core-tots-client
+        with:
+          path: macos-cores/tots-client
+          key: macos-core-${{ runner.arch }}-tots-client-f818d3052312e6fb84917fd14c302697b611934e-f818d3052312e6fb84917fd14c302697b611934e-tots-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
+
+      - uses: actions/checkout@v4
+        if: steps.core-tots-client.outputs.cache-hit != 'true'
+        with:
+          repository: Endlad2/ToTS
+          ref: f818d3052312e6fb84917fd14c302697b611934e
+          path: core-source
+          persist-credentials: false
+
+      - name: Build tots-client from source
+        if: steps.core-tots-client.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/build-macos-core.sh 'tots-client' '.' 'tots-client' 'LATEST.ToTS' 'f818d3052312e6fb84917fd14c302697b611934e'
+          mkdir -p macos-cores
+          mv core-output macos-cores/tots-client
+          rm -rf core-source
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-core-tots-client
+          path: macos-cores/tots-client/*
           if-no-files-found: error
 
   build-desktop-macos:
