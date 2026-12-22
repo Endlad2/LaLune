@@ -69,4 +69,6 @@ for core in csqttr rovs; do
 done
 build "$sources/csqttr/ios-core" csqttr_ios_core csqttr_ios_core
 build "$sources/rovs/ios-core" rovs_ios_core rovs_ios_core
-build "$sources/jorey" jorey jorey --no-default-features --features ios-ffi
+# luajit-src invokes make itself; select the iOS rules rather than
+# letting the host's Darwin defaults pick a macOS deployment target.
+TARGET_SYS=iOS build "$sources/jorey" jorey jorey --no-default-features --features ios-ffi
