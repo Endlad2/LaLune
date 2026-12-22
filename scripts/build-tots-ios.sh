@@ -42,6 +42,44 @@ if [[ "${LALUNE_TOTS_HOST_TESTS:-0}" == 1 ]]; then
     exit 0
 fi
 export IPHONEOS_DEPLOYMENT_TARGET=16.7
+# webrtc-util's locked nix 0.26 enables the macOS kernel-control structs on
+# iOS too. Modern libc exposes those structs on macOS only. Patch the
+# downloaded, lockfile-verified copy in this scratch build.
+cargo fetch --locked --target aarch64-apple-ios --manifest-path "$src/Cargo.toml"
+manifest=$(cargo metadata --offline --locked --format-version 1 \
+    --filter-platform aarch64-apple-ios --manifest-path "$src/Cargo.toml" | \
+    python3 -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "nix" and p["version"] == "0.26.4"))')
+cp -R "$(dirname "$manifest")" "$src/nix-ios"
+chmod u+w "$src/nix-ios/src/sys/socket/"{addr,mod}.rs
+python3 - "$src" <<'PYTHON'
+from pathlib import Path
+import re
+import sys
+src = Path(sys.argv[1])
+old = 'any(target_os = "ios", target_os = "macos")'
+socket = src / 'nix-ios/src/sys/socket'
+module = socket / 'mod.rs'
+text = module.read_text()
+assert text.count(old) == 3
+module.write_text(text.replace(old, 'target_os = "macos"'))
+addr = socket / 'addr.rs'
+text = addr.read_text()
+assert text.count(old) == 18
+# AddressFamily::System itself still exists on iOS. Only the typed
+# sockaddr_ctl integration must be limited to macOS.
+text = text.replace(old, 'target_os = "macos"')
+text = text.replace('/// KEXT Controls and Notifications\n    #[cfg(target_os = "macos")]',
+                    '/// KEXT Controls and Notifications\n    #[cfg(' + old + ')]')
+addr.write_text(text)
+manifest = src / 'Cargo.toml'
+with manifest.open('a') as f:
+    f.write('\n[patch.crates-io]\nnix = { path = "nix-ios" }\n')
+lock = src / 'Cargo.lock'
+text, count = re.subn(r'(name = "nix"\nversion = "0\.26\.4"\n)source = "[^"]+"\nchecksum = "[^"]+"\n',
+                      r'\1', lock.read_text())
+assert count == 1
+lock.write_text(text)
+PYTHON
 rustup target add aarch64-apple-ios
 SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path) \
     cargo rustc --locked --release --target aarch64-apple-ios --manifest-path "$src/Cargo.toml" \
