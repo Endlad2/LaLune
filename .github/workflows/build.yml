@@ -2215,7 +2215,7 @@ jobs:
           codesign --verify --deep --strict "$APP"
           for helper in lalune-backend lalune-deploy-manager lalune-wb-chat-login; do
             test -x "$APP/Contents/Resources/$helper"
-            lipo "$APP/Contents/Resources/$helper" -verify_arch arm64 x86_64
+            for arch in arm64 x86_64; do lipo "$APP/Contents/Resources/$helper" -verify_arch "$arch"; done
             codesign --verify --strict "$APP/Contents/Resources/$helper"
           done
           CORES="$APP/Contents/Resources/cores"
