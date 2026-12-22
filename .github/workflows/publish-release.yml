@@ -20,10 +20,10 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          if [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+){0,2}$ ]]; then
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "version_tag=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Release $TAG is not for a v<major>[.<minor>[.<patch>]] tag; nothing to publish"
+            echo "Release $TAG is not for a v<major>.<minor>.<patch> tag; nothing to publish"
           fi
 
   attach-builds:

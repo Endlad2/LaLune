@@ -1774,8 +1774,6 @@ jobs:
             CODE_SIGN_IDENTITY=""
             DEVELOPMENT_TEAM=""
           )
-          # The signing side requires the bundle version to equal the tag verbatim (v1.2 -> 1.2).
-          if [ "$GITHUB_REF_TYPE" = tag ]; then COMMON+=(MARKETING_VERSION="${GITHUB_REF_NAME#v}"); fi
 
           emit_failure() {
             local title="$1" log="$2"
