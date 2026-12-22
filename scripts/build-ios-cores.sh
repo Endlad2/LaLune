@@ -62,6 +62,11 @@ assert source.count(old) == 1
 path.write_text(source.replace(old, 'primp = { path = "../rust-client/vendor/primp" }'))
 PYTHON
 build "$copy/ios-core" csqtt_ios_core csqtt219_ios_core
+# Both clients use the packet bridge on Apple platforms. The Linux-only
+# abstract socket receiver is not available in a NetworkExtension.
+for core in csqttr rovs; do
+    (cd "$sources/$core" && patch -p1 < "$root/scripts/macos-packet-core-fd.patch")
+done
 build "$sources/csqttr/ios-core" csqttr_ios_core csqttr_ios_core
 build "$sources/rovs/ios-core" rovs_ios_core rovs_ios_core
 build "$sources/jorey" jorey jorey --no-default-features --features ios-ffi
