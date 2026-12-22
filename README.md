@@ -315,7 +315,7 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 | −`create-release` | Собирает артефакты и публикует Release |
 ⚙
 
-Триггеры: push в `main` / `release`, push тега `vX.Y.Z` (стабильный релиз), `workflow_dispatch` (только сборка).
+Триггеры: push в `main` / `release`, push тега `vX.Y.Z` (сборка релиза; публикует её GitHub Release для этого тега через `publish-release.yml`), `workflow_dispatch` (только сборка).
 
 ## Лицензия
 
