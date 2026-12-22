@@ -190,8 +190,9 @@ jobs:
 
   build-jorey-macos:
     name: Jorey (macOS)
-    needs: prepare-version
-    if: ${{ !inputs.apple_only }}
+    # Apple Silicon jobs run one after another: iOS, Jorey, the cores, the desktop app.
+    needs: [prepare-version, build-ios]
+    if: ${{ !cancelled() && !inputs.apple_only && needs.prepare-version.result == 'success' }}
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
@@ -1981,7 +1982,8 @@ jobs:
 
   build-macos-cores:
     name: macOS cores
-    needs: prepare-version
+    needs: [prepare-version, build-jorey-macos]
+    if: ${{ !cancelled() && needs.prepare-version.result == 'success' }}
     permissions:
       contents: read
     runs-on: xcode-27
@@ -2144,6 +2146,7 @@ jobs:
   build-desktop-macos:
     name: Desktop macOS
     needs: [prepare-version, build-macos-cores]
+    if: ${{ !cancelled() && needs.prepare-version.result == 'success' && needs.build-macos-cores.result == 'success' }}
     permissions:
       contents: read
     runs-on: xcode-27
