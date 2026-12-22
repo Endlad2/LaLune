@@ -14,8 +14,8 @@ on:
       ios_runner:
         description: Hosted runner for the iOS build
         type: choice
-        options: [macos-latest, macos-15]
-        default: macos-latest
+        options: [xcode-27, macos-latest, macos-15]
+        default: xcode-27
   workflow_call:
     inputs:
       release_tag:
@@ -88,11 +88,7 @@ jobs:
   build-ios:
     name: Build unsigned IPA
     needs: resolve-release
-    # `macos-latest` is the label GitHub always keeps provisioned; the pinned
-    # `macos-14` label can stay queued (or get cancelled) on accounts without
-    # that image. The "Select Xcode" step picks Xcode 15.4 when present and
-    # warns instead of failing when only a newer Xcode is installed.
-    runs-on: ${{ inputs.ios_runner || 'macos-latest' }}
+    runs-on: ${{ inputs.ios_runner || 'xcode-27' }}
     timeout-minutes: 90
 
     steps:
@@ -103,6 +99,7 @@ jobs:
           ref: ${{ needs.resolve-release.outputs.source_ref }}
 
       - name: Select Xcode
+        if: inputs.ios_runner == 'macos-latest' || inputs.ios_runner == 'macos-15'
         run: |
           set -euo pipefail
           if [ -d "$XCODE_APP" ]; then

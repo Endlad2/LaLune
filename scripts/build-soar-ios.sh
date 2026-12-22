@@ -20,7 +20,7 @@ done
 lipo -create -output "$work/liblalune_soar.a" \
     "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/liblalune_soar.a" \
     "$CARGO_TARGET_DIR/x86_64-apple-ios/release/liblalune_soar.a"
-lipo "$work/liblalune_soar.a" -verify_arch arm64 x86_64
+for arch in arm64 x86_64; do lipo "$work/liblalune_soar.a" -verify_arch "$arch"; done
 mkdir -p "$(dirname -- "$output")"
 xcodebuild -create-xcframework \
     -library "$CARGO_TARGET_DIR/aarch64-apple-ios/release/liblalune_soar.a" \
