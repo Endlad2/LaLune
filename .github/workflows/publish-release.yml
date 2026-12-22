@@ -9,9 +9,27 @@ permissions:
   contents: read
 
 jobs:
+  release-tag:
+    name: Check the release
+    if: ${{ !github.event.release.draft && !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    outputs:
+      version_tag: ${{ steps.check.outputs.version_tag }}
+    steps:
+      - id: check
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "version_tag=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release $TAG is not for a v<major>[.<minor>[.<patch>]] tag; nothing to publish"
+          fi
+
   attach-builds:
     name: Attach the tag build to the release
-    if: ${{ !github.event.release.draft && startsWith(github.event.release.tag_name, 'v') }}
+    needs: release-tag
+    if: needs.release-tag.outputs.version_tag == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -24,10 +42,6 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){0,2}$ ]]; then
-            echo "::error::Tag $TAG is not v<major>[.<minor>[.<patch>]]"
-            exit 1
-          fi
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
           run=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs" \
             -f event=push -f branch="$TAG" -f head_sha="$commit" \
