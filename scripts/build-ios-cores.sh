@@ -29,7 +29,9 @@ build() {
 # LuaJIT first builds minilua/buildvm for the runner, then builds the
 # library for iOS. The host compiler needs its own SDK.
 host_sdk=$(xcrun --sdk macosx --show-sdk-path)
-TARGET_SYS=iOS HOST_CC="/usr/bin/clang -isysroot '$host_sdk'" \
+host_target="$(uname -m)-apple-macos12.0"
+host_cc="/usr/bin/env -u IPHONEOS_DEPLOYMENT_TARGET -u SDKROOT /usr/bin/clang -target $host_target -isysroot '$host_sdk'"
+TARGET_SYS=iOS HOST_CC="$host_cc" \
     build "$sources/jorey" jorey jorey --no-default-features --features ios-ffi
 
 build "$sources/csqtt/ios-core" csqtt_ios_core csqtt_ios_core

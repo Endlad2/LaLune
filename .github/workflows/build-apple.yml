@@ -177,16 +177,16 @@ jobs:
           path: ios-core-source/jorey
           persist-credentials: false
 
-      - name: Test ToTS runtime options and Soar packet adapter
-        run: |
-          LALUNE_TOTS_HOST_TESTS=1 bash scripts/build-tots-ios.sh ios-core-source/tots
-          cargo test --locked --manifest-path Core/Soar/Cargo.toml --lib
-
       - name: Build all native iOS cores
         run: |
           bash scripts/build-ios-cores.sh ios-core-source
           bash scripts/build-soar-ios.sh
           bash scripts/build-tots-ios.sh ios-core-source/tots
+
+      - name: Test ToTS runtime options and Soar packet adapter
+        run: |
+          LALUNE_TOTS_HOST_TESTS=1 bash scripts/build-tots-ios.sh ios-core-source/tots
+          cargo test --locked --manifest-path Core/Soar/Cargo.toml --lib
 
       - uses: actions/cache@v4
         id: ipa
