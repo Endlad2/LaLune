@@ -44,6 +44,17 @@ for symbol in symbols:
     source = re.sub(rf"\b{symbol}\b", symbol.replace("csqtt_", "csqtt219_", 1), source)
 path.write_text(source)
 PY
+# In this revision primp was moved under rust-client, but the iOS
+# manifest still points to the former location.
+python3 - "$copy/ios-core/Cargo.toml" <<'PYTHON'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+old = 'primp = { path = "../vendor/primp" }'
+assert source.count(old) == 1
+path.write_text(source.replace(old, 'primp = { path = "../rust-client/vendor/primp" }'))
+PYTHON
 build "$copy/ios-core" csqtt_ios_core csqtt219_ios_core
 build "$sources/csqttr/ios-core" csqttr_ios_core csqttr_ios_core
 build "$sources/rovs/ios-core" rovs_ios_core rovs_ios_core
