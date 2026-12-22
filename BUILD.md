@@ -140,7 +140,3 @@ CI собирает и кэширует выпускной APK до подпис
 - `ANDROID_KEY_PASSWORD` — пароль ключа.
 
 CI проверяет готовый APK командой `apksigner verify`. Для PR из fork Android job пропускается, потому что GitHub не предоставляет таким workflow секреты репозитория.
-
-## Публикация обновления после ручного релиза
-
-При `workflow_dispatch` после создания GitHub Release и прикрепления macOS-сборки CI создаёт `Release.zip`. Внутри находятся ровно два архива: `Installer-Windows.zip` и `LaLune-Android.apk.zip` (внутри последнего — подписанный `LaLune-Android.apk`). Затем CI отправляет `Release.zip` и версию релиза на `http://82.40.38.237:8000/new_update` через multipart POST. Версия берётся из `stable_version` ручного запуска.
