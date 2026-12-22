@@ -11,6 +11,11 @@ on:
         description: Build only the iOS app and its native cores
         type: boolean
         default: false
+      ios_runner:
+        description: Hosted runner for the iOS build
+        type: choice
+        options: [macos-latest, macos-15]
+        default: macos-latest
   workflow_call:
     inputs:
       release_tag:
@@ -87,7 +92,7 @@ jobs:
     # `macos-14` label can stay queued (or get cancelled) on accounts without
     # that image. The "Select Xcode" step picks Xcode 15.4 when present and
     # warns instead of failing when only a newer Xcode is installed.
-    runs-on: macos-latest
+    runs-on: ${{ inputs.ios_runner || 'macos-latest' }}
     timeout-minutes: 90
 
     steps:
