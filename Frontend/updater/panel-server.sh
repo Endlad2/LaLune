@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 set -euo pipefail
 umask 077
 [ -d /run/systemd/system ] || { echo 'На VPS требуется systemd.'; exit 1; }

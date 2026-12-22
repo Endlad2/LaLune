@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 set -euo pipefail
 umask 077
 [ -c /dev/net/tun ] || { echo 'Для MRTT нужен доступный /dev/net/tun.' >&2; exit 1; }

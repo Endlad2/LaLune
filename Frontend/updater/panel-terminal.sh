@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 set -euo pipefail
 umask 077
 [ "$(id -u)" -eq 0 ] || { echo 'Запусти установщик через sudo.' >&2; exit 1; }
