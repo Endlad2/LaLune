@@ -20,8 +20,8 @@ build() {
     # Some checked-in locks predate the iOS manifest at the same revision.
     printf 'Building %s for %s\n' "$destination" "$target"
     cargo build --release --lib --target "$target" \
-        --manifest-path "$source/Cargo.toml" --target-dir "$work/$destination" "$@"
-    local archive="$work/$destination/$target/release/lib$library.a"
+        --manifest-path "$source/Cargo.toml" --target-dir "$work/target" "$@"
+    local archive="$work/target/$target/release/lib$library.a"
     lipo "$archive" -verify_arch arm64
     install -m 644 "$archive" "$output/lib$destination.a"
 }
@@ -42,7 +42,13 @@ symbols = re.findall(r'extern "C" fn (csqtt_\w+)\(', source)
 assert {"csqtt_run", "csqtt_stop", "csqtt_set_log_callback"} <= set(symbols)
 for symbol in symbols:
     source = re.sub(rf"\b{symbol}\b", symbol.replace("csqtt_", "csqtt219_", 1), source)
-path.write_text(source)
+source = re.sub(r'#\[path = "\.\./([^/"]+\.rs)"\]', r'#[path = "../rust-client/\1"]', source)
+path.write_text(source.replace('../../shared/', '../shared/'))
+shared = path.with_name("shared.rs")
+shared.write_text(shared.read_text().replace('../../shared/', '../shared/'))
+for rust in (path, shared):
+    for relative in re.findall(r'#\[path = "([^"]+)"\]', rust.read_text()):
+        assert (rust.parent / relative).is_file(), f"{rust}: missing {relative}"
 PY
 # In this revision primp was moved under rust-client, but the iOS
 # manifest still points to the former location.
