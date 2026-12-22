@@ -901,3 +901,22 @@ jobs:
             exit 1
           fi
           gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+
+  request-release:
+    name: Request signed release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build-ios
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: strangerxxx
+          repositories: lalune-ios-release
+      - name: Dispatch release.yml in strangerxxx/lalune-ios-release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh workflow run release.yml -R strangerxxx/lalune-ios-release -f tag="$TAG" -f run_id="$GITHUB_RUN_ID"
