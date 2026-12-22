@@ -14,7 +14,7 @@ on:
       ios_runner:
         description: Hosted runner for the iOS build
         type: choice
-        options: [xcode-27, macos-latest, macos-15]
+        options: [xcode-27, macos-latest, macos-15, macos-15-intel]
         default: xcode-27
   workflow_call:
     inputs:
