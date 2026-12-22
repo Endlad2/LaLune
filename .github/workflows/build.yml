@@ -2283,7 +2283,7 @@ jobs:
   # ============================================================
   assemble-release:
     name: Assemble release files
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name != 'pull_request' }}
     needs:
       - prepare-version
       - build-desktop-linux
