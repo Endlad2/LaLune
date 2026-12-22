@@ -36,6 +36,8 @@
 	<string>LaLune использует фото только для выбора файла, который вы сами импортируете.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>LaLune использует датчик движения только для того, чтобы стряхивать снег с экрана, когда вы встряхиваете телефон.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>LaLune не обращается к медиатеке; это разрешение требует встроенный компонент выбора файлов.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
