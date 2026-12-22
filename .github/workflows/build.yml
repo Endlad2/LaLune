@@ -1894,6 +1894,18 @@ jobs:
             exit 1
           fi
 
+      - name: Reject bundled files that App Store validation treats as unsigned scripts
+        if: steps.ipa.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: Frontend/ios
+        run: |
+          set -euo pipefail
+          if scripts=$(find "$LALUNE_IOS_APP" -type f -print0 | xargs -0 file | grep -i executable | grep -v Mach-O); then
+            echo "::error::App Store validation rejects these files as unsigned code (error 90035):"
+            echo "$scripts"
+            exit 1
+          fi
+
       - name: Package unsigned IPA
         if: steps.ipa.outputs.cache-hit != 'true'
         shell: bash
