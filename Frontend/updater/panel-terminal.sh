@@ -71,28 +71,28 @@ if [ "${2:-}" = "--existing-nginx" ]; then
     test "$(grep -cF '    location ^~ /config/ {' "$route")" -eq 1
     backup=$(mktemp -d /etc/lalune-panel/terminal-backup.XXXXXX)
     cp -a "$route" "$backup/route.conf"
-    python3 - "$route" "$port" <<'PY'
-from pathlib import Path
-import sys
-file = Path(sys.argv[1])
-import re
-config = re.sub(r"(?ms)^    location \^~ /terminal/ \{.*?^    \}\n", "", file.read_text())
-assert "location ^~ /terminal/" not in config
-proxy = '''    location ^~ /terminal/ {
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Authorization "";
-        proxy_read_timeout 3600s;
-        proxy_pass http://127.0.0.1:7681/;
-    }
-'''
-proxy = proxy.replace(":7681/", ":" + sys.argv[2] + "/")
-if "location = /lalune-session-check" in config:
-    marker = "    location ^~ /terminal/ {"
-    proxy = proxy.replace(marker, marker + '\n        auth_request /lalune-session-check;\n        proxy_set_header Cookie "";', 1)
-file.write_text(config.replace("    location ^~ /config/ {", proxy + "    location ^~ /config/ {", 1))
+    python3 - "$route" "$port" <<-'PY'
+	from pathlib import Path
+	import sys
+	file = Path(sys.argv[1])
+	import re
+	config = re.sub(r"(?ms)^    location \^~ /terminal/ \{.*?^    \}\n", "", file.read_text())
+	assert "location ^~ /terminal/" not in config
+	proxy = '''    location ^~ /terminal/ {
+	        proxy_http_version 1.1;
+	        proxy_set_header Host $host;
+	        proxy_set_header Upgrade $http_upgrade;
+	        proxy_set_header Connection "upgrade";
+	        proxy_set_header Authorization "";
+	        proxy_read_timeout 3600s;
+	        proxy_pass http://127.0.0.1:7681/;
+	    }
+	'''
+	proxy = proxy.replace(":7681/", ":" + sys.argv[2] + "/")
+	if "location = /lalune-session-check" in config:
+	    marker = "    location ^~ /terminal/ {"
+	    proxy = proxy.replace(marker, marker + '\n        auth_request /lalune-session-check;\n        proxy_set_header Cookie "";', 1)
+	file.write_text(config.replace("    location ^~ /config/ {", proxy + "    location ^~ /config/ {", 1))
 PY
     if ! nginx -t || ! systemctl reload nginx; then
       cp -a "$backup/route.conf" "$route"
