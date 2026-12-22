@@ -108,10 +108,10 @@ jobs:
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
             asset: lalune-jorey-windows-x86_64.zip
-          - runner: macos-15
+          - runner: xcode-27
             target: aarch64-apple-darwin
             asset: lalune-jorey-macos-aarch64
-          - runner: macos-15-intel
+          - runner: xcode-27
             target: x86_64-apple-darwin
             asset: lalune-jorey-macos-x86_64
     steps:
@@ -1931,7 +1931,7 @@ jobs:
     needs: prepare-version
     permissions:
       contents: read
-    runs-on: macos-latest
+    runs-on: xcode-27
     strategy:
       fail-fast: false
       # Avoid queuing every core build at once on constrained hosted macOS runners.
@@ -2017,7 +2017,7 @@ jobs:
     needs: [prepare-version, build-macos-cores]
     permissions:
       contents: read
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
         with:
