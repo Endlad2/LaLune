@@ -16,7 +16,9 @@ target=aarch64-apple-ios
 build() {
     local source=$1 library=$2 destination=$3
     shift 3
-    if [ -f "$source/Cargo.lock" ]; then set -- --locked "$@"; fi
+    # These pinned source snapshots use upstream's unlocked iOS build.
+    # Some checked-in locks predate the iOS manifest at the same revision.
+    printf 'Building %s for %s\n' "$destination" "$target"
     cargo build --release --lib --target "$target" \
         --manifest-path "$source/Cargo.toml" --target-dir "$work/$destination" "$@"
     local archive="$work/$destination/$target/release/lib$library.a"
