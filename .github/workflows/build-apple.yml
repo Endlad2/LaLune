@@ -155,7 +155,7 @@ jobs:
         id: ipa
         with:
           path: Frontend/ios/build/LaLune.ipa
-          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'scripts/prepare-ios-frameworks.py', 'scripts/verify-ios-tunnel-bundle.py', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
+          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ github.run_number }}-${{ hashFiles('Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'scripts/prepare-ios-frameworks.py', 'scripts/verify-ios-tunnel-bundle.py', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
 
       - uses: actions/cache@v4
         id: frameworks
@@ -361,6 +361,7 @@ jobs:
             SUPPORTS_MACCATALYST=NO
             ARCHS=arm64
             ONLY_ACTIVE_ARCH=NO
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
             CODE_SIGNING_ALLOWED=NO
             CODE_SIGNING_REQUIRED=NO
             CODE_SIGN_IDENTITY=""

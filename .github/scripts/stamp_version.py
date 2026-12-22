@@ -224,12 +224,8 @@ def verify_stamped_version(version: str, build_number: int, windows_version: str
     # Platform manifests/resources.
     require_text("Frontend/windows/runner/runner.exe.manifest", f'version="{windows_version}"')
     require_text("Frontend/windows/runner/Runner.rc", f'#define VERSION_AS_STRING "{version}"')
-    for plist in (
-        "Frontend/ios/Flutter/AppFrameworkInfo.plist",
-        "Frontend/ios/Runner/Info.plist",
-    ):
-        require_text(plist, f"<string>{version}</string>")
-        require_text(plist, f"<string>{build_number}</string>")
+    require_text("Frontend/ios/Flutter/AppFrameworkInfo.plist", f"<string>{version}</string>")
+    require_text("Frontend/ios/Flutter/AppFrameworkInfo.plist", f"<string>{build_number}</string>")
 
     # Backend/API sources that are shown to the UI.
     require_text("Backend/Android/Backend.kt", f'const val VERSION = "{version}"')
@@ -383,7 +379,6 @@ def main() -> int:
         expected=1,
     )
     set_plist_bundle_versions("Frontend/ios/Flutter/AppFrameworkInfo.plist", version, build_number)
-    set_plist_bundle_versions("Frontend/ios/Runner/Info.plist", version, build_number)
 
     # XcodeGen config is stamped as well so regenerated iOS projects retain the
     # requested marketing/build versions instead of falling back to 1.0 / 1.
