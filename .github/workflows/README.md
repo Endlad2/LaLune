@@ -4,8 +4,7 @@
 
 | Файл ↕▾ | Что делает ↕▾ |
 |---|---|
-| `build.yml` | Desktop (Windows + Linux), OpenWRT, Android APK, Token Fetcher, Release |
-| `build-apple.yml` | macOS ZIP/DMG, архив ядер `MacOS-core.zip` и неподписанный iOS IPA |
+| `build.yml` | Desktop (Windows + Linux), OpenWRT, Android APK, Token Fetcher, macOS ZIP/DMG, архив ядер `MacOS-core.zip`, неподписанный iOS IPA, Release |
 | `deploy-site.yml` | Astro + Tailwind CSS + GSAP → GitHub Pages |
 
 ## Триггеры
@@ -15,7 +14,7 @@
 - при `push` в `main` / `release`
 - при `push` тега `vX.Y.Z` на коммит из `main` — стабильный релиз всех платформ с версией из тега
 - вручную через **Actions → Run workflow** (только сборка, без релиза)
-- `build.yml` вызывает `build-apple.yml` в том же запуске и публикует релиз одним шагом, когда собраны все платформы. Ручной запуск `build-apple.yml` только собирает Apple-сборки.
+- Релиз публикуется одним шагом, когда собраны все платформы. Ручной запуск с `apple_only` собирает только iOS и macOS.
 
 ## Кэш сборки
 
@@ -112,7 +111,7 @@ GitHub Release с тегом вида `26.10.03.15.30`.
 - `LaLuneTokenFetcher_Windows.zip`
 - `LaLuneTokenFetcher_Linux.zip`
 
-## Как собирается IPA в `build-apple.yml`
+## Как собирается IPA в `build.yml`
 
 ```
 macos-latest

@@ -1,4 +1,4 @@
-# Release version helpers sourced by build.yml and build-apple.yml.
+# Release version helpers sourced by build.yml.
 
 # Fails unless the tag is v<major>[.<minor>[.<patch>]] and its commit is on main.
 check_release_tag() {

@@ -1,14 +1,14 @@
 # Building LaLune for iOS
 
-The Apple workflow builds an **unsigned** device IPA. The package check
+The iOS job of `build.yml` builds an **unsigned** device IPA. The package check
 requires `LaLuneTunnel.appex`, the correct extension identity, matching app
 and extension versions, and both arm64 executables. This doesn't prove the
 package can install or launch until both targets are signed.
 
 ## TestFlight archive
 
-Use the Flutter SDK version from the Apple workflow. Prepare native libraries
-and assets as in that workflow and generate the Xcode project:
+Use the Flutter SDK version from `build.yml`. Prepare native libraries
+and assets as its iOS job does and generate the Xcode project:
 
 ```sh
 cd Frontend/ios
