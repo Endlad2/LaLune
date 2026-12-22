@@ -10,7 +10,7 @@ final class CoreManager {
 
     static let shared = CoreManager()
 
-    private let APP_GROUP = "group.com.lalune"
+    private let APP_GROUP = "group.dev.lalune"
     private let EMBEDDED_CSQTT_VERSION = "2.5.1"
     private let EMBEDDED_CSQTTR_VERSION = "2.5.2"
     private let EMBEDDED_ROVS_VERSION = "e32ec8b2a456"

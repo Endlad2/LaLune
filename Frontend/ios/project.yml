@@ -1,6 +1,6 @@
 name: Runner
 options:
-  bundleIdPrefix: com.lalune
+  bundleIdPrefix: dev.lalune
   deploymentTarget:
     iOS: "16.7"
   createIntermediateGroups: true
@@ -10,7 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    LALUNE_IOS_BUNDLE_ID: com.lalune.lalune
+    LALUNE_IOS_BUNDLE_ID: dev.lalune.lalune
     IPHONEOS_DEPLOYMENT_TARGET: "16.7"
     ENABLE_BITCODE: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO

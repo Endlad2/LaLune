@@ -4,7 +4,7 @@ import NetworkExtension
 
 /// The app only manages the system VPN; the packet tunnel extension owns the data plane.
 final class TunnelSession {
-    static let providerBundleIdentifier = (Bundle.main.bundleIdentifier ?? "com.lalune.lalune") + ".tunnel"
+    static let providerBundleIdentifier = (Bundle.main.bundleIdentifier ?? "dev.lalune.lalune") + ".tunnel"
     struct StartResult {}
     struct Snapshot {
         var state = "disconnected"

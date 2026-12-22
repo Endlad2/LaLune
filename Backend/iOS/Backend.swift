@@ -25,8 +25,8 @@ public final class Backend {
     private let PORT: UInt16 = 1062
     private let HOST = "127.0.0.1"
     private let VERSION = "1.1.15"
-    private let APP_GROUP = "group.com.lalune"
-    private let TUNNEL_BUNDLE_ID = "com.lalune.lalune.tunnel"
+    private let APP_GROUP = "group.dev.lalune"
+    private let TUNNEL_BUNDLE_ID = "dev.lalune.lalune.tunnel"
 
     private let DEFAULT_WORKERS = 9
     private let MIN_WORKERS = 1
