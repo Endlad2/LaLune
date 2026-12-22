@@ -1,0 +1,82 @@
+name: Publish release
+run-name: Publish ${{ github.event.release.tag_name }}
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  attach-builds:
+    name: Attach the tag build to the release
+    if: ${{ !github.event.release.draft && startsWith(github.event.release.tag_name, 'v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Find the build of the tag
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::Tag $TAG is not v<major>[.<minor>[.<patch>]]"
+            exit 1
+          fi
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          run=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs" \
+            -f event=push -f branch="$TAG" -f head_sha="$commit" \
+            --jq '.workflow_runs | max_by(.run_number) // empty | "\(.id) \(.status) \(.conclusion)"')
+          if [ -z "$run" ]; then
+            echo "::error::No build.yml run was started by pushing $TAG ($commit)"
+            exit 1
+          fi
+          read -r id status conclusion <<<"$run"
+          if [ "$status" != completed ]; then
+            echo "::error::The build of $TAG (run $id) is still $status; re-run this workflow after it succeeds"
+            exit 1
+          fi
+          if [ "$conclusion" != success ]; then
+            echo "::error::The build of $TAG (run $id) ended with $conclusion; re-run its failed jobs, then re-run this workflow"
+            exit 1
+          fi
+          expired=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?name=LaLune-release-assets" \
+            --jq '.artifacts[0].expired // "missing"')
+          if [ "$expired" != false ]; then
+            echo "::error::The release files of $TAG (run $id) are not available ($expired); build the tag again"
+            exit 1
+          fi
+          echo "run_id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Attach the release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          RUN_ID: ${{ steps.build.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n LaLune-release-assets -D release
+          gh release upload "$TAG" release/* -R "$GITHUB_REPOSITORY" --clobber
+
+  request-promotion:
+    name: Request public TestFlight promotion
+    needs: attach-builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: strangerxxx
+          repositories: lalune-ios-release
+      - name: Dispatch promote.yml in strangerxxx/lalune-ios-release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh workflow run promote.yml -R strangerxxx/lalune-ios-release -f tag="$TAG"
