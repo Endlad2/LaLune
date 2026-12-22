@@ -2281,8 +2281,8 @@ jobs:
   # ============================================================
   #  Release
   # ============================================================
-  create-release:
-    name: Create Release
+  assemble-release:
+    name: Assemble release files
     if: ${{ github.event_name == 'push' }}
     needs:
       - prepare-version
@@ -2474,13 +2474,30 @@ jobs:
               print(f"{path.name}: {path.stat().st_size} bytes, sha256={hashlib.sha256(path.read_bytes()).hexdigest()}")
           PY
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LaLune-release-assets
+          path: release/assets/*
+          if-no-files-found: error
+
+  create-release:
+    name: Create Release
+    if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+    needs: [prepare-version, assemble-release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LaLune-release-assets
+          path: release/assets
+
       - name: Resolve release version
         id: version
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${{ needs.prepare-version.outputs.version }}"
-          if [[ ! "$VERSION" =~ ^(v[0-9]+(\.[0-9]+){0,2}|[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7})$ ]]; then
+          if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)+(-[0-9a-f]{7})?$ ]]; then
             echo "Invalid LaLune release version: $VERSION" >&2
             exit 1
           fi
