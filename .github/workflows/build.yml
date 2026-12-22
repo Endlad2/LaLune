@@ -2501,7 +2501,7 @@ jobs:
             echo "Invalid LaLune release version: $VERSION" >&2
             exit 1
           fi
-          PRERELEASE=false
+          PRERELEASE=true
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "Publishing version: $VERSION (prerelease=$PRERELEASE)"
@@ -2511,7 +2511,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ needs.prepare-version.outputs.build_ref }}
           name: LaLune ${{ steps.version.outputs.tag }}
-          make_latest: true
+          make_latest: false
           # Publish every assembled asset, not a second hand-maintained list.
           files: release/assets/*
           fail_on_unmatched_files: true
