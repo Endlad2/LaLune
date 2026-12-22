@@ -50,13 +50,19 @@ manifest=$(cargo metadata --offline --locked --format-version 1 \
     --filter-platform aarch64-apple-ios --manifest-path "$src/Cargo.toml" | \
     python3 -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "nix" and p["version"] == "0.26.4"))')
 cp -R "$(dirname "$manifest")" "$src/nix-ios"
-chmod u+w "$src/nix-ios/src/sys/socket/"{addr,mod}.rs
+chmod u+w "$src/nix-ios/src/lib.rs" "$src/nix-ios/src/sys/socket/"{addr,mod}.rs
 python3 - "$src" <<'PYTHON'
 from pathlib import Path
 import re
 import sys
 src = Path(sys.argv[1])
 old = 'any(target_os = "ios", target_os = "macos")'
+lib = src / 'nix-ios/src/lib.rs'
+text = lib.read_text()
+# Cargo caps lints for registry sources; use the same treatment for
+# platform-gated dead code in this local checkout of the dependency.
+lib.write_text(text.replace('#![deny(unused)]',
+                            '#![deny(unused)]\n#![cfg_attr(target_os = "ios", allow(dead_code))]'))
 socket = src / 'nix-ios/src/sys/socket'
 module = socket / 'mod.rs'
 text = module.read_text()
