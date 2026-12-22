@@ -1,19 +1,26 @@
 name: Build Apple
 
 on:
-  push:
-    branches: [main, rovs-integration-apple]
-    tags: ['*']
-  pull_request:
-    branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+      file_version:
+        type: string
+        required: true
+      build_ref:
+        type: string
+        required: true
+    secrets:
+      RELEASE_APP_CLIENT_ID:
+        required: false
+      RELEASE_APP_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: apple-release-${{ github.repository }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref_name || 'release') }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   # Keep a single Flutter version across all workflows: the app code and
@@ -31,36 +38,28 @@ jobs:
       file_version: ${{ steps.release.outputs.file_version }}
     steps:
       - uses: actions/checkout@v4
+        if: inputs.build_ref == ''
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
       - name: Resolve release tag
         id: release
         env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          FILE_VERSION: ${{ inputs.file_version }}
+          BUILD_REF: ${{ inputs.build_ref }}
         run: |
           set -euo pipefail
-          source .github/scripts/release_version.sh
-          SOURCE_REF="$GITHUB_SHA"
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            check_release_tag "$GITHUB_REF_NAME"
-            TAG="$GITHUB_REF_NAME"
-            FILE_VERSION="$(file_version "$TAG")"
-          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            TAG="pr-${{ github.event.pull_request.number }}"
-            FILE_VERSION="$(stable_base)"
-          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-            FILE_VERSION="$(stable_base)"
-            TAG="${FILE_VERSION}-$(git rev-parse --short=7 HEAD)"
-          elif [ "$GITHUB_EVENT_NAME" = push ] || [ "$GITHUB_REF" != refs/heads/main ]; then
-            TAG="apple-ci-${GITHUB_SHA:0:7}"
-            FILE_VERSION="$(stable_base)"
+          if [ -n "$BUILD_REF" ]; then
+            TAG="$RELEASE_TAG"
+            SOURCE_REF="$BUILD_REF"
           else
-            TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-            SOURCE_REF="refs/tags/$TAG"
-            FILE_VERSION="$(file_version "$TAG")"
+            source .github/scripts/release_version.sh
+            TAG="apple-ci-${GITHUB_SHA:0:7}"
+            SOURCE_REF="$GITHUB_SHA"
+            FILE_VERSION="$(stable_base)"
           fi
-          test -n "$TAG"
+          test -n "$TAG" && test -n "$FILE_VERSION"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "source_ref=$SOURCE_REF" >> "$GITHUB_OUTPUT"
           echo "file_version=$FILE_VERSION" >> "$GITHUB_OUTPUT"
@@ -830,77 +829,6 @@ jobs:
           name: Output-macOS
           path: Output/*
           if-no-files-found: error
-
-  publish:
-    name: Attach Apple builds to the release
-    needs: [resolve-release, build-ios, build-desktop-macos]
-    if: ${{ ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' || github.event_name == 'push' && github.ref_type == 'tag') && !cancelled() && needs.resolve-release.result == 'success' && (needs.build-ios.result == 'success' || needs.build-desktop-macos.result == 'success') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        if: needs.build-ios.result == 'success'
-        with:
-          name: LaLune-iOS-unsigned
-          path: release/ios
-
-      - uses: actions/download-artifact@v4
-        if: needs.build-desktop-macos.result == 'success'
-        with:
-          name: Output-macOS
-          path: release/macos
-
-      - name: Wait for the matching main build release
-        if: github.event_name == 'push'
-        timeout-minutes: 65
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 120); do
-            if target=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .target_commitish 2>/dev/null); then
-              if [ "$target" != "$GITHUB_SHA" ]; then
-                echo "::error::Release $RELEASE_TAG targets $target, expected $GITHUB_SHA"
-                exit 1
-              fi
-              exit 0
-            fi
-            sleep 30
-          done
-          echo "::error::Matching main build release was not published"
-          exit 1
-
-      - name: Upload completed builds
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
-          IOS_RESULT: ${{ needs.build-ios.result }}
-          MACOS_RESULT: ${{ needs.build-desktop-macos.result }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          assets=()
-          if [[ "$IOS_RESULT" == success ]]; then
-            test -s release/ios/LaLune.ipa
-            assets+=(release/ios/*)
-          fi
-          if [[ "$MACOS_RESULT" == success ]]; then
-            for name in LaLune-macOS.zip LaLune-macOS.dmg MacOS-core.zip tots-client-aarch64-apple-darwin.tar.gz; do
-              test -s "release/macos/$name"
-            done
-            assets+=(release/macos/*)
-          fi
-          test "${#assets[@]}" -gt 0
-          for asset in "${assets[@]}"; do test -f "$asset" && test -s "$asset" || exit 1; done
-          duplicates=$(printf '%s\n' "${assets[@]##*/}" | LC_ALL=C sort | uniq -d)
-          if [ -n "$duplicates" ]; then
-            printf 'Duplicate Apple release asset names:\n%s\n' "$duplicates"
-            exit 1
-          fi
-          gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   request-release:
     name: Request signed release

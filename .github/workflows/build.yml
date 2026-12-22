@@ -1462,6 +1462,20 @@ jobs:
           path: Backend/Desktop/assets/*.gz
           if-no-files-found: error
 
+  build-apple:
+    name: Apple
+    needs: prepare-version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-apple.yml
+    with:
+      release_tag: ${{ needs.prepare-version.outputs.version }}
+      file_version: ${{ needs.prepare-version.outputs.file_version }}
+      build_ref: ${{ needs.prepare-version.outputs.build_ref }}
+    secrets:
+      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
   # ============================================================
   #  Release
   # ============================================================
@@ -1480,6 +1494,7 @@ jobs:
       - build-android
       - build-token-fetcher
       - build-max-helper
+      - build-apple
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1544,6 +1559,16 @@ jobs:
           path: release/soar
           merge-multiple: true
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: LaLune-iOS-unsigned
+          path: release/ios
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Output-macOS
+          path: release/macos
+
       - name: Assemble and verify release files
         shell: bash
         run: |
@@ -1595,6 +1620,14 @@ jobs:
           cp release/android/LaLune-Android.apk release/assets/
           cp release/token-fetcher/LaLuneTokenFetcher_Windows.zip release/assets/
           cp release/token-fetcher/LaLuneTokenFetcher_Linux.zip release/assets/
+          test -s release/ios/LaLune.ipa
+          for name in LaLune-macOS.zip LaLune-macOS.dmg MacOS-core.zip tots-client-aarch64-apple-darwin.tar.gz; do
+            test -s "release/macos/$name"
+          done
+          for asset in release/ios/* release/macos/*; do
+            test ! -e "release/assets/${asset##*/}"
+            cp "$asset" release/assets/
+          done
 
           python - <<'PY'
           import hashlib, zipfile
