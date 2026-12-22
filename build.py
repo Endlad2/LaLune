@@ -72,9 +72,6 @@ def resolve_release_version() -> str:
     configured = os.environ.get("LALUNE_VERSION", "").strip()
     if configured:
         return configured
-    manual = os.environ.get("INPUT_STABLE_VERSION", "").strip()
-    if manual:
-        return manual
     stable_file = ROOT / "STABLE"
     stable = stable_file.read_text(encoding="utf-8").strip() if stable_file.exists() else "0.0"
     try:

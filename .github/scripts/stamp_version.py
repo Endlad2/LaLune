@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Synchronize the LaLune release version across source/UI/platform metadata.
 
-Intended for GitHub Actions workflow_dispatch releases.  The script only
-touches fields that represent LaLune's own application version; dependency
-versions and protocol/core versions are deliberately left untouched.
+CI runs it on every build checkout with the version being built; nothing is
+committed.  The script only touches fields that represent LaLune's own
+application version; dependency versions and protocol/core versions are
+deliberately left untouched.
 """
 
 from __future__ import annotations
@@ -230,7 +231,6 @@ def verify_stamped_version(version: str, build_number: int, windows_version: str
     # Backend/API sources that are shown to the UI.
     require_text("Backend/Android/Backend.kt", f'const val VERSION = "{version}"')
     require_text("Backend/iOS/Backend.swift", f'private let VERSION = "{version}"')
-    require_text("Frontend/ios/Runner/Backend.swift", f'private let VERSION = "{version}"')
     require_text("Backend/Desktop/Cargo.toml", f'version = "{version}"')
     require_text("Backend/OpenWRT/Cargo.toml", f'version = "{version}"')
     require_text("Installer/launcher/Cargo.toml", f'version = "{version}"')
@@ -311,13 +311,6 @@ def main() -> int:
         count=1,
         expected=1,
     )
-    replace_regex(
-        "Frontend/ios/Runner/Backend.swift",
-        r'(private let VERSION\s*=\s*")[^"]+(")',
-        rf"\g<1>{version}\2",
-        count=1,
-        expected=1,
-    )
 
     # Desktop Rust: /version is build-time injected, but /ping also exposes a
     # literal version and must agree with the rest of the app.
@@ -388,7 +381,7 @@ def main() -> int:
     # Keep version-bearing deployment/documentation snippets from lying about
     # the current release when somebody follows them manually.
     # Installer/README-OPENWRT.md no longer embeds a literal JSON version.
-    # Keeping the README out of release stamping makes workflow_dispatch idempotent
+    # Keeping the README out of release stamping keeps stamping idempotent
     # and prevents documentation wording changes from breaking the whole build.
 
     verify_stamped_version(version, build_number, windows_version)
