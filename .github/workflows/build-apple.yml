@@ -117,62 +117,75 @@ jobs:
           { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; pod --version; } > "$RUNNER_TEMP/ios-tools.txt"
           echo "id=$(shasum -a 256 "$RUNNER_TEMP/ios-tools.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve iOS core release tags
-        id: upstream
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for repo in csqtt-core csqttr-core; do
-            tag=$(gh api "repos/Endlad2/$repo/releases/latest" --jq .tag_name)
-            test -n "$tag" && test "$tag" != null
-            echo "$repo=$tag" >> "$GITHUB_OUTPUT"
-          done
-
-      - uses: actions/cache@v4
-        id: ios_cores
-        with:
-          path: Frontend/ios/Core/*.a
-          key: ios-cores-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build-apple.yml') }}
-
-      - name: Download iOS cores
-        if: steps.ios_cores.outputs.cache-hit != 'true'
-        env:
-          CSQTT_TAG: ${{ steps.upstream.outputs.csqtt-core }}
-          CSQTTR_TAG: ${{ steps.upstream.outputs.csqttr-core }}
-        run: |
-          set -euo pipefail
-          mkdir -p Frontend/ios/Core
-          curl -fL --retry 3 -o Frontend/ios/Core/libcsqtt_ios_core.a "https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libcsqtt_ios_core.a"
-          curl -fL --retry 3 -o Frontend/ios/Core/libcsqttr_ios_core.a "https://github.com/Endlad2/csqttr-core/releases/download/$CSQTTR_TAG/libcsqttr_ios_core.a"
-          python3 scripts/fetch-rovs-asset.py librovs_ios_core.a Frontend/ios/Core/librovs_ios_core.a
-          lipo Frontend/ios/Core/librovs_ios_core.a -verify_arch x86_64 arm64
-          # Inspect Rust-produced bitcode with the producer's LLVM.
-          rustup toolchain install 1.100.1 --profile minimal --component llvm-tools
-          SYSROOT="$(rustup run 1.100.1 rustc --print sysroot)"
-          HOST="$(rustup run 1.100.1 rustc -vV | sed -n 's/^host: //p')"
-          LLVM_NM="$SYSROOT/lib/rustlib/$HOST/bin/llvm-nm"
-          lipo Frontend/ios/Core/librovs_ios_core.a -thin arm64 -output "$RUNNER_TEMP/rovs-ios-arm64.a"
-          "$LLVM_NM" --defined-only --extern-only "$RUNNER_TEMP/rovs-ios-arm64.a" > "$RUNNER_TEMP/rovs-ios-symbols.txt"
-          for symbol in rovs_prepare_session rovs_run_extended rovs_stop rovs_status rovs_set_log_callback; do
-            grep -Eq "[[:space:]]_${symbol}$" "$RUNNER_TEMP/rovs-ios-symbols.txt" || { echo "Missing iOS ABI symbol: $symbol"; exit 1; }
-          done
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-apple-ios
 
-      - name: Test Soar packet adapter
-        run: cargo test --locked --manifest-path Core/Soar/Cargo.toml --lib
+      - name: Checkout CSQTT for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/csqtt-core
+          ref: 181a0d9f162bb8040c255496af0aeb14828e612e
+          path: ios-core-source/csqtt
+          persist-credentials: false
 
-      - name: Build the iOS Soar XCFramework
-        run: bash scripts/build-soar-ios.sh
+      - name: Checkout CSQTT 2.1.9 for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/csqtt-core
+          ref: eda00fce6343430b40413da01791946dccb9c6ff
+          path: ios-core-source/csqtt219
+          persist-credentials: false
+
+      - name: Checkout CSQTTR for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/csqttr-core
+          ref: adac48fd380973121254fc2ccbf814f469e6f79b
+          path: ios-core-source/csqttr
+          persist-credentials: false
+
+      - name: Checkout RoVS for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/RoVS
+          ref: e32ec8b2a4567270d1dac73cf50d5e7ad83d131b
+          path: ios-core-source/rovs
+          persist-credentials: false
+
+      - name: Checkout ToTS for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: f818d3052312e6fb84917fd14c302697b611934e
+          path: ios-core-source/tots
+          persist-credentials: false
+
+      - name: Checkout Jorey for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/Jorey
+          ref: 669a2a06e6ab46ba4edd5e01ca63ca5fb659be75
+          path: ios-core-source/jorey
+          persist-credentials: false
+
+      - name: Test ToTS runtime options and Soar packet adapter
+        run: |
+          LALUNE_TOTS_HOST_TESTS=1 bash scripts/build-tots-ios.sh ios-core-source/tots
+          cargo test --locked --manifest-path Core/Soar/Cargo.toml --lib
+
+      - name: Build all native iOS cores
+        run: |
+          bash scripts/build-ios-cores.sh ios-core-source
+          bash scripts/build-soar-ios.sh
+          bash scripts/build-tots-ios.sh ios-core-source/tots
 
       - uses: actions/cache@v4
         id: ipa
         with:
           path: Frontend/ios/build/LaLune.ipa
-          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'scripts/prepare-ios-frameworks.py', 'scripts/verify-ios-tunnel-bundle.py', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
+          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.resolve-release.outputs.tag }}-${{ hashFiles('scripts/build-ios-cores.sh', 'Core/ToTS-iOS/**', 'scripts/build-tots-ios.sh', 'Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'scripts/prepare-ios-frameworks.py', 'scripts/verify-ios-tunnel-bundle.py', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build-apple.yml') }}
 
       - uses: actions/cache@v4
         id: frameworks

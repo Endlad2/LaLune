@@ -7,10 +7,16 @@ import 'navbar.dart';
 
 /// The page viewport and backdrop stay out of tab indicator rebuilds.
 class TabPager extends StatefulWidget {
-  const TabPager({super.key, required this.pages, this.onPageChanged});
+  const TabPager({
+    super.key,
+    required this.pages,
+    this.onPageChanged,
+    this.onQrTap,
+  });
 
   final List<Widget> pages;
   final ValueChanged<int>? onPageChanged;
+  final VoidCallback? onQrTap;
 
   @override
   State<TabPager> createState() => _TabPagerState();
@@ -81,8 +87,11 @@ class _TabPagerState extends State<TabPager> {
         ),
         ValueListenableBuilder<int>(
           valueListenable: _selected,
-          builder:
-              (_, index, _) => NavBar(currentIndex: index, onSelect: _select),
+          builder: (_, index, _) => NavBar(
+            currentIndex: index,
+            onSelect: _select,
+            onQrTap: widget.onQrTap,
+          ),
         ),
       ],
     );

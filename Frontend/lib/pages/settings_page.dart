@@ -46,6 +46,7 @@ import '../widgets/toast.dart';
 import '../widgets/vk_login_dialog.dart';
 import '../widgets/wb_chat_session_actions.dart';
 import '../widgets/max_binding_actions.dart';
+import '../widgets/binding_import_export.dart';
 import '../widgets/point_dialog.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -264,6 +265,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   List<Map<String, dynamic>> _installedApps = [];
   bool _loadingApps = false;
   bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
+  bool get _isIos => defaultTargetPlatform == TargetPlatform.iOS;
   bool get _isDesktop =>
       defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.linux ||
@@ -608,7 +610,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   void _setAuthMode(String mode, VkTokenState vk) {
     if (mode == 'autoApi' || mode == 'autoVk') {
       if (!vk.hasToken) {
-        Toast.show(context, 'Требуется авторизация ВК', isError: true);
+        Toast.show(
+          context,
+          _isIos ? 'Требуется авторизация Мессенджера Паши' : 'Требуется авторизация ВК',
+          isError: true,
+        );
         return;
       }
     }
@@ -619,7 +625,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _onLoginTap() async {
     final vk = ref.read(vkProvider);
     if (vk.hasToken) {
-      Toast.show(context, 'Токен ВК уже активен');
+      Toast.show(
+        context,
+        _isIos ? 'Токен Мессенджера Паши уже активен' : 'Токен ВК уже активен',
+      );
       return;
     }
     // Окно открывается сразу и само запускает вход. На новой машине вход
@@ -627,7 +636,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // ожидание выглядело как «нажал — ничего не произошло».
     final ok = await showVkLoginDialog(context);
     if (!mounted) return;
-    if (ok) Toast.show(context, 'Вход в ВК выполнен');
+    if (ok)
+      Toast.show(
+        context,
+        _isIos ? 'Вход в Мессенджер Паши выполнен' : 'Вход в ВК выполнен',
+      );
   }
 
   Future<void> _onOpenWrtTap() async {
@@ -760,7 +773,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         );
       }),
       if (!_panelTab && !hasConfig) ...[
-        (_) => _sectionTitle('Аккаунт ВКонтакте'),
+        (_) => GlassCard(child: _buildBindingActionsBar()),
+        (_) => const SizedBox(height: 18),
+        (_) => _sectionTitle(
+            _isIos ? 'Аккаунт Мессенджера Паши' : 'Аккаунт ВКонтакте'),
         (_) => GlassCard(
               child: vk.hasToken
                   ? _buildTokenActiveBadge()
@@ -770,6 +786,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => _sectionTitle('Аккаунт ВБ Чата'),
         (_) => GlassCard(child: WbChatSessionActions(forRouter: isOpenWrt)),
       ] else if (!_panelTab) ...[
+        (_) => GlassCard(child: _buildBindingActionsBar()),
+        (_) => const SizedBox(height: 18),
         (_) => _sectionTitle('Основные настройки'),
         (_) => GlassCard(child: _buildMainBlock(isOpenWrt: isOpenWrt)),
         (_) => const SizedBox(height: 18),
@@ -839,6 +857,72 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildBindingActionsBar() {
+    final vk = ref.watch(vkProvider);
+    final canExport =
+        (vk.hasToken && ref.read(apiClientProvider).isLocalhost) ||
+            maxBinding.bound;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'ПРИВЯЗКИ АККАУНТОВ',
+          style: TextStyle(
+              fontSize: 10.5,
+              letterSpacing: 0.7,
+              fontWeight: FontWeight.w700,
+              color: Colors.white.withOpacity(0.4)),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => showBindingImportDialog(context),
+                icon: const Icon(Icons.login, size: 16),
+                label: const Text('Импортировать привязки'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: BorderSide(color: Colors.white.withOpacity(0.2)),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: canExport
+                    ? () => showBindingExportDialog(context, ref)
+                    : null,
+                icon: const Icon(Icons.save_alt, size: 16),
+                label: Text('Экспорт привязок'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: BorderSide(color: Colors.white.withOpacity(0.2)),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (!canExport)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Экспорт доступен после входа хотя бы в один аккаунт.',
+              style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.white.withOpacity(0.5)),
+            ),
+          ),
+      ],
     );
   }
 
@@ -1152,7 +1236,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   void _missingTotsProviderData(String provider) {
     final message = provider == 'vk-workspace'
-        ? 'VK Workspace не предусмотрен в этом профиле ToTS'
+        ? _isIos
+            ? 'Workspace Паши не предусмотрен в этом профиле ToTS'
+            : 'VK Workspace не предусмотрен в этом профиле ToTS'
         : 'Для $provider не указаны provider data';
     Toast.show(context, message, isError: true);
   }
@@ -1350,18 +1436,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55))),
         const SizedBox(height: 10),
         _totsProviderFrame(
-          provider: 'vk', title: 'VK', enabled: _s.totsVkEnabled && _totsHasData('vk'),
+          provider: 'vk',
+          title: _isIos ? 'Мессенджер Паши' : 'VK',
+          enabled: _s.totsVkEnabled && _totsHasData('vk'),
           percent: _s.totsVkPercent, percentController: _totsVkPercentCtl,
           onPercent: (v) => setState(() => _s = _s.copyWith(totsVkPercent: v)),
           children: [
-            _rowDropdown('VK режим', _s.totsVkAuthMode == 'autoApi' ? 'АвтоAPI' : 'Ручные', const ['Ручные', 'АвтоAPI'], (v) {
-              if (v == 'АвтоAPI' && !vk.hasToken) {
-                Toast.show(context, 'Для АвтоAPI требуется авторизация ВК', isError: true);
-                return;
-              }
-              setState(() => _s = _s.copyWith(totsVkAuthMode: v == 'АвтоAPI' ? 'autoApi' : 'manual'));
-              _markDirty();
-            }),
+            _rowDropdown(
+              _isIos ? 'Режим Мессенджера Паши' : 'VK режим',
+              _s.totsVkAuthMode == 'autoApi' ? 'АвтоAPI' : 'Ручные',
+              const ['Ручные', 'АвтоAPI'],
+              (v) {
+                if (v == 'АвтоAPI' && !vk.hasToken) {
+                  Toast.show(
+                    context,
+                    _isIos
+                        ? 'Для АвтоAPI требуется авторизация Мессенджера Паши'
+                        : 'Для АвтоAPI требуется авторизация ВК',
+                    isError: true,
+                  );
+                  return;
+                }
+                setState(() =>
+                    _s = _s.copyWith(totsVkAuthMode: v == 'АвтоAPI' ? 'autoApi' : 'manual'));
+                _markDirty();
+              },
+            ),
             if (_s.totsVkAuthMode != 'autoApi') ...[
               const SizedBox(height: 8),
               Padding(
@@ -1396,7 +1496,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         const SizedBox(height: 12),
         _totsProviderFrame(
           provider: 'vk-workspace',
-          title: 'VK Workspace',
+          title: _isIos ? 'Workspace Паши' : 'VK Workspace',
           enabled: _s.totsVkWorkspaceEnabled && _totsHasData('vk-workspace'),
           percent: _s.totsVkWorkspacePercent,
           percentController: _totsVkWorkspacePercentCtl,
@@ -1446,7 +1546,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         _totsProviderFrame(
           provider: 'max',
-          title: 'MAX',
+          title: _isIos ? 'Мессенджер, который ловит даже на парковке' : 'MAX',
           enabled: _s.totsMaxEnabled && _totsHasData('max'),
           percent: _s.totsMaxPercent,
           percentController: _totsMaxPercentCtl,
@@ -1513,9 +1613,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           setState(() => _s = _s.copyWith(wdttObfs: v));
           _markDirty();
         }),
-        _rowDropdown('Режим VK', autoApi ? 'АвтоAPI' : 'Ручное', const ['Ручное', 'АвтоAPI'], (v) {
+        _rowDropdown(_isIos ? 'Режим Мессенджера Паши' : 'Режим VK', autoApi ? 'АвтоAPI' : 'Ручное', const ['Ручное', 'АвтоAPI'], (v) {
           if (v == 'АвтоAPI' && !vk.hasToken) {
-            Toast.show(context, 'Для АвтоAPI требуется авторизация ВК', isError: true);
+            Toast.show(
+              context,
+              _isIos ? 'Для АвтоAPI требуется авторизация Мессенджера Паши' : 'Для АвтоAPI требуется авторизация ВК',
+              isError: true,
+            );
             return;
           }
           setState(() => _s = _s.copyWith(wdttVkAuthMode: v == 'АвтоAPI' ? 'autoApi' : 'manual'));
@@ -1686,7 +1790,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
           ),
         ),
-        _toggleRow('MAX (личный аккаунт)', _s.mrttMaxEnabled, (v) {
+        _toggleRow(_isIos ? 'Мессенджер, который ловит даже на парковке (личный аккаунт)' : 'MAX (личный аккаунт)', _s.mrttMaxEnabled, (v) {
           setState(() => _s = _s.copyWith(mrttMaxEnabled: v));
           _markDirty();
         }),
@@ -1705,7 +1809,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           padding: const EdgeInsets.only(top: 6),
           child: Text(
             'Личный MAX требует входа на страницу MAX: Chromium на десктопе, '
-            'WebView на Android. MAX из серверной привязки работает без локального входа.',
+            '${_isIos ? 'Safari' : 'WebView на Android'}. MAX из серверной привязки работает без локального входа.',
             style: TextStyle(
                 fontSize: 11.5, height: 1.4, color: Colors.white.withOpacity(0.55)),
           ),
@@ -1856,14 +1960,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               _authOption('manual', 'Ручной', 'Ввести хеши вручную',
                   enabled: true, vk: vk),
               _authOption('autoApi', 'Авто API',
-                  'Создавать звонки через VK API',
+                  _isIos
+                      ? 'Создавать звонки через API Мессенджера Паши'
+                      : 'Создавать звонки через VK API',
                   enabled: hasToken, vk: vk, stableHint: true),
-              _authOption('autoVk', 'Авто ВК',
-                  'Ядро само авторизуется через VK',
+              _authOption('autoVk', _isIos ? 'Авто Мессенджер Паши' : 'Авто ВК',
+                  _isIos
+                      ? 'Ядро само авторизуется через Мессенджер Паши'
+                      : 'Ядро само авторизуется через VK',
                   enabled: hasToken, vk: vk),
               if (_isRovs)
-                _authOption('vkWorkspace', 'VK Workspace',
-                    'Гостевой режим VK Workspace — хеши и токен ВК не нужны',
+                _authOption('vkWorkspace', _isIos ? 'Workspace Паши' : 'VK Workspace',
+                    _isIos
+                        ? 'Гостевой режим Workspace Паши — хеши и токен не нужны'
+                        : 'Гостевой режим VK Workspace — хеши и токен ВК не нужны',
                     enabled: true, vk: vk),
               if (!_isRovs || defaultTargetPlatform != TargetPlatform.iOS)
               _authOption('externalHashes', 'Внешние хеши',
@@ -2314,7 +2424,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               await ref.read(vkProvider.notifier).deleteToken();
               if (!mounted) return;
               setState(() => _authMode = 'manual');
-              Toast.show(context, 'Токен ВК удалён');
+              Toast.show(
+                context,
+                _isIos ? 'Токен Мессенджера Паши удалён' : 'Токен ВК удалён',
+              );
             },
             icon: const Icon(Icons.delete_outline, size: 18),
           ),

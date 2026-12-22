@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -7,18 +8,29 @@ import '../theme/app_theme.dart';
 import 'glass_dialog.dart';
 import 'point_dialog.dart';
 
-Future<String?> showQrScannerDialog(BuildContext context) {
+bool get supportsQrScanner =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
+
+Future<String?> showQrScannerDialog(
+  BuildContext context, {
+  String description =
+      'Поддерживаются CSQTT, CSQTTR, ToTS, WDTToR, MRTT и ссылки подписок HTTP/HTTPS.',
+}) {
   return showPointDialog<String>(
     context: context,
     barrierDismissible: true,
     barrierColor: Colors.transparent,
     useRootNavigator: true,
-    builder: (_) => const _QrScannerDialog(),
+    builder: (_) => _QrScannerDialog(description: description),
   );
 }
 
 class _QrScannerDialog extends StatefulWidget {
-  const _QrScannerDialog();
+  const _QrScannerDialog({required this.description});
+
+  final String description;
 
   @override
   State<_QrScannerDialog> createState() => _QrScannerDialogState();
@@ -43,7 +55,7 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
   }
 
   void _onDetect(BarcodeCapture capture) {
-    if (_finished) return;
+    if (_finished || ModalRoute.of(context)?.isCurrent != true) return;
     for (final barcode in capture.barcodes) {
       final value = barcode.rawValue?.trim();
       if (value == null || value.isEmpty) continue;
@@ -69,20 +81,25 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
               padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
               child: Row(
                 children: [
-                  const Icon(Icons.qr_code_scanner_rounded,
-                      color: kAccent, size: 22),
+                  const Icon(
+                    Icons.qr_code_scanner_rounded,
+                    color: kAccent,
+                    size: 22,
+                  ),
                   const SizedBox(width: 9),
                   const Expanded(
                     child: Text(
                       'Сканировать QR',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   IconButton(
                     tooltip: 'Закрыть',
-                    onPressed: () =>
-                        Navigator.of(context, rootNavigator: true).pop(),
+                    onPressed:
+                        () => Navigator.of(context, rootNavigator: true).pop(),
                     icon: const Icon(Icons.close),
                   ),
                 ],
@@ -102,7 +119,8 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
                       onDetect: _onDetect,
                       errorBuilder: (context, error) {
                         final denied =
-                            error.errorCode == MobileScannerErrorCode.permissionDenied;
+                            error.errorCode ==
+                            MobileScannerErrorCode.permissionDenied;
                         return Container(
                           color: Colors.black.withOpacity(0.72),
                           alignment: Alignment.center,
@@ -120,11 +138,13 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
                               const SizedBox(height: 12),
                               Text(
                                 denied
-                                    ? 'Доступ к камере отклонён. Разрешите камеру для LaLune в настройках Android и откройте сканер снова.'
+                                    ? 'Доступ к камере отклонён. Разрешите камеру для LaLune в настройках устройства и откройте сканер снова.'
                                     : 'Не удалось запустить камеру: ${error.errorCode.name}',
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
-                                    color: Colors.white, height: 1.35),
+                                  color: Colors.white,
+                                  height: 1.35,
+                                ),
                               ),
                             ],
                           ),
@@ -157,7 +177,7 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 11, 16, 15),
               child: Text(
-                'Поддерживаются CSQTT, CSQTTR, ToTS, WDTToR, MRTT и ссылки подписок HTTP/HTTPS.',
+                widget.description,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white.withOpacity(0.62),

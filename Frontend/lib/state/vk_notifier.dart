@@ -62,6 +62,10 @@ class VkNotifier extends StateNotifier<VkTokenState> {
     }
   }
 
+  void refresh() {
+    if (mounted) _schedule(Duration.zero);
+  }
+
   Future<bool> login() async {
     _generation++;
     final api = _ref.read(apiClientProvider);

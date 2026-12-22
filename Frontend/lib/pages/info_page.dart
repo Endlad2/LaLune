@@ -63,9 +63,12 @@ class _InfoPageState extends ConsumerState<InfoPage> {
             children: [
               Row(
                 children: [
-                  const Expanded(
-                    child: Text('Канал LaLune в MAX',
-                        style: TextStyle(
+                  Expanded(
+                    child: Text(
+                        defaultTargetPlatform == TargetPlatform.iOS
+                            ? 'Канал LaLune в Мессенджере, который ловит даже на парковке'
+                            : 'Канал LaLune в MAX',
+                        style: const TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w600)),
                   ),
                   IconButton(
@@ -220,7 +223,9 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                     'Если вы находитесь в белых списках или подобных '
                     'ограничениях интернета, при которых недоступен сайт '
                     'GitHub, а вам надо обновиться — используйте наш канал '
-                    'в MAX. Туда выходят все апдейты.',
+                    'в ${defaultTargetPlatform == TargetPlatform.iOS
+                        ? 'Мессенджере, который ловит даже на парковке'
+                        : 'MAX'}. Туда выходят все апдейты.',
                     style: TextStyle(
                         fontSize: 12.5,
                         height: 1.45,
@@ -234,7 +239,11 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                       child: OutlinedButton.icon(
                         onPressed: _showMaxQrDialog,
                         icon: const Icon(Icons.qr_code_2, size: 16),
-                        label: const Text('Показать QR для канала MAX'),
+                        label: Text(
+                          defaultTargetPlatform == TargetPlatform.iOS
+                              ? 'Показать QR для канала Мессенджера, который ловит даже на парковке'
+                              : 'Показать QR для канала MAX',
+                        ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.white,
                           side: BorderSide(

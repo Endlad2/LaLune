@@ -15,6 +15,7 @@ dependencies:
   http: ^1.2.2
   socks5_proxy: 2.1.1
   mobile_scanner: ^7.5.0
+  qr_flutter: ^4.1.0
 
   # SSH installer for OpenWRT
   dartssh2: ^4.1.0

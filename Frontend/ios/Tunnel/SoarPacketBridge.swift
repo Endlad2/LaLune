@@ -13,7 +13,7 @@ final class SoarPacketBridge {
     private var source: DispatchSourceRead?
     private var timer: DispatchSourceTimer?
     private var socket: Int32 = -1
-    private var socks: UnsafeMutableRawPointer?
+    private var stopSocks: (() -> Void)?
     private var tunnel: UnsafeMutableRawPointer?
     private let mtu: Int
     private let onPacket: (Data) -> Void
@@ -37,12 +37,9 @@ final class SoarPacketBridge {
     }
 
     /// Call init, send and stop on the provider's serial owner queue.
-    init(config: [String: Any], mtu: UInt16, dnsIPv4: UInt32?,
+    convenience init(config: [String: Any], mtu: UInt16, dnsIPv4: UInt32?,
          splitRules: SplitRules?, queue: DispatchQueue,
          onPacket: @escaping (Data) -> Void, onFailure: @escaping () -> Void) throws {
-        self.mtu = Int(mtu)
-        self.onPacket = onPacket
-        self.onFailure = onFailure
         _ = try Self.ipv4Resolvers(for: config)
         let profile = config["soarConfig"] as? [String: Any] ?? config
         let json = String(decoding: try JSONSerialization.data(withJSONObject: profile), as: UTF8.self)
@@ -69,9 +66,39 @@ final class SoarPacketBridge {
         guard let socks = socksHandle else {
             throw Self.failure("Не удалось запустить локальный SOCKS5 Soar")
         }
+        try self.init(port: lalune_soar_port(socks), mtu: mtu, dnsIPv4: dnsIPv4,
+                      password: password, queue: queue, stopSocks: { lalune_soar_stop(socks) },
+                      onPacket: onPacket, onFailure: onFailure)
+    }
+
+    convenience init(jorey config: [String: Any], mtu: UInt16, queue: DispatchQueue,
+                     onPacket: @escaping (Data) -> Void, onFailure: @escaping () -> Void) throws {
+        let port: UInt16 = 39178
+        let request: [String: Any] = [
+            "socks": "127.0.0.1:\(port)", "kcp": "127.0.0.1:0",
+            "wss": config["wss"] as Any, "https": config["https"] as Any,
+            "tls_name": config["tlsName"] as Any, "seed": config["seed"] as Any,
+            "ca_pem": config["caPem"] as Any, "psk": config["psk"] as Any,
+            "key_id": config["clientId"] as Any,
+        ]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        guard let socks = json.withCString({ jorey_client_start($0) }) else {
+            throw Self.failure("Не удалось запустить локальный SOCKS5 Jorey")
+        }
+        try self.init(port: port, mtu: mtu, dnsIPv4: nil, password: nil, queue: queue,
+                      stopSocks: { jorey_client_stop(socks) }, onPacket: onPacket, onFailure: onFailure)
+    }
+
+    private init(port: UInt16, mtu: UInt16, dnsIPv4: UInt32?, password: String?,
+                 queue: DispatchQueue, stopSocks: @escaping () -> Void,
+                 onPacket: @escaping (Data) -> Void, onFailure: @escaping () -> Void) throws {
+        self.mtu = Int(mtu)
+        self.onPacket = onPacket
+        self.onFailure = onFailure
+        let resolver = dnsIPv4 ?? 0x08080808
         var descriptors: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &descriptors) == 0 else {
-            lalune_soar_stop(socks)
+            stopSocks()
             throw Self.failure("Не удалось создать канал пакетов Soar")
         }
         let app = descriptors[0]
@@ -81,10 +108,9 @@ final class SoarPacketBridge {
               fcntl(app, F_SETFD, FD_CLOEXEC) != -1,
               fcntl(peer, F_SETFD, FD_CLOEXEC) != -1 else {
             close(app)
-            lalune_soar_stop(socks)
+            stopSocks()
             throw Self.failure("Не удалось настроить канал пакетов Soar")
         }
-        let port = lalune_soar_port(socks)
         let handle: UnsafeMutableRawPointer?
         if let password {
             handle = password.withCString { lalune_soar_tun_start_routed(peer, mtu, port, resolver, $0) }
@@ -95,11 +121,11 @@ final class SoarPacketBridge {
         }
         guard let tunnel = handle else {
             close(app)
-            lalune_soar_stop(socks)
+            stopSocks()
             throw Self.failure("Не удалось запустить обработчик пакетов Soar")
         }
         self.socket = app
-        self.socks = socks
+        self.stopSocks = stopSocks
         self.tunnel = tunnel
         let source = DispatchSource.makeReadSource(fileDescriptor: app, queue: queue)
         self.source = source
@@ -159,9 +185,9 @@ final class SoarPacketBridge {
             self.tunnel = nil
             lalune_soar_tun_stop(tunnel)
         }
-        if let socks {
-            self.socks = nil
-            lalune_soar_stop(socks)
+        if let stopSocks {
+            self.stopSocks = nil
+            stopSocks()
         }
     }
 

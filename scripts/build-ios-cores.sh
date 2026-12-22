@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+sources=${1:?pass the directory with the pinned iOS core checkouts}
+output="$root/Frontend/ios/Core"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$output"
+export IPHONEOS_DEPLOYMENT_TARGET=16.7
+export SDKROOT
+SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path)
+target=aarch64-apple-ios
+
+build() {
+    local source=$1 library=$2 destination=$3
+    shift 3
+    if [ -f "$source/Cargo.lock" ]; then set -- --locked "$@"; fi
+    cargo build --release --lib --target "$target" \
+        --manifest-path "$source/Cargo.toml" --target-dir "$work/$destination" "$@"
+    local archive="$work/$destination/$target/release/lib$library.a"
+    lipo "$archive" -verify_arch arm64
+    install -m 644 "$archive" "$output/lib$destination.a"
+}
+
+build "$sources/csqtt/ios-core" csqtt_ios_core csqtt_ios_core
+copy="$work/csqtt219"
+mkdir -p "$copy"
+cp -R "$sources/csqtt219/." "$copy/"
+# The legacy ABI has a different signature and must not shadow the current
+# CSQTT entry points when both archives are linked into the extension.
+python3 - "$copy/ios-core/lib.rs" <<'PY'
+from pathlib import Path
+import re
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+symbols = re.findall(r'extern "C" fn (csqtt_\w+)\(', source)
+assert {"csqtt_run", "csqtt_stop", "csqtt_set_log_callback"} <= set(symbols)
+for symbol in symbols:
+    source = re.sub(rf"\b{symbol}\b", symbol.replace("csqtt_", "csqtt219_", 1), source)
+path.write_text(source)
+PY
+build "$copy/ios-core" csqtt_ios_core csqtt219_ios_core
+build "$sources/csqttr/ios-core" csqttr_ios_core csqttr_ios_core
+build "$sources/rovs/ios-core" rovs_ios_core rovs_ios_core
+build "$sources/jorey" jorey jorey --no-default-features --features ios-ffi

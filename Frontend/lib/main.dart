@@ -46,6 +46,8 @@ import 'theme/app_theme.dart';
 import 'theme/assets.dart';
 import 'theme/seasonal_theme.dart';
 import 'utils/config_input.dart';
+import 'widgets/binding_import_export.dart';
+import 'widgets/qr_scanner_dialog.dart';
 import 'widgets/toast.dart';
 import 'widgets/tab_pager.dart';
 import 'widgets/max_binding_actions.dart';
@@ -402,6 +404,7 @@ class _RootShellState extends ConsumerState<RootShell> {
                         const InfoPage(),
                         const LogsPage(),
                       ],
+                      onQrTap: supportsQrScanner ? _onQrTap : null,
                     ),
                   ),
                 ],
@@ -411,6 +414,22 @@ class _RootShellState extends ConsumerState<RootShell> {
         ],
       ),
     );
+  }
+
+  Future<void> _onQrTap() async {
+    final value = await showQrScannerDialog(
+      context,
+      description: 'Отсканируйте QR-код с привязками или ссылкой lalune://.',
+    );
+    if (!mounted || value == null || value.isEmpty) return;
+    final binding = decodeBindingQr(value);
+    if (binding != null) {
+      await applyBindingFile(binding, ref, context);
+    } else if (value.toLowerCase().startsWith('lalune://')) {
+      _queueLink(value);
+    } else {
+      Toast.show(context, 'Неизвестный формат QR-кода', isError: true);
+    }
   }
 }
 
