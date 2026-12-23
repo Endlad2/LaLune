@@ -2,6 +2,7 @@ package com.lalune.lalune
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -81,6 +82,43 @@ class MaxTurnBridge(private val context: Context) {
 
     /** Keeps the current page running when the VPN reports another status update. */
     fun start(host: ViewGroup) {
+        try {
+            startInternal(host)
+        } catch (error: Exception) {
+            failStart(error)
+        } catch (error: LinkageError) {
+            failStart(error)
+        }
+    }
+
+    private fun failStart(error: Throwable) {
+        noteOnce(
+            "start:${error.javaClass.simpleName}",
+            "не удалось открыть скрытый WebView MAX: ${error.message ?: error.javaClass.simpleName}",
+        )
+        stop()
+    }
+
+    /** A destroyed or old WebView must not turn a JS call into a main-thread crash. */
+    private fun evaluate(browser: WebView, script: String, callback: (String?) -> Unit) {
+        try {
+            browser.evaluateJavascript(script, callback)
+        } catch (error: Exception) {
+            noteOnce(
+                "eval:${error.javaClass.simpleName}",
+                "WebView MAX не выполнил скрипт: ${error.message ?: error.javaClass.simpleName}",
+            )
+            stop()
+        } catch (error: LinkageError) {
+            noteOnce(
+                "eval:${error.javaClass.simpleName}",
+                "WebView MAX не выполнил скрипт: ${error.message ?: error.javaClass.simpleName}",
+            )
+            stop()
+        }
+    }
+
+    private fun startInternal(host: ViewGroup) {
         val group = boundGroup()
         if (group == null) {
             noteOnce("unbound", "MAX не привязан: max-binding.json без группы — туннель пойдёт без TURN MAX")
@@ -109,10 +147,27 @@ class MaxTurnBridge(private val context: Context) {
         browser.layoutParams = ViewGroup.LayoutParams(1, 1)
         browser.alpha = 0f
         browser.isFocusable = false
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            val shim = context.assets.open("max_shim.js").bufferedReader().use { it.readText() }
-            WebViewCompat.addDocumentStartJavaScript(browser, shim, setOf("https://web.max.ru"))
-        } else {
+        // DOCUMENT_START_SCRIPT is reliable on modern WebView. Android 10 can
+        // ship an older WebView where the feature check/registration is the
+        // first thing that fails when the VPN starts; use the request
+        // interception fallback there instead of risking the whole app.
+        var injectAtDocumentStart = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            runCatching {
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            }.getOrDefault(false)
+        if (injectAtDocumentStart) {
+            try {
+                val shim = context.assets.open("max_shim.js").bufferedReader().use { it.readText() }
+                WebViewCompat.addDocumentStartJavaScript(browser, shim, setOf("https://web.max.ru"))
+            } catch (error: Exception) {
+                injectAtDocumentStart = false
+                noteOnce(
+                    "document-start:${error.javaClass.simpleName}",
+                    "не удалось подключить шим MAX через DOCUMENT_START_SCRIPT: ${error.message}",
+                )
+            }
+        }
+        if (!injectAtDocumentStart) {
             browser.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: WebView,
@@ -136,9 +191,9 @@ class MaxTurnBridge(private val context: Context) {
         running = false
         handler.removeCallbacksAndMessages(null)
         webView?.let { browser ->
-            (browser.parent as? ViewGroup)?.removeView(browser)
-            browser.stopLoading()
-            browser.destroy()
+            runCatching { (browser.parent as? ViewGroup)?.removeView(browser) }
+            runCatching { browser.stopLoading() }
+            runCatching { browser.destroy() }
         }
         webView = null
     }
@@ -212,7 +267,7 @@ class MaxTurnBridge(private val context: Context) {
         // Метки явные: три вложенных evaluateJavascript с одинаковым именем
         // дают неоднозначный return@evaluateJavascript, и компилятор ругается
         // на «more than one label with such a name».
-        browser.evaluateJavascript("location.href") href@{ url ->
+        evaluate(browser, "location.href") href@{ url ->
             if (!running) return@href
             val current = url?.trim('"')?.trimEnd('/').orEmpty()
             if (!current.startsWith(GROUP_URL)) {
@@ -232,7 +287,8 @@ class MaxTurnBridge(private val context: Context) {
     /** Ждёт, пока шим выполнится и сокет MAX откроется, затем забирает TURN. */
     private fun awaitShim(browser: WebView, pageUrl: String) {
         // Один вызов спрашивает оба факта: шим вообще есть и сокет открыт.
-        browser.evaluateJavascript(
+        evaluate(
+            browser,
             "JSON.stringify({shim: !!window.__totsMax, ready: !!(window.__totsMax && window.__totsMax.ready())})",
         ) state@{ raw ->
             if (!running) return@state
@@ -269,7 +325,7 @@ class MaxTurnBridge(private val context: Context) {
               return attempt.result;
             })()
         """.trimIndent()
-        browser.evaluateJavascript(script) value@{ raw ->
+        evaluate(browser, script) value@{ raw ->
             if (!running || webView !== browser) return@value
             if (writeAssignment(unquote(raw), pageUrl)) {
                 lastReason = null

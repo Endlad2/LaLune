@@ -777,6 +777,12 @@ class LaLuneVpnService : VpnService() {
             if (isRunning) holdTraffic()
             teardownTunnelOnlyLocked("establish failed")
             false
+        } catch (e: LinkageError) {
+            Log.e(TAG, "establishTun API mismatch", e)
+            notifyLog(this, "[VPN] TUN API mismatch: ${e.javaClass.simpleName}")
+            if (isRunning) holdTraffic()
+            teardownTunnelOnlyLocked("establish API mismatch")
+            false
         }
     }
 
@@ -834,11 +840,18 @@ class LaLuneVpnService : VpnService() {
                     })) return false
                 val handoff = scope.async {
                     server.accept().use { socket ->
-                        if (socket.peerCredentials.uid != android.os.Process.myUid()) {
+                        // Some Android 10 vendor builds fail to read peer
+                        // credentials for an abstract LocalServerSocket. The
+                        // socket name is a per-start random UUID and the core
+                        // is launched by this process, so a missing credential
+                        // must not break the fd handoff.
+                        val peerUid = runCatching { socket.peerCredentials.uid }.getOrNull()
+                        if (peerUid != null && peerUid != android.os.Process.myUid()) {
                             throw IOException("unexpected packet core socket peer")
                         }
                         socket.setFileDescriptorsForSend(arrayOf(coreFd))
                         socket.outputStream.write(1)
+                        socket.outputStream.flush()
                     }
                 }
                 try {
@@ -860,6 +873,13 @@ class LaLuneVpnService : VpnService() {
         } catch (e: Exception) {
             Log.e(TAG, "$protocol packet transport startup failed", e)
             notifyLog(this, "[VPN] $protocol packet transport startup failed: ${e.message.orEmpty()}")
+            return false
+        } catch (e: LinkageError) {
+            // An Android-version API mismatch must turn into a visible tunnel
+            // error instead of escaping the service coroutine and killing the
+            // app process.
+            Log.e(TAG, "$protocol packet transport API mismatch", e)
+            notifyLog(this, "[VPN] $protocol packet transport API mismatch: ${e.javaClass.simpleName}")
             return false
         } finally {
             if (localFd.valid()) runCatching { Os.close(localFd) }
@@ -1184,10 +1204,18 @@ class LaLuneVpnService : VpnService() {
     private fun startForegroundCompat() {
         val n = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this, NOTIFICATION_ID, n,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            try {
+                ServiceCompat.startForeground(
+                    this, NOTIFICATION_ID, n,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } catch (e: Exception) {
+                // Older Android releases can reject an unknown foreground
+                // service type before it is masked by the compat helper. Do
+                // not let a notification-type check take down the process.
+                Log.w(TAG, "startForeground with specialUse failed: ${e.message}")
+                startForeground(NOTIFICATION_ID, n)
+            }
         } else {
             startForeground(NOTIFICATION_ID, n)
         }

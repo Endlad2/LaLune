@@ -40,9 +40,14 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
   /// получает само ядро ToTS.
   void _syncMaxBridge(bool start) {
     if (Platform.isAndroid) {
+      var shouldRun = false;
+      if (start) {
+        final config = _activeConfig();
+        shouldRun = config == null || config.isTots || config.isMrtt;
+      }
       const channel = MethodChannel('com.lalune/native');
       channel
-          .invokeMethod<void>(start ? 'startMaxTurn' : 'stopMaxTurn')
+          .invokeMethod<void>(shouldRun ? 'startMaxTurn' : 'stopMaxTurn')
           .catchError((Object _) {});
       return;
     }
