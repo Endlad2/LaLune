@@ -621,14 +621,26 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                                 ],
                               ),
                               const SizedBox(height: 5),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 3,
-                                children: [
-                                  _ProviderWorkers(label: 'VK', count: vpn.workersVk),
-                                  _ProviderWorkers(label: 'VK Workspace', count: vpn.workersVkWorkspace),
-                                  _ProviderWorkers(label: 'MAX', count: vpn.workersMax),
-                                  _ProviderWorkers(label: 'Jazz', count: vpn.workersJazz),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 3,
+                                  children: [
+                                    _ProviderWorkers(
+                                        label: defaultTargetPlatform == TargetPlatform.iOS
+                                            ? 'Мессенджер Паши'
+                                            : 'VK',
+                                        count: vpn.workersVk),
+                                    _ProviderWorkers(
+                                        label: defaultTargetPlatform == TargetPlatform.iOS
+                                            ? 'Workspace Паши'
+                                            : 'VK Workspace',
+                                        count: vpn.workersVkWorkspace),
+                                    _ProviderWorkers(
+                                        label: defaultTargetPlatform == TargetPlatform.iOS
+                                            ? 'Мессенджер, который ловит даже на парковке'
+                                            : 'MAX',
+                                        count: vpn.workersMax),
+                                    _ProviderWorkers(label: 'Jazz', count: vpn.workersJazz),
                                   _ProviderWorkers(label: 'Ya Docs', count: vpn.workersYaDocs),
                                   _ProviderWorkers(label: 'Mail', count: vpn.workersMailDocs),
                                   _ProviderWorkers(label: 'Cups', count: vpn.workersCups),

@@ -151,6 +151,8 @@ targets:
       - sdk: NetworkExtension.framework
       - framework: Soar/LaluneSoar.xcframework
         embed: false
+      - framework: ToTS/LaLuneToTS.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(LALUNE_IOS_BUNDLE_ID).tunnel"
@@ -159,13 +161,15 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Entitlements/LaLuneTunnel.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
-        SWIFT_OBJC_BRIDGING_HEADER: ../../Backend/iOS/LaLuneCoreBridge.h
+        SWIFT_OBJC_BRIDGING_HEADER: Tunnel/Tunnel-Bridging-Header.h
         LIBRARY_SEARCH_PATHS:
           - "$(inherited)"
           - "$(PROJECT_DIR)/Core"
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-lcsqtt_ios_core"
+          - "-lcsqtt219_ios_core"
+          - "-ljorey"
           - "-lcsqttr_ios_core"
           - "-lrovs_ios_core"
 

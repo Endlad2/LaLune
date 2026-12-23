@@ -144,6 +144,10 @@ class _AddConfigDialogState extends State<_AddConfigDialog>
       if (_protocol != 'Soar') setState(() => _protocol = 'Soar');
       return;
     }
+    if (link.startsWith('tots://')) {
+      if (_protocol != 'ToTS') setState(() => _protocol = 'ToTS');
+      return;
+    }
     if (link.startsWith('jorey://')) {
       if (_protocol != 'Jorey') setState(() => _protocol = 'Jorey');
       return;

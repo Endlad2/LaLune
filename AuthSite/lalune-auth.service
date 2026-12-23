@@ -1,0 +1,26 @@
+[Unit]
+Description=LaLune Auth site (MAX/VK account binding)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=lalune-auth
+SupplementaryGroups=swg
+WorkingDirectory=/opt/lalune-auth
+ExecStart=/usr/bin/python3 /opt/lalune-auth/server.py
+Restart=always
+RestartSec=2s
+# The certificate is valid for seven days and is renewed in place; a daily
+# restart makes sure the listening socket uses the fresh certificate.
+RuntimeMaxSec=24h
+Environment=PYTHONDONTWRITEBYTECODE=1
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=256M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

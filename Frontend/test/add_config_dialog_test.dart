@@ -123,7 +123,11 @@ void main() {
     expect(result?.link, link);
   });
 
-  for (final platform in [TargetPlatform.android, TargetPlatform.linux]) {
+  for (final platform in [
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+    TargetPlatform.linux,
+  ]) {
     testWidgets('cold add + protocol dialogs on ${platform.name}', (
       tester,
     ) async {
@@ -157,6 +161,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('ToTS'), findsOneWidget);
+      expect(find.text('WDTToR'), findsNothing);
+      expect(find.text('MRTT'), findsNothing);
       expect(activeBlur(), hasLength(fast ? 0 : 2));
       await tester.pumpAndSettle();
       expect(activeBlur(), hasLength(fast ? 1 : 2));

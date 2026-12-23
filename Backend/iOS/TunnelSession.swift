@@ -85,7 +85,7 @@ final class TunnelSession {
             == providerBundleIdentifier
     }
 
-    static let plainDnsProtocols = ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR", "CSQTTR 2.5.2", "RoVS", "Soar"]
+    static let plainDnsProtocols = ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR", "CSQTTR 2.5.2", "RoVS", "Soar", "ToTS"]
 
     private static func plainDnsIPv4(_ input: String) -> String? {
         let octets = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -109,15 +109,18 @@ final class TunnelSession {
                 completion(.failure(Failure("VPN уже запущен или меняет состояние")))
                 return
             }
-            let profileKeys: Set<String> = ["protocol", "peer", "password", "hashes", "soarConfig"]
+            let profileKeys: Set<String> = ["protocol", "peer", "password", "hashes", "soarConfig", "totsLink", "joreyConfig"]
             let settingsKeys: Set<String> = [
-                "protocol", "peer", "password", "vkHashes", "authMode", "workers",
+                "protocol", "peer", "password", "vkHashes", "authMode", "workers", "deviceId",
                 "fingerprint", "clientIds", "obfs", "turnTransport", "turnHost", "turnPort",
                 "vkAuthMode", "captchaMode", "validateVkHashes", "rovsRuntimeToken",
                 "ipRoutingMode", "ipRoutingIps", "iosRoutingDomains", "directDomains",
             ]
             let transportProfile = config.filter { profileKeys.contains($0.key) }
-            var transportSettings = settings.filter { settingsKeys.contains($0.key) }
+            let isToTS = (config["protocol"] as? String)?.uppercased() == "TOTS"
+            var transportSettings = settings.filter {
+                settingsKeys.contains($0.key) || (isToTS && $0.key.hasPrefix("tots"))
+            }
             if let profiles = settings["dns_profiles"] as? [String: Any],
                let value = profiles[String(configId)] {
                 guard let dns = value as? [String: Any],

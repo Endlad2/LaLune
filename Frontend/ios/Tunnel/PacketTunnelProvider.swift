@@ -28,6 +28,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var runID: UUID?
     private var bridge: PacketPump?
     private var soarBridge: SoarPacketBridge?
+    private var totsBridge: TotsPacketBridge?
     private var pendingStart: ((Error?) -> Void)?
     private var isConnected = false
     private var startDeadline: DispatchWorkItem?
@@ -73,6 +74,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             let kind = (config["protocol"] as? String) ?? (settings["protocol"] as? String) ?? ""
+            if kind.caseInsensitiveCompare("ToTS") == .orderedSame {
+                self.startTots(config, settings, object, completionHandler)
+                return
+            }
+            if kind.caseInsensitiveCompare("Jorey") == .orderedSame {
+                self.startJorey(config, settings, object, completionHandler)
+                return
+            }
             if kind.caseInsensitiveCompare("Soar") == .orderedSame {
                 self.startSoar(config, settings, object, completionHandler)
                 return
@@ -142,6 +151,109 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         applyNetwork(id: id, ip: ip, resolvers: resolvers, routing: core.routing,
                      additionalRoutes: [], mtu: core.name == "RoVS" ? 1040 : 1280,
                      captureDomainRoutes: core.routing.coreClassifiesAllowlist)
+    }
+
+    private func startTots(_ profile: [String: Any], _ settings: [String: Any], _ request: [String: Any],
+                           _ completion: @escaping (Error?) -> Void) {
+        guard let link = profile["totsLink"] as? String else {
+            completion(Failure.configuration)
+            return
+        }
+        // Binding files live in the shared App Group so the app writes them and
+        // this extension reads them: Rawline profile parts (MAX token/device/group,
+        // VK token, WB Chat session) and the MAX TURN file written by the bridge.
+        if let container = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: "group.dev.lalune") {
+            let directory = container.appendingPathComponent("la-lune", isDirectory: true)
+            try? FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true
+            )
+            setenv("TOTS_MAX_BINDING", directory.appendingPathComponent("max-binding.json").path, 1)
+            setenv("TOTS_MAX_TURN_FILE", directory.appendingPathComponent("max-turn.json").path, 1)
+            setenv("TOTS_WB_CHAT_SESSION_FILE", directory.appendingPathComponent("session.wb-session").path, 1)
+        }
+        let initialRouting = Ipv4Routing.profile(settings: settings, requiredIPs: [], includeServices: false)
+        guard NativeCore.supports(initialRouting) else { completion(Failure.unsupported); return }
+        let resolvers: [String]
+        if let configured = settings["profileDnsIPv4"] {
+            guard let ip = configured as? String, Ipv4Routing.parseIPv4Literal(ip) != nil else {
+                completion(Failure.configuration)
+                return
+            }
+            resolvers = [ip]
+        } else {
+            resolvers = ["1.1.1.1", "8.8.8.8"]
+        }
+        let id = UUID()
+        do {
+            let bridge = try TotsPacketBridge(link: link, settings: settings, queue: queue, onReady: { [weak self] network in
+                guard let self, self.runID == id else { return }
+                let routing = Ipv4Routing.profile(settings: settings, requiredIPs: network.routes.map { "\($0)/32" },
+                                                  includeServices: false)
+                guard Set(resolvers).isDisjoint(with: network.routes), NativeCore.supports(routing) else {
+                    self.fail(Failure.configuration, id)
+                    return
+                }
+                self.tunnelIP = network.tunnelIP
+                self.applyNetwork(id: id, ip: network.tunnelIP, resolvers: resolvers, routing: routing,
+                                  additionalRoutes: [], mtu: Int(network.mtu))
+            }, onPacket: { [weak self] packet in
+                guard let self, self.runID == id, self.isConnected, Self.validIPv4([UInt8](packet)) else { return }
+                if self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: AF_INET)]) {
+                    self.rxBytes &+= UInt64(packet.count)
+                }
+            }, onFailure: { [weak self] in self?.fail(Failure.bridge, id) })
+            self.totsBridge = bridge
+            self.runID = id
+            self.configID = (request["configId"] as? NSNumber)?.int64Value ?? 0
+            self.protocolName = "ToTS"
+            self.rxBytes = 0
+            self.txBytes = 0
+            self.pendingStart = completion
+            let deadline = DispatchWorkItem { [weak self] in self?.fail(Failure.timeout, id) }
+            self.startDeadline = deadline
+            queue.asyncAfter(deadline: .now() + .seconds(45), execute: deadline)
+        } catch { completion(error) }
+    }
+
+    private func startJorey(_ profile: [String: Any], _ settings: [String: Any], _ request: [String: Any],
+                            _ completion: @escaping (Error?) -> Void) {
+        guard let config = profile["joreyConfig"] as? [String: Any] else {
+            completion(Failure.configuration)
+            return
+        }
+        let endpoints = ["wss", "https"].compactMap { key -> String? in
+            guard let endpoint = config[key] as? String,
+                  let host = URLComponents(string: "lalune://\(endpoint)")?.host,
+                  Ipv4Routing.parseIPv4Literal(host) != nil else { return nil }
+            return "\(host)/32"
+        }
+        let routing = Ipv4Routing.profile(settings: settings, requiredIPs: endpoints, includeServices: false)
+        guard NativeCore.supports(routing) else { completion(Failure.unsupported); return }
+        let id = UUID()
+        let ip = "10.66.67.12"
+        let mtu: UInt16 = 1280
+        do {
+            let bridge = try SoarPacketBridge(jorey: config, mtu: mtu, queue: queue, onPacket: { [weak self] packet in
+                guard let self, self.runID == id, self.isConnected, Self.validIPv4([UInt8](packet)) else { return }
+                if self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: AF_INET)]) {
+                    self.rxBytes &+= UInt64(packet.count)
+                }
+            }, onFailure: { [weak self] in self?.fail(Failure.bridge, id) })
+            self.soarBridge = bridge
+            self.runID = id
+            self.configID = (request["configId"] as? NSNumber)?.int64Value ?? 0
+            self.protocolName = "Jorey"
+            self.tunnelIP = ip
+            self.rxBytes = 0
+            self.txBytes = 0
+            self.pendingStart = completion
+            let deadline = DispatchWorkItem { [weak self] in self?.fail(Failure.timeout, id) }
+            self.startDeadline = deadline
+            queue.asyncAfter(deadline: .now() + .seconds(45), execute: deadline)
+            applyNetwork(id: id, ip: ip, resolvers: ["198.18.0.1"], routing: routing,
+                         additionalRoutes: ["198.18.0.0/15"], mtu: Int(mtu))
+        } catch { completion(error) }
     }
 
     private func startSoar(_ profile: [String: Any], _ settings: [String: Any], _ request: [String: Any],
@@ -289,13 +401,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func readPackets(_ id: UUID) {
         packetFlow.readPackets { [weak self] packets, protocols in
             self?.queue.async { [weak self] in
-                guard let self, self.runID == id, self.isConnected, self.bridge != nil || self.soarBridge != nil else { return }
+                guard let self, self.runID == id, self.isConnected, self.bridge != nil || self.soarBridge != nil || self.totsBridge != nil else { return }
                 for (data, family) in zip(packets, protocols) where family.int32Value == AF_INET {
                     let bytes = [UInt8](data)
                     guard self.isConnected, Self.validIPv4(bytes) else { continue }
                     self.txBytes &+= UInt64(bytes.count)
                     self.bridge?.send(bytes)
                     self.soarBridge?.send(data)
+                    self.totsBridge?.send(data)
                 }
                 if self.isConnected { self.readPackets(id) }
             }
@@ -314,6 +427,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         bridge = nil
         soarBridge?.stop()
         soarBridge = nil
+        totsBridge?.stop()
+        totsBridge = nil
         startDeadline?.cancel()
         startDeadline = nil
     }
@@ -418,12 +533,14 @@ private struct NativeCore {
     let turnPort: String
     let validate: Bool
     let runtimeToken: String
+    let deviceID: String
 
     init(config: [String: Any], settings: [String: Any]) throws {
         let requested = ((config["protocol"] as? String) ?? (settings["protocol"] as? String) ?? "CSQTT").uppercased()
         let kind: String
         if requested == "ROVS" { kind = "ROVS"; name = "RoVS" }
         else if requested.hasPrefix("CSQTTR") { kind = "CSQTTR"; name = "CSQTTR" }
+        else if requested == "CSQTT 2.1.9" { kind = "CSQTT219"; name = "CSQTT 2.1.9" }
         else if requested.hasPrefix("CSQTT") { kind = "CSQTT"; name = "CSQTT" }
         else { throw PacketTunnelProvider.Failure.unsupported }
         let auth = settings["authMode"] as? String ?? "manual"
@@ -433,6 +550,7 @@ private struct NativeCore {
         password = config["password"] as? String ?? settings["password"] as? String ?? ""
         let profileHashes = (config["hashes"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         hashes = workspace || auto ? "" : (profileHashes.isEmpty ? (settings["vkHashes"] as? String ?? "") : profileHashes)
+        deviceID = settings["deviceId"] as? String ?? ""
         runtimeToken = auto ? (settings["rovsRuntimeToken"] as? String ?? "") : ""
         guard !peer.isEmpty, !password.isEmpty,
               workspace || auto || !hashes.isEmpty, !auto || !runtimeToken.isEmpty else {
@@ -449,7 +567,7 @@ private struct NativeCore {
         turnHost = kind == "ROVS" ? settings["turnHost"] as? String ?? "" : ""
         turnPort = kind == "ROVS" ? settings["turnPort"] as? String ?? "" : ""
         validate = kind != "ROVS" && (settings["validateVkHashes"] as? Bool ?? false)
-        let values = [peer, password, hashes, runtimeToken, vkAuthMode, captchaMode, fingerprint, clientIDs,
+        let values = [peer, password, hashes, deviceID, runtimeToken, vkAuthMode, captchaMode, fingerprint, clientIDs,
                       obfs, turnTransport, turnHost, turnPort]
         guard values.allSatisfy({ !$0.utf8.contains(0) }) else { throw PacketTunnelProvider.Failure.configuration }
 
@@ -463,7 +581,7 @@ private struct NativeCore {
         let host = URLComponents(string: "lalune://\(peer)")?.host ?? peer
         let required = Ipv4Routing.parseIPv4Literal(host).map { ["\(PacketCodec.ipv4String($0))/32"] } ?? []
         routing = Ipv4Routing.profile(settings: settings, requiredIPs: required, includeServices: false)
-        guard Self.supports(routing, classifiesDomains: true) else {
+        guard Self.supports(routing, classifiesDomains: kind != "CSQTT219") else {
             throw PacketTunnelProvider.Failure.unsupported
         }
     }
@@ -480,6 +598,7 @@ private struct NativeCore {
         switch name {
         case "RoVS": rovs_set_log_callback(callback)
         case "CSQTTR": csqttr_set_log_callback(callback)
+        case "CSQTT 2.1.9": csqtt219_set_log_callback(callback)
         default: csqtt_set_log_callback(callback)
         }
     }
@@ -490,6 +609,7 @@ private struct NativeCore {
         switch name {
         case "RoVS": _ = rovs_stop()
         case "CSQTTR": _ = csqttr_stop()
+        case "CSQTT 2.1.9": _ = csqtt219_stop()
         default: _ = csqtt_stop()
         }
     }
@@ -514,6 +634,11 @@ private struct NativeCore {
                 cstr(obfs), cstr(turnTransport), cstr("auto"), 0, cstr(""), cstr(""), cstr(""), cstr(""),
                 validate, cstr(""), domainRouting, false, false, routing.coreClassifiesAllowlist,
                 cstr(domainList), ipRouting, ipRouting, cstr(ipList), false)
+        case "CSQTT 2.1.9":
+            return csqtt219_run(cstr(peer), cstr(hashes), cstr(password), cstr(listen), workers,
+                cstr(deviceID), cstr(vkHashMode), cstr(vkAuthMode), cstr(captchaMode), cstr(fingerprint),
+                cstr(clientIDs), cstr(obfs), cstr(turnTransport), 0, cstr(""), cstr(""), cstr(""),
+                false, validate, cstr(""))
         default:
             return csqtt_run(cstr(peer), cstr(hashes), cstr(password), cstr(listen), workers,
                 cstr(vkHashMode), cstr(vkAuthMode), cstr(captchaMode), cstr(fingerprint), cstr(clientIDs),

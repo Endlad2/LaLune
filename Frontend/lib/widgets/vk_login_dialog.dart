@@ -8,7 +8,9 @@ import '../state/vk_notifier.dart';
 import 'glass_dialog.dart';
 import 'point_dialog.dart';
 
-/// Окно входа в ВК.
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+
+/// Окно входа в аккаунт.
 ///
 /// Открывается сразу после нажатия «Войти» и показывает, что происходит:
 /// проверку браузера, скачивание (~120 МиБ на новой машине), ожидание входа и
@@ -95,7 +97,11 @@ class _VkLoginDialogState extends ConsumerState<_VkLoginDialog> {
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    failed ? 'Вход в ВК не выполнен' : 'Вход в ВК',
+                    failed
+                        ? 'Вход в аккаунт не выполнен'
+                        : defaultTargetPlatform == TargetPlatform.iOS
+                            ? 'Вход в Мессенджер Паши'
+                            : 'Вход в ВК',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 16,
@@ -172,7 +178,10 @@ class _VkLoginDialogState extends ConsumerState<_VkLoginDialog> {
   /// «нет графической сессии» — без догадок со стороны интерфейса.
   String _statusText(VkTokenState vk) {
     if (vk.message.trim().isNotEmpty) return vk.message;
-    if (vk.fetching) return 'Готовлю вход в ВК…';
+    if (vk.fetching)
+      return defaultTargetPlatform == TargetPlatform.iOS
+          ? 'Готовлю вход в Мессенджер Паши…'
+          : 'Готовлю вход в ВК…';
     return 'Ожидаю запуска подготовки входа…';
   }
 }

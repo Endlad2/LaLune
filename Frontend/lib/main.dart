@@ -23,6 +23,8 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,6 +41,7 @@ import 'pages/settings_page.dart';
 import 'state/configs_notifier.dart';
 import 'state/providers.dart';
 import 'state/update_provider.dart';
+import 'state/vk_notifier.dart';
 import 'state/vpn_notifier.dart';
 import 'seasonal_effects.dart';
 import 'theme/effect_budget.dart';
@@ -46,6 +49,8 @@ import 'theme/app_theme.dart';
 import 'theme/assets.dart';
 import 'theme/seasonal_theme.dart';
 import 'utils/config_input.dart';
+import 'widgets/binding_import_export.dart';
+import 'widgets/qr_scanner_dialog.dart';
 import 'widgets/toast.dart';
 import 'widgets/tab_pager.dart';
 import 'widgets/max_binding_actions.dart';
@@ -53,6 +58,7 @@ import 'widgets/router_banner.dart';
 import 'widgets/update_dialog.dart';
 
 const _configLinkChannel = MethodChannel('com.lalune/config-links');
+const _bindingEventsChannel = MethodChannel('com.lalune/binding-events');
 final _startupConfigLinks = <String>[];
 
 Future<void> main(List<String> arguments) async {
@@ -205,6 +211,14 @@ class _RootShellState extends ConsumerState<RootShell> {
       final value = call.arguments;
       if (call.method == 'open' && value is String) _queueLink(value);
     });
+    _bindingEventsChannel.setMethodCallHandler((call) async {
+      if (call.method == 'event' && call.arguments is Map) {
+        unawaited(
+          _handleBindingEvent(Map<String, dynamic>.from(call.arguments as Map)),
+        );
+      }
+    });
+    unawaited(_announceBindingEventsReady());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(backendWatchdogProvider);
@@ -215,6 +229,38 @@ class _RootShellState extends ConsumerState<RootShell> {
       unawaited(_readInitialLink());
       _checkForUpdateOnStartup();
     });
+  }
+
+  Future<void> _announceBindingEventsReady() async {
+    try {
+      await _bindingEventsChannel.invokeMethod<void>('ready');
+    } on MissingPluginException {
+      // Other platforms only import bindings through the settings UI.
+    } on PlatformException {
+      // The native side will queue events and retry on the next app start.
+    }
+  }
+
+  Future<void> _handleBindingEvent(Map<String, dynamic> event) async {
+    final type = event['type'];
+    if (type == 'error') {
+      final message =
+          (event['message'] ??
+                  event['error'] ??
+                  'Не удалось импортировать привязки')
+              .toString();
+      if (mounted) Toast.show(context, message, isError: true);
+      return;
+    }
+    if (type != 'import') return;
+    ref.read(vkProvider.notifier).refresh();
+    await maxBinding.reload();
+    if (!mounted) return;
+    Toast.show(
+      context,
+      bindingSuccessMessage(event['bound']),
+      isError: event['ok'] != true,
+    );
   }
 
   Future<void> _readInitialLink() async {
@@ -302,6 +348,7 @@ class _RootShellState extends ConsumerState<RootShell> {
   @override
   void dispose() {
     _configLinkChannel.setMethodCallHandler(null);
+    _bindingEventsChannel.setMethodCallHandler(null);
     _home.dispose();
     _linkHttpClient.close();
     super.dispose();
@@ -348,16 +395,14 @@ class _RootShellState extends ConsumerState<RootShell> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: palette.background,
-                image:
-                    wallpaper == null
-                        ? null
-                        : DecorationImage(
-                          image: wallpaper,
-                          fit: BoxFit.cover,
-                          onError:
-                              (error, _) =>
-                                  debugPrint('Theme background: $error'),
-                        ),
+                image: wallpaper == null
+                    ? null
+                    : DecorationImage(
+                        image: wallpaper,
+                        fit: BoxFit.cover,
+                        onError: (error, _) =>
+                            debugPrint('Theme background: $error'),
+                      ),
               ),
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -379,8 +424,11 @@ class _RootShellState extends ConsumerState<RootShell> {
             valueListenable: _home,
             builder: (_, home, child) {
               // The interactive layer already supplies falling snow here.
-              if (compactEffects && home && season == LaLuneSeason.christmas &&
-                  seasonal!.drifts) return const SizedBox.expand();
+              if (compactEffects &&
+                  home &&
+                  season == LaLuneSeason.christmas &&
+                  seasonal!.drifts)
+                return const SizedBox.expand();
               return child!;
             },
             child: SeasonalEffects(season: season.archiveName),
@@ -402,6 +450,11 @@ class _RootShellState extends ConsumerState<RootShell> {
                         const InfoPage(),
                         const LogsPage(),
                       ],
+                      onQrTap:
+                          supportsQrScanner &&
+                              defaultTargetPlatform == TargetPlatform.android
+                          ? _onQrTap
+                          : null,
                     ),
                   ),
                 ],
@@ -411,6 +464,22 @@ class _RootShellState extends ConsumerState<RootShell> {
         ],
       ),
     );
+  }
+
+  Future<void> _onQrTap() async {
+    final value = await showQrScannerDialog(
+      context,
+      description: 'Отсканируйте QR-код с привязками или ссылкой lalune://.',
+    );
+    if (!mounted || value == null || value.isEmpty) return;
+    final binding = decodeBindingQr(value);
+    if (binding != null) {
+      await applyBindingFile(binding, ref, context);
+    } else if (value.toLowerCase().startsWith('lalune://')) {
+      _queueLink(value);
+    } else {
+      Toast.show(context, 'Неизвестный формат QR-кода', isError: true);
+    }
   }
 }
 

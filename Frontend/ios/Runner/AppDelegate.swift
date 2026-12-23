@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Классический AppDelegate для Flutter 3.29.
+// AppDelegate для Flutter 3.47 и UIScene lifecycle (iOS 27 требует UIWindowScene).
 //
-// НЕ использует FlutterImplicitEngineDelegate / FlutterImplicitEngineBridge —
-// эти типы доступны только при сборке через `flutter build ios` (или
-// Runner.xcodeproj от flutter create), но НЕ экспортируются в
-// Flutter.framework, который создаётся `flutter build ios-framework`.
+// Flutter-плагины и каналы регистрируются через FlutterImplicitEngineDelegate:
+// `GeneratedPluginRegistrant` вызывается из `didInitializeImplicitFlutterEngine`,
+// а не из `didFinishLaunchingWithOptions`. Модальные окна (ВБ Чат,
+// привязка MAX, LaLune Auth) открываются на текущем FlutterViewController.
 //
 // Приложение поднимает Backend (HTTP API) на 127.0.0.1:1062.
 
@@ -15,10 +15,9 @@ import UserNotifications
 import WebKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate, FlutterImplicitEngineDelegate {
 
     private var backend: Backend?
-    private weak var channelsController: FlutterViewController?
     private var sessionExport: (directory: URL, result: FlutterResult)?
 
     private var soarChannel: FlutterMethodChannel?
@@ -28,9 +27,21 @@ import WebKit
     private var configLinkChannel: FlutterMethodChannel?
     private var pendingConfigLink: String?
     private var configLinkReady = false
+    private var bindingEventChannel: FlutterMethodChannel?
+    private var pendingBindingEvents: [[String: Any]] = []
+    private var bindingEventsReady = false
+    private var channelsInstalled = false
+    /// Window owned by SceneDelegate. Kept separate from FlutterAppDelegate.window
+    /// so the scene lifecycle never tries to move a window owned by the app delegate.
+    private weak var hostWindow: UIWindow?
 
     func offerConfigLink(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "lalune", url.absoluteString.count <= 65536 else { return false }
+        // `lalune://bindings?...` comes from the Safari script and carries an
+        // account profile, a VK authorize URL, or an extraction error.
+        if url.host?.lowercased() == "bindings" {
+            return handleBindingLink(url)
+        }
         let value = url.absoluteString
         let payload = value.dropFirst("lalune://".count)
         // Leave named app callbacks, e.g. OAuth URLs with a path/query, to existing handlers.
@@ -43,21 +54,95 @@ import WebKit
         return true
     }
 
+    private func handleBindingLink(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return false
+        }
+        let items = components.queryItems ?? []
+        func value(_ name: String) -> String? {
+            items.first(where: { $0.name == name })?.value
+        }
+        if let authorize = value("authorize"),
+           let target = URL(string: authorize),
+           target.scheme?.lowercased() == "https" {
+            DispatchQueue.main.async { UIApplication.shared.open(target) }
+            return true
+        }
+        if let error = value("error") {
+            emitBindingEvent(["type": "error", "message": error])
+            return true
+        }
+        if let data = value("data") {
+            guard let backend else {
+                emitBindingEvent([
+                    "type": "error",
+                    "message": "Сервис привязок ещё не запущен",
+                ])
+                return true
+            }
+            var result = backend.importBindingsProfile(data)
+            let ok = (result["ok"] as? Bool) == true
+            result["type"] = ok ? "import" : "error"
+            emitBindingEvent(result)
+            return true
+        }
+        emitBindingEvent(["type": "error", "message": "Некорректная ссылка привязок"])
+        return true
+    }
+
+    private func emitBindingEvent(_ event: [String: Any]) {
+        if bindingEventsReady {
+            bindingEventChannel?.invokeMethod("event", arguments: event)
+        } else if pendingBindingEvents.count < 32 {
+            pendingBindingEvents.append(event)
+        }
+    }
+
     override func application(_ app: UIApplication, open url: URL,
                               options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
         if offerConfigLink(url) { return true }
         return super.application(app, open: url, options: options)
     }
 
-    /// Installs channels on the actual Flutter controller, once per engine view.
+    /// Registers the generated plugins on the actual implicit Flutter engine.
+    /// With the UIScene lifecycle this is the only safe plugin registration
+    /// point; registering from didFinishLaunching would happen before the
+    /// scene's Flutter engine exists.
+    func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+        GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+        installChannels(messenger: engineBridge.applicationRegistrar.messenger())
+    }
+
     func attach(window: UIWindow) {
-        self.window = window
+        hostWindow = window
         backend?.attach(window: window)
-        guard let controller = window.rootViewController as? FlutterViewController,
-              channelsController !== controller else { return }
-        channelsController = controller
+        if !channelsInstalled,
+           let controller = window.rootViewController as? FlutterViewController {
+            installChannels(messenger: controller.binaryMessenger)
+        }
+    }
+
+    /// The Flutter view controller that hosts the UI, if the scene is up.
+    var flutterController: FlutterViewController? {
+        if let controller = hostWindow?.rootViewController as? FlutterViewController {
+            return controller
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                if let controller = window.rootViewController as? FlutterViewController {
+                    return controller
+                }
+            }
+        }
+        return nil
+    }
+
+    private func installChannels(messenger: FlutterBinaryMessenger) {
+        guard !channelsInstalled else { return }
+        channelsInstalled = true
         soarChannel?.setMethodCallHandler(nil)
-        let soar = FlutterMethodChannel(name: "lalune/soar", binaryMessenger: controller.binaryMessenger)
+        let soar = FlutterMethodChannel(name: "lalune/soar", binaryMessenger: messenger)
         soarChannel = soar
         soar.setMethodCallHandler { [weak self] call, result in
             guard let self else {
@@ -105,7 +190,7 @@ import WebKit
             }
         }
         let links = FlutterMethodChannel(
-            name: "com.lalune/config-links", binaryMessenger: controller.binaryMessenger
+            name: "com.lalune/config-links", binaryMessenger: messenger
         )
         configLinkChannel = links
         configLinkReady = false
@@ -118,12 +203,35 @@ import WebKit
             self.pendingConfigLink = nil
             self.configLinkReady = true
         }
-        let channel = FlutterMethodChannel(
-            name: "com.lalune/wb-chat-session", binaryMessenger: controller.binaryMessenger
+        let bindingEvents = FlutterMethodChannel(
+            name: "com.lalune/binding-events", binaryMessenger: messenger
         )
-        channel.setMethodCallHandler { [weak self, weak controller] call, result in
+        bindingEventChannel = bindingEvents
+        bindingEventsReady = false
+        bindingEvents.setMethodCallHandler { [weak self] call, result in
+            guard call.method == "ready" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            guard let self else {
+                result(nil)
+                return
+            }
+            self.bindingEventsReady = true
+            let pending = self.pendingBindingEvents
+            self.pendingBindingEvents.removeAll()
+            for event in pending {
+                self.bindingEventChannel?.invokeMethod("event", arguments: event)
+            }
+            result(nil)
+        }
+        let channel = FlutterMethodChannel(
+            name: "com.lalune/wb-chat-session", binaryMessenger: messenger
+        )
+        channel.setMethodCallHandler { [weak self] call, result in
             if call.method == "login" {
-                guard let controller, controller.presentedViewController == nil,
+                guard let self, let controller = self.flutterController,
+                      controller.presentedViewController == nil,
                       let script = call.arguments as? String, !script.isEmpty
                 else {
                     result(FlutterError(code: "wb_chat_unavailable", message: nil, details: nil))
@@ -139,21 +247,23 @@ import WebKit
                 result(FlutterMethodNotImplemented)
                 return
             }
-            guard let self, let controller, let bytes = call.arguments as? FlutterStandardTypedData else {
+            guard let self, let controller = self.flutterController,
+                  let bytes = call.arguments as? FlutterStandardTypedData else {
                 result(FlutterError(code: "invalid_session", message: nil, details: nil))
                 return
             }
             self.exportWbSession(bytes.data, from: controller, result: result)
         }
         let maxChannel = FlutterMethodChannel(
-            name: "com.lalune/max-binding", binaryMessenger: controller.binaryMessenger
+            name: "com.lalune/max-binding", binaryMessenger: messenger
         )
-        maxChannel.setMethodCallHandler { [weak controller] call, result in
+        maxChannel.setMethodCallHandler { [weak self] call, result in
             guard call.method == "open" else {
                 result(FlutterMethodNotImplemented)
                 return
             }
-            guard let controller, controller.presentedViewController == nil else {
+            guard let self, let controller = self.flutterController,
+                  controller.presentedViewController == nil else {
                 result(FlutterError(code: "max_binding_busy", message: nil, details: nil))
                 return
             }
@@ -161,6 +271,55 @@ import WebKit
             navigation.modalPresentationStyle = .fullScreen
             controller.present(navigation, animated: true)
         }
+        let bindings = FlutterMethodChannel(
+            name: "com.lalune/bindings", binaryMessenger: messenger
+        )
+        bindings.setMethodCallHandler { [weak self] call, result in
+            guard call.method == "directory" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            result(self?.bindingDirectory())
+        }
+        let auth = FlutterMethodChannel(
+            name: "com.lalune/lalune-auth", binaryMessenger: messenger
+        )
+        auth.setMethodCallHandler { [weak self] call, result in
+            guard call.method == "open" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            guard let self,
+                  let raw = call.arguments as? String,
+                  let url = URL(string: raw),
+                  url.scheme?.lowercased() == "https",
+                  url.host == "13.143.161.84",
+                  url.port == 8446,
+                  let controller = self.flutterController,
+                  controller.presentedViewController == nil else {
+                result(FlutterError(code: "lalune_auth_busy", message: nil, details: nil))
+                return
+            }
+            let navigation = UINavigationController(
+                rootViewController: LaLuneAuthController(url: url, result: result)
+            )
+            navigation.modalPresentationStyle = .fullScreen
+            controller.present(navigation, animated: true)
+        }
+    }
+
+    /// Shared App Group directory of the app and the tunnel extension.
+    func bindingDirectory() -> String {
+        let directory: URL
+        if let container = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: "group.dev.lalune") {
+            directory = container.appendingPathComponent("la-lune", isDirectory: true)
+        } else {
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            directory = docs.appendingPathComponent("la-lune", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.path
     }
 
     private func exportWbSession(_ data: Data, from controller: UIViewController, result: @escaping FlutterResult) {
@@ -204,30 +363,36 @@ import WebKit
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        GeneratedPluginRegistrant.register(with: self)
         let backend = Backend.shared
         self.backend = backend
         backend.run()
         requestNotificationPermission()
         if let url = launchOptions?[.url] as? URL { _ = offerConfigLink(url) }
-        // Main.storyboard provides the window; SceneDelegate is not used by
-        // this build. Install before Dart starts requesting native channels.
-        if let window { attach(window: window) }
         let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
-        if let window { attach(window: window) }
         return launched
     }
 
     override func applicationDidBecomeActive(_ application: UIApplication) {
-        if let window { attach(window: window) }
-        backend?.recoverHttpListener()
-        backend?.setForeground(true)
+        appBecameActive()
         super.applicationDidBecomeActive(application)
     }
 
     override func applicationDidEnterBackground(_ application: UIApplication) {
-        backend?.setForeground(false)
+        appEnteredBackground()
         super.applicationDidEnterBackground(application)
+    }
+
+    /// Foreground transition from UISceneDelegate. Only the control-plane
+    /// listener is recovered; a working VPN tunnel is never restarted just
+    /// because the UI changed state.
+    func appBecameActive() {
+        if let hostWindow { attach(window: hostWindow) }
+        backend?.recoverHttpListener()
+        backend?.setForeground(true)
+    }
+
+    func appEnteredBackground() {
+        backend?.setForeground(false)
     }
 
     private func requestNotificationPermission() {
@@ -471,5 +636,166 @@ private final class MaxBindingController: UIViewController, WKNavigationDelegate
         self.result = nil
         urlObserver?.invalidate()
         dismiss(animated: true) { result(value) }
+    }
+}
+
+/// LaLune Auth: a WKWebView on our own site while the public Soar profile is
+/// temporarily connected. The site posts the Rawline account profile through
+/// `window.webkit.messageHandlers.laluneAuth`; the controller closes itself
+/// and returns that JSON to Dart, which imports it through the local backend.
+final class LaLuneAuthController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+    private let url: URL
+    private var result: FlutterResult?
+    private var webView: WKWebView?
+    private var finished = false
+
+    init(url: URL, result: @escaping FlutterResult) {
+        self.url = url
+        self.result = result
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "LaLune Auth"
+        view.backgroundColor = .systemBackground
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .close, target: self, action: #selector(cancel)
+        )
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(self, name: "laluneAuth")
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(web)
+        NSLayoutConstraint.activate([
+            web.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            web.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+        ])
+        webView = web
+        web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60))
+    }
+
+    @objc private func cancel() { finish(nil) }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if navigationAction.targetFrame == nil,
+           let url = navigationAction.request.url,
+           url.scheme?.lowercased() == "https" {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard message.name == "laluneAuth" else { return }
+        if let text = message.body as? String {
+            if text == "cancel" { finish(nil) } else { finish(text) }
+            return
+        }
+        if let object = message.body as? [String: Any],
+           JSONSerialization.isValidJSONObject(object),
+           let data = try? JSONSerialization.data(withJSONObject: object),
+           let text = String(data: data, encoding: .utf8) {
+            finish(text)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let target = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        if target.scheme?.lowercased() == "lalune" {
+            var value: String?
+            if let components = URLComponents(url: target, resolvingAgainstBaseURL: false) {
+                value = components.queryItems?
+                    .first(where: { $0.name == "profile" || $0.name == "data" })?.value
+            }
+            finish(value)
+            decisionHandler(.cancel)
+            return
+        }
+        // The VK password grant may be unavailable from a server address.
+        // The fallback opens VK's own OAuth page; when it redirects to
+        // blank.html with `#access_token=...`, turn that token into the same
+        // Rawline profile and close the WebView.
+        if let profile = vkProfile(from: target) {
+            finish(profile)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let url = webView.url, let profile = vkProfile(from: url) else { return }
+        finish(profile)
+    }
+
+    private func vkProfile(from target: URL) -> String? {
+        guard target.scheme?.lowercased() == "https",
+              let host = target.host?.lowercased(),
+              host == "oauth.vk.com" || host == "oauth.vk.ru"
+                  || host == "vk.com" || host == "vk.ru",
+              target.path == "/blank.html",
+              let fragment = target.fragment, !fragment.isEmpty else { return nil }
+        var params: [String: String] = [:]
+        for pair in fragment.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            guard let key = parts.first else { continue }
+            let value = parts.count > 1
+                ? String(parts[1]).removingPercentEncoding ?? String(parts[1])
+                : ""
+            params[String(key)] = value
+        }
+        guard let token = params["access_token"],
+              (16...4096).contains(token.count),
+              !token.contains(where: { $0.isWhitespace }) else { return nil }
+        var entry: [String: Any] = ["token": token]
+        if let user = params["user_id"], !user.isEmpty {
+            entry["user"] = user
+        }
+        if let life = Int(params["expires_in"] ?? ""), life > 0 {
+            entry["expires"] = Int(Date().timeIntervalSince1970) + life
+        }
+        let profile: [String: Any] = [
+            "rawline_accounts": 1,
+            "vk": [entry],
+        ]
+        guard JSONSerialization.isValidJSONObject(profile),
+              let data = try? JSONSerialization.data(withJSONObject: profile),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return text
+    }
+
+    private func finish(_ value: String?) {
+        guard !finished else { return }
+        finished = true
+        webView?.configuration.userContentController
+            .removeScriptMessageHandler(forName: "laluneAuth")
+        webView?.stopLoading()
+        let callback = result
+        result = nil
+        dismiss(animated: true) { callback?(value) }
     }
 }

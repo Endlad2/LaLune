@@ -6,6 +6,8 @@
 // события (подключение, ошибки VK, отклонение потоков и т. п.) пишутся
 // одной фразой. Сырые строки остаются доступны в режиме «Подробно».
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+
 enum DigestLevel { ok, info, warn, error }
 
 class DigestEntry {
@@ -217,7 +219,19 @@ String cleanLogLine(String line) => line.replaceAll(_terminalEscape, '').trim();
 RegExpMatch? totsTracingPrefix(String line) =>
     _totsTracing.firstMatch(line.replaceFirst(RegExp(r'^\[CORE\]\s*'), ''));
 
-const _totsProviderNames = {
+Map<String, String> get _totsProviderNames =>
+    defaultTargetPlatform == TargetPlatform.iOS
+        ? _iosTotsProviderNames
+        : _standardTotsProviderNames;
+
+final _iosTotsProviderNames = {
+  ..._standardTotsProviderNames,
+  'vk': 'Мессенджер Паши',
+  'vk_workspace': 'Workspace Паши',
+  'max': 'Мессенджер, который ловит даже на парковке',
+};
+
+const _standardTotsProviderNames = {
   'vk': 'VK',
   'vk_workspace': 'VK Workspace',
   'max': 'MAX',
@@ -367,8 +381,7 @@ List<DigestEntry> digestLogs(
       if (_workerNoise.hasMatch(text)) continue;
       if (_workerReady.hasMatch(text)) {
         final provider = _workerProvider.firstMatch(text)?.group(1);
-        final name =
-            _totsProviderNames[provider?.replaceAll('-', '_')] ?? provider;
+        final name = _totsProviderNames[provider?.replaceAll('-', '_')] ?? provider;
         final label = name == null ? '' : ' · $name';
         emit(
           'tots:$connection:ready:$provider',
@@ -379,8 +392,7 @@ List<DigestEntry> digestLogs(
       }
       if (_workerFailed.hasMatch(text)) {
         final provider = _workerProvider.firstMatch(text)?.group(1);
-        final name =
-            _totsProviderNames[provider?.replaceAll('-', '_')] ??
+        final name = _totsProviderNames[provider?.replaceAll('-', '_')] ??
             provider?.toUpperCase();
         final scope = name == null ? 'ToTS' : 'ToTS · $name';
         final code = _turnCode.firstMatch(text)?.group(1);

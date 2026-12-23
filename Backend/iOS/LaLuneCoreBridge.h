@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// C API ядра CSQTT/CSQTTR для iOS.
-//
-// Ядро линкуется статически в основное приложение (libcsqtt_ios_core.a и
-// libcsqttr_ios_core.a) и запускается в процессе приложения: без
-// NetworkExtension и без системного TUN. Обмен пакетами идёт по UDP на
-// 127.0.0.1:52230, дальше их разбирает userspace-стек LaLune.
+// C ABI for the native iOS tunnel cores.
 
 #ifndef LALUNE_CORE_BRIDGE_H
 #define LALUNE_CORE_BRIDGE_H
@@ -44,6 +39,19 @@ int csqtt_run(
 );
 int csqtt_stop(void);
 int csqtt_status(void);
+
+void csqtt219_set_log_callback(csqtt_log_callback callback);
+int csqtt219_stop(void);
+int csqtt219_run(
+    const char* peer, const char* hashes, const char* password, const char* listen,
+    int workers, const char* device_id, const char* vk_hash_mode, const char* vk_auth_mode,
+    const char* captcha, const char* fingerprint, const char* client_ids, const char* obfs,
+    const char* turn_transport, uint64_t generation, const char* salt, const char* turn,
+    const char* port, bool allow_hash_redistribution, bool validate_vk_hashes, const char* tun_uds
+);
+
+void* jorey_client_start(const char* config_json);
+void jorey_client_stop(void* client);
 
 void csqttr_set_log_callback(csqtt_log_callback callback);
 const char* csqttr_get_logs(void);

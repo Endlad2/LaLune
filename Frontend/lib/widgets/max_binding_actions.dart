@@ -3,6 +3,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -35,7 +37,18 @@ class MaxBinding extends ChangeNotifier {
     if (Platform.isAndroid) {
       directory = '${(await getApplicationSupportDirectory()).path}/la-lune';
     } else if (Platform.isIOS) {
-      directory = '${(await getApplicationSupportDirectory()).path}/la-lune';
+      String? shared;
+      try {
+        shared = await const MethodChannel(
+          'com.lalune/bindings',
+        ).invokeMethod<String>('directory');
+      } catch (_) {
+        shared = null;
+      }
+      directory =
+          (shared != null && shared.isNotEmpty)
+              ? shared
+              : '${(await getApplicationSupportDirectory()).path}/la-lune';
     } else {
       final home =
           Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
@@ -54,6 +67,15 @@ class MaxBinding extends ChangeNotifier {
       if (await file.exists()) {
         final data = jsonDecode(await file.readAsString());
         if (data is Map) {
+          // iOS fetches TURN from the MAX session (web or native), which
+          // needs the token and device id. A legacy group-only file is not
+          // a usable binding.
+          if (defaultTargetPlatform == TargetPlatform.iOS &&
+              ((data['token'] ?? '').toString().isEmpty ||
+                  (data['device_id'] ?? '').toString().isEmpty)) {
+            notifyListeners();
+            return;
+          }
           final url = (data['group_url'] ?? '').toString();
           final id = (data['group_id'] ?? '').toString();
           final candidate = url.isNotEmpty ? url : 'https://web.max.ru/$id';
@@ -67,16 +89,25 @@ class MaxBinding extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Re-reads the binding file after an import or a backend-side change.
+  Future<void> reload() async {
+    _loaded = false;
+    groupUrl = null;
+    await load();
+  }
+
   /// Ask the core (desktop) or the WebView (phones) for one binding.
   Future<Map<String, dynamic>?> _pick() async {
     if (Platform.isAndroid) {
-      final result = await const MethodChannel('com.lalune/native')
-          .invokeMethod<String>('openMaxBinding');
+      final result = await const MethodChannel(
+        'com.lalune/native',
+      ).invokeMethod<String>('openMaxBinding');
       return _parse(result);
     }
     if (Platform.isIOS) {
-      final result = await const MethodChannel('com.lalune/max-binding')
-          .invokeMethod<String>('open');
+      final result = await const MethodChannel(
+        'com.lalune/max-binding',
+      ).invokeMethod<String>('open');
       return _parse(result);
     }
     final home = Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
@@ -158,45 +189,78 @@ class MaxBinding extends ChangeNotifier {
         if (picked == null || !context.mounted) return;
         final accepted = await showPointDialog<bool>(
           context: context,
-          builder: (context) => GlassAlertDialog(
-            title: const Text('Оставить эту привязку?'),
-            content: Text(picked['group_url'].toString()),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Нет'),
+          builder:
+              (context) => GlassAlertDialog(
+                title: const Text('Оставить эту привязку?'),
+                content: Text(picked['group_url'].toString()),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Нет'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Да'),
+                  ),
+                ],
               ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Да'),
-              ),
-            ],
-          ),
         );
         if (accepted == null) return;
         if (!accepted) continue;
-        final file = await bindingFile();
-        await file.writeAsString(jsonEncode(picked), flush: true);
-        if (Platform.isLinux || Platform.isMacOS) {
-          await Process.run('chmod', ['600', file.path]);
-        }
-        groupUrl = picked['group_url'] as String;
+        await _save(picked);
         return;
       }
     } on _BindingError catch (error) {
       if (context.mounted) Toast.show(context, error.message, isError: true);
     } on FormatException {
       if (context.mounted) {
-        Toast.show(context, 'MAX вернул неверный адрес группы', isError: true);
+        Toast.show(
+          context,
+          defaultTargetPlatform == TargetPlatform.iOS
+              ? 'Мессенджер, который ловит даже на парковке, вернул неверный адрес группы'
+              : 'MAX вернул неверный адрес группы',
+          isError: true,
+        );
       }
     } catch (_) {
       if (context.mounted) {
-        Toast.show(context, 'Не удалось сохранить привязку MAX', isError: true);
+        Toast.show(
+          context,
+          defaultTargetPlatform == TargetPlatform.iOS
+              ? 'Не удалось сохранить привязку Мессенджера, который ловит даже на парковке'
+              : 'Не удалось сохранить привязку MAX',
+          isError: true,
+        );
       }
     } finally {
       busy = false;
       notifyListeners();
     }
+  }
+
+  static bool isGroupId(String value) =>
+      _groupUrl.stringMatch('https://web.max.ru/$value') ==
+      'https://web.max.ru/$value';
+
+  Future<void> importGroup(String id) async {
+    if (busy) throw StateError('MAX binding is busy');
+    if (!isGroupId(id)) throw const FormatException('MAX group');
+    busy = true;
+    try {
+      await _save({'group_url': 'https://web.max.ru/$id', 'group_id': id});
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _save(Map<String, dynamic> binding) async {
+    final file = await bindingFile();
+    await file.writeAsString(jsonEncode(binding), flush: true);
+    if (Platform.isLinux || Platform.isMacOS) {
+      await Process.run('chmod', ['600', file.path]);
+    }
+    groupUrl = binding['group_url'] as String;
   }
 
   Future<void> unbind() async {
@@ -264,27 +328,29 @@ class _MaxBindingActionsState extends State<MaxBindingActions> {
             runSpacing: 4,
             children: [
               OutlinedButton.icon(
-                onPressed: binding.busy
-                    ? null
-                    : () async {
-                        await binding.open(context);
-                        if (!context.mounted) return;
-                        setState(() {});
-                        widget.onChanged();
-                      },
+                onPressed:
+                    binding.busy
+                        ? null
+                        : () async {
+                          await binding.open(context);
+                          if (!context.mounted) return;
+                          setState(() {});
+                          widget.onChanged();
+                        },
                 icon: const Icon(Icons.link, size: 18),
                 label: Text(binding.bound ? 'Изменить привязку' : 'Привязать'),
               ),
               if (binding.bound)
                 TextButton(
-                  onPressed: binding.busy
-                      ? null
-                      : () async {
-                          await binding.unbind();
-                          if (!context.mounted) return;
-                          setState(() {});
-                          widget.onEnabled(false);
-                        },
+                  onPressed:
+                      binding.busy
+                          ? null
+                          : () async {
+                            await binding.unbind();
+                            if (!context.mounted) return;
+                            setState(() {});
+                            widget.onEnabled(false);
+                          },
                   child: const Text('Отвязать'),
                 ),
             ],

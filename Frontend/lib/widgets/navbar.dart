@@ -12,8 +12,14 @@ import 'android_frost.dart';
 class NavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onSelect;
+  final VoidCallback? onQrTap;
 
-  const NavBar({super.key, required this.currentIndex, required this.onSelect});
+  const NavBar({
+    super.key,
+    required this.currentIndex,
+    required this.onSelect,
+    this.onQrTap,
+  });
 
   static const _items = [
     _NavItem(icon: Assets.connect, label: 'Подключение'),
@@ -36,15 +42,20 @@ class NavBar extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
-          children: List.generate(_items.length, (i) {
-            return Expanded(
-              child: _NavButton(
-                item: _items[i],
-                selected: i == currentIndex,
-                onTap: () => onSelect(i),
+          children: [
+            for (var i = 0; i < _items.length; i++)
+              Expanded(
+                child: _NavButton(
+                  item: _items[i],
+                  selected: i == currentIndex,
+                  onTap: () => onSelect(i),
+                ),
               ),
-            );
-          }),
+            if (onQrTap case final onTap?) ...[
+              const SizedBox(width: 6),
+              Expanded(child: _QrNavButton(onTap: onTap)),
+            ],
+          ],
         ),
       ),
     );
@@ -58,9 +69,10 @@ class NavBar extends StatelessWidget {
         sigmaY: 16,
         tileMode: TileMode.clamp,
       );
-      surface = BackdropGroup.of(context) == null
-          ? BackdropFilter(filter: filter, child: bar)
-          : BackdropFilter.grouped(filter: filter, child: bar);
+      surface =
+          BackdropGroup.of(context) == null
+              ? BackdropFilter(filter: filter, child: bar)
+              : BackdropFilter.grouped(filter: filter, child: bar);
     }
     final content = DecoratedBox(
       decoration: BoxDecoration(
@@ -94,6 +106,109 @@ class _NavItem {
   const _NavItem({required this.icon, required this.label});
 }
 
+class _QrNavButton extends StatefulWidget {
+  final VoidCallback onTap;
+  const _QrNavButton({required this.onTap});
+
+  @override
+  State<_QrNavButton> createState() => _QrNavButtonState();
+}
+
+class _QrNavButtonState extends State<_QrNavButton> {
+  bool _hover = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = _pressed ? 0.90 : (_hover ? 0.96 : 1.0);
+    final chipColor =
+        _hover ? Colors.white.withOpacity(0.09) : Colors.transparent;
+    final chipBorder =
+        _hover ? Colors.white.withOpacity(0.20) : Colors.transparent;
+    final labelColor = Colors.white.withOpacity(_hover ? 0.94 : 0.60);
+    final iconOpacity = _hover ? 0.98 : 0.80;
+
+    return Semantics(
+      button: true,
+      label: 'QR импорт',
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit:
+            (_) => setState(() {
+              _hover = false;
+              _pressed = false;
+            }),
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: widget.onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedScale(
+                  scale: scale,
+                  duration: const Duration(milliseconds: 140),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: chipColor,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: chipBorder, width: 1),
+                    ),
+                    child: SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Center(
+                        child: AnimatedOpacity(
+                          opacity: iconOpacity,
+                          duration: const Duration(milliseconds: 180),
+                          child: const Icon(
+                            Icons.qr_code_scanner_rounded,
+                            size: 22,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 200),
+                  style: TextStyle(
+                    fontFamily: 'Nunito',
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: labelColor,
+                  ),
+                  child: const Text(
+                    'QR',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                const SizedBox(height: 2),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _NavButton extends StatefulWidget {
   final _NavItem item;
   final bool selected;
@@ -119,17 +234,18 @@ class _NavButtonState extends State<_NavButton> {
     final scale = _pressed ? 0.90 : (_hover ? 0.96 : 1.0);
     final activeColor = SeasonPalette.fromContext(context).highlight;
 
-    final chipColor = active
-        ? activeColor.withOpacity(0.16)
-        : (_hover ? Colors.white.withOpacity(0.09) : Colors.transparent);
+    final chipColor =
+        active
+            ? activeColor.withOpacity(0.16)
+            : (_hover ? Colors.white.withOpacity(0.09) : Colors.transparent);
 
-    final chipBorder = active
-        ? activeColor.withOpacity(0.32)
-        : (_hover ? Colors.white.withOpacity(0.20) : Colors.transparent);
+    final chipBorder =
+        active
+            ? activeColor.withOpacity(0.32)
+            : (_hover ? Colors.white.withOpacity(0.20) : Colors.transparent);
 
-    final labelColor = active
-        ? activeColor
-        : Colors.white.withOpacity(_hover ? 0.94 : 0.60);
+    final labelColor =
+        active ? activeColor : Colors.white.withOpacity(_hover ? 0.94 : 0.60);
 
     final iconOpacity = active ? 1.0 : (_hover ? 0.98 : 0.80);
     final iconSize = widget.item.icon == Assets.info ? 28.0 : 25.0;
@@ -140,10 +256,11 @@ class _NavButtonState extends State<_NavButton> {
       label: widget.item.label,
       child: MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() {
-          _hover = false;
-          _pressed = false;
-        }),
+        onExit:
+            (_) => setState(() {
+              _hover = false;
+              _pressed = false;
+            }),
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
           onTapDown: (_) => setState(() => _pressed = true),
@@ -186,13 +303,15 @@ class _NavButtonState extends State<_NavButton> {
                             cacheWidth: 96,
                             fit: BoxFit.contain,
                             filterQuality: FilterQuality.medium,
-                            errorBuilder: (_, __, ___) => Icon(
-                              Icons.circle_outlined,
-                              size: 24,
-                              color: active
-                                  ? activeColor
-                                  : Colors.white.withOpacity(0.7),
-                            ),
+                            errorBuilder:
+                                (_, __, ___) => Icon(
+                                  Icons.circle_outlined,
+                                  size: 24,
+                                  color:
+                                      active
+                                          ? activeColor
+                                          : Colors.white.withOpacity(0.7),
+                                ),
                           ),
                         ),
                       ),

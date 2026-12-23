@@ -19,7 +19,16 @@ Future<File> _sessionFile() async {
   if (Platform.isAndroid) {
     directory = '${(await getApplicationSupportDirectory()).path}/la-lune';
   } else if (Platform.isIOS) {
-    directory = (await getApplicationSupportDirectory()).path;
+    String? shared;
+    try {
+      shared = await const MethodChannel('com.lalune/bindings')
+          .invokeMethod<String>('directory');
+    } catch (_) {
+      shared = null;
+    }
+    directory = (shared != null && shared.isNotEmpty)
+        ? shared
+        : (await getApplicationSupportDirectory()).path;
   } else {
     final home = Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
     if (home == null || home.isEmpty) throw const FileSystemException();

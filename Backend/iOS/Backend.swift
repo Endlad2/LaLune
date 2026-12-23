@@ -60,6 +60,24 @@ public final class Backend {
     private var tunnelLogsURL: URL { appDir.appendingPathComponent("tunnel.log") }
     private var configsURL: URL { appDir.appendingPathComponent("configs.json") }
     private var selectedConfigURL: URL { appDir.appendingPathComponent("selected_config.json") }
+    private var maxBindingURL: URL { appDir.appendingPathComponent("max-binding.json") }
+    private var maxTurnURL: URL { appDir.appendingPathComponent("max-turn.json") }
+    private var wbSessionURL: URL { appDir.appendingPathComponent("session.wb-session") }
+
+    // LaLune Auth: the public Soar profile and the site it reaches. The
+    // profile is never added to the saved config list.
+    private let LALUNE_AUTH_URL = "https://13.143.161.84:8446/"
+    private let LALUNE_AUTH_SOAR_LINK =
+        "soar://eyJ6b25lIjoic29hci5sYS1sdW5lLnNpdGUiLCJwdWJrZXkiOiJVTEk2UWtQNDd5bHMybzJZNk14aTZCUGxnUFU1YSs1ay9CejRJKy9hTHBjPSIsInJlc29sdmVycyI6WyIxMy4xNDMuMTYxLjg0Il19"
+    // VK/MAX domains that the LaLune Auth WebView may open directly while the
+    // temporary Soar profile is active (VK OAuth fallback).
+    private let LALUNE_AUTH_DIRECT_DOMAINS = [
+        "vk.com", "vk.ru", "vk.me", "vkvideo.ru", "userapi.com", "vk-cdn.net",
+        "mycdn.me", "id.vk.com", "login.vk.com", "oauth.vk.ru", "reg.vk.com",
+        "api.vk.com", "calls.vk.com", "turn.vk.com", "max.ru", "oneme.ru",
+        "mail.ru", "vk-portal.net",
+    ].joined(separator: ",")
+    private var laluneAuthTemporary = false
 
     private let stateQueue = DispatchQueue(label: "lalune.backend.state", attributes: .concurrent)
     private var logs: [String] = []
@@ -256,7 +274,7 @@ public final class Backend {
                 return (200, json(["path": CoreManager.shared.corePath() ?? ""]))
             case ("GET", "/core/protocols"):
                 return (200, """
-                [{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"},{"id":"Soar","displayName":"Soar","repo":"getlantern/soar-rs","realtime":false,"description":"DNS-туннель через системный VPN","coreAsset":"embedded"}]
+                [{"id":"CSQTT 2.1.9","displayName":"CSQTT 2.1.9","realtime":true,"coreAsset":"embedded"},{"id":"Jorey","displayName":"Jorey","realtime":false,"coreAsset":"embedded"},{"id":"CSQTT","displayName":"CSQTT 2.5.1","repo":"Endlad2/csqtt-core","realtime":true,"description":"Встроенное iOS-ядро CSQTT","coreAsset":"embedded"},{"id":"CSQTTR","displayName":"CSQTTR 2.5.2","repo":"Endlad2/csqttr-core","realtime":true,"description":"Встроенное iOS-ядро CSQTTR","coreAsset":"embedded"},{"id":"RoVS","displayName":"RoVS","repo":"Endlad2/RoVS","realtime":true,"description":"Встроенное iOS-ядро RoVS","coreAsset":"embedded"},{"id":"Soar","displayName":"Soar","repo":"getlantern/soar-rs","realtime":false,"description":"DNS-туннель через системный VPN","coreAsset":"embedded"},{"id":"ToTS","displayName":"ToTS","repo":"Endlad2/ToTS","realtime":false,"description":"Встроенное iOS-ядро ToTS","coreAsset":"embedded"}]
                 """)
             case ("DELETE", "/core"):
                 if let p = CoreManager.shared.corePath() {
@@ -272,13 +290,29 @@ public final class Backend {
 
             case ("GET", "/vk/token/state"):
                 return (200, readVkStateJson())
+            case ("GET", "/vk/token/raw"):
+                return (200, json(["token": readVkToken() ?? ""]))
+            case ("GET", "/bindings/state"):
+                return (200, bindingsStateJson())
+            case ("GET", "/bindings/export"):
+                return (200, bindingsExportJson())
+            case ("POST", "/bindings/import"):
+                return bindingsImport(body)
+            case ("POST", "/lalune-auth/start"):
+                return laluneAuthStart()
+            case ("POST", "/lalune-auth/finish"):
+                return laluneAuthFinish()
             case ("POST", "/vk/token/login"):
                 return vkLogin()
             case ("POST", "/vk/token/submit"):
                 if let data = body.data(using: .utf8),
                    let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let token = obj["token"] as? String, !token.isEmpty {
-                    saveVkToken(token)
+                    var extra: [String: Any] = [:]
+                    for key in ["user", "device_id", "expires"] where obj[key] != nil {
+                        extra[key] = obj[key]
+                    }
+                    saveVkToken(token, extra: extra)
                     return (200, json(["ok": true]))
                 }
                 return (400, err("token empty"))
@@ -385,6 +419,24 @@ public final class Backend {
     // ============================================================
 
     private func ensureDefaults() {
+        // Older builds kept these files inside Application Support. The tunnel
+        // extension and the binding UI now share the app group copy.
+        if let support = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask
+        ).first {
+            let pairs: [(URL, URL)] = [
+                (support.appendingPathComponent("la-lune/max-binding.json"), maxBindingURL),
+                (support.appendingPathComponent("session.wb-session"), wbSessionURL),
+            ]
+            for (source, destination) in pairs {
+                guard FileManager.default.fileExists(atPath: source.path),
+                      !FileManager.default.fileExists(atPath: destination.path) else { continue }
+                try? FileManager.default.createDirectory(
+                    at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                try? FileManager.default.copyItem(at: source, to: destination)
+            }
+        }
         if !FileManager.default.fileExists(atPath: settingsURL.path) {
             saveSettings(defaultSettings())
         }
@@ -512,21 +564,327 @@ public final class Backend {
         saveSettings(s)
     }
 
-    private func readVkToken() -> String? {
+    private func readVkTokenRecord() -> [String: Any]? {
         guard let data = try? Data(contentsOf: tokenURL),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
-        let t = (obj["Token"] as? String) ?? (obj["token"] as? String) ?? ""
+        return obj
+    }
+
+    private func readVkToken() -> String? {
+        guard let obj = readVkTokenRecord() else { return nil }
+        let t = (obj["token"] as? String) ?? (obj["Token"] as? String) ?? ""
         return t.isEmpty ? nil : t
     }
 
-    private func saveVkToken(_ token: String) {
-        let iso = ISO8601DateFormatter().string(from: Date())
-        let obj: [String: Any] = ["Token": token, "SavedAt": iso]
-        if let data = try? JSONSerialization.data(withJSONObject: obj, options: .prettyPrinted) {
-            try? data.write(to: tokenURL)
+    private func writePrivateJSON(_ object: [String: Any], to url: URL) {
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: object, options: [.prettyPrinted, .sortedKeys]
+        ) else { return }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        do {
+            // The tunnel extension reads these files while the app is in the
+            // background; keep them available after the first unlock.
+            try data.write(
+                to: url,
+                options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+            )
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: url.path
+            )
+        } catch {
+            log("[BIND] cannot write \(url.lastPathComponent): \(error.localizedDescription)")
         }
+    }
+
+    private func saveVkToken(_ token: String, extra: [String: Any] = [:], replace: Bool = false) {
+        var record = replace ? [:] : (readVkTokenRecord() ?? [:])
+        let iso = ISO8601DateFormatter().string(from: Date())
+        record["token"] = token
+        record["Token"] = token
+        record["SavedAt"] = iso
+        if replace || extra.isEmpty {
+            record.removeValue(forKey: "user")
+            record.removeValue(forKey: "device_id")
+            record.removeValue(forKey: "expires")
+        }
+        for (key, value) in extra where value is String || value is NSNumber {
+            record[key] = value
+        }
+        writePrivateJSON(record, to: tokenURL)
         log("[VK] token saved to \(tokenURL.path)")
+    }
+
+    private func isValidVkToken(_ value: String) -> Bool {
+        (16...4096).contains(value.count) && !value.contains { $0.isWhitespace }
+    }
+
+    private func isValidMaxToken(_ value: String) -> Bool {
+        (32...4096).contains(value.count) && !value.contains { $0.isWhitespace }
+    }
+
+    private func isValidMaxDevice(_ value: String) -> Bool {
+        (4...128).contains(value.count) &&
+            !value.contains(where: { $0.isWhitespace || $0 == "|" })
+    }
+
+    private func isValidMaxGroup(_ value: String) -> Bool {
+        value.range(of: "^-?[0-9]{1,64}$", options: .regularExpression) != nil
+    }
+
+    private func stringValue(_ value: Any?) -> String {
+        if let text = value as? String { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let number = value as? NSNumber { return number.stringValue }
+        return ""
+    }
+
+    private func maxGroupFromURL(_ url: String) -> String? {
+        guard let parsed = URL(string: url),
+              parsed.scheme?.lowercased() == "https",
+              let host = parsed.host?.lowercased(),
+              host == "web.max.ru" || host.hasSuffix(".max.ru") else { return nil }
+        let segments = parsed.path.split(separator: "/").map(String.init)
+        let candidates: [String] = {
+            if let first = segments.first {
+                if first == "chat" || first == "chats" || first == "c" {
+                    if segments.count > 1 { return [segments[1]] }
+                } else {
+                    return [first]
+                }
+            }
+            return []
+        }()
+        if let candidate = candidates.first(where: { isValidMaxGroup($0) }) {
+            return candidate
+        }
+        if let query = parsed.query {
+            for pair in query.split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1)
+                guard parts.count == 2, ["chat_id", "chatId", "chat", "chat_id_str"].contains(String(parts[0]))
+                else { continue }
+                let value = String(parts[1]).removingPercentEncoding ?? String(parts[1])
+                if isValidMaxGroup(value) { return value }
+            }
+        }
+        return nil
+    }
+
+    private func readMaxBindingRecord() -> [String: Any]? {
+        guard let data = try? Data(contentsOf: maxBindingURL),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        var record = object
+        var group = stringValue(record["group_id"])
+        if group.isEmpty, let url = record["group_url"] as? String {
+            group = maxGroupFromURL(url) ?? ""
+        }
+        if group.hasPrefix("https://web.max.ru/") {
+            group = String(group.dropFirst("https://web.max.ru/".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+        guard isValidMaxGroup(group) else { return nil }
+        // TURN needs a MAX session (web or native), so a group alone is not
+        // enough on iOS. Legacy group-only files must be re-bound.
+        guard isValidMaxToken(stringValue(record["token"])),
+              isValidMaxDevice(stringValue(record["device_id"])) else { return nil }
+        record["group_id"] = group
+        if (record["group_url"] as? String) == nil {
+            record["group_url"] = "https://web.max.ru/\(group)"
+        }
+        return record
+    }
+
+    private func boundState() -> [String: Any] {
+        let vkRecord = readVkTokenRecord()
+        let vkToken = readVkToken()
+        let maxRecord = readMaxBindingRecord()
+        let wb = FileManager.default.fileExists(atPath: wbSessionURL.path)
+        return [
+            "vk": [
+                "bound": vkToken != nil,
+                "user": stringValue(vkRecord?["user"]),
+            ],
+            "max": [
+                "bound": maxRecord != nil,
+                "group_id": stringValue(maxRecord?["group_id"]),
+                "group_url": stringValue(maxRecord?["group_url"]),
+                "token": maxRecord?["token"] != nil,
+                "device_id": maxRecord?["device_id"] != nil,
+            ],
+            "wb": ["bound": wb],
+        ]
+    }
+
+    private func bindingsStateJson() -> String {
+        json(boundState())
+    }
+
+    private func bindingsExportJson() -> String {
+        var profile: [String: Any] = ["rawline_accounts": 1]
+        if let record = readVkTokenRecord(), let token = readVkToken(), isValidVkToken(token) {
+            var entry: [String: Any] = ["slot": 1, "token": token]
+            let user = stringValue(record["user"])
+            if !user.isEmpty { entry["user"] = user }
+            let device = stringValue(record["device_id"])
+            if !device.isEmpty { entry["device_id"] = device }
+            if let expires = record["expires"] as? NSNumber { entry["expires"] = expires }
+            profile["vk"] = [entry]
+        }
+        if let record = readMaxBindingRecord() {
+            var entry: [String: Any] = ["slot": 1, "group": stringValue(record["group_id"])]
+            let token = stringValue(record["token"])
+            let device = stringValue(record["device_id"])
+            if isValidMaxToken(token) { entry["token"] = token }
+            if isValidMaxDevice(device) { entry["device_id"] = device }
+            if let agent = record["user_agent"] as? [String: Any], !agent.isEmpty {
+                entry["user_agent"] = agent
+            }
+            profile["max"] = [entry]
+        }
+        return json(profile)
+    }
+
+    private func bindingsImport(_ body: String) -> (Int, String) {
+        guard let data = body.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return (400, err("Некорректный профиль привязок")) }
+        var profile = root
+        if let nested = root["profile"] as? [String: Any] {
+            profile = nested
+        } else if let text = root["profile"] as? String,
+                  let textData = text.data(using: .utf8),
+                  let nested = try? JSONSerialization.jsonObject(with: textData) as? [String: Any] {
+            profile = nested
+        }
+        let vkEntries = profile["vk"] as? [[String: Any]] ?? []
+        let maxEntries = profile["max"] as? [[String: Any]] ?? []
+        var imported: [String] = []
+
+        if let entry = vkEntries.first(where: { !stringValue($0["token"]).isEmpty }) {
+            let token = stringValue(entry["token"])
+            guard isValidVkToken(token) else {
+                return (400, err("Некорректный VK-токен в привязке"))
+            }
+            var extra: [String: Any] = [:]
+            let user = stringValue(entry["user"])
+            if !user.isEmpty { extra["user"] = user }
+            let device = stringValue(entry["device_id"])
+            if !device.isEmpty { extra["device_id"] = device }
+            if let expires = entry["expires"] as? NSNumber { extra["expires"] = expires }
+            saveVkToken(token, extra: extra, replace: true)
+            imported.append("vk")
+        }
+
+        if let entry = maxEntries.first {
+            var group = stringValue(entry["group"]).isEmpty
+                ? stringValue(entry["group_id"]) : stringValue(entry["group"])
+            if group.isEmpty, let url = entry["group_url"] as? String {
+                group = maxGroupFromURL(url) ?? ""
+            }
+            if group.hasPrefix("https://web.max.ru/") {
+                group = String(group.dropFirst("https://web.max.ru/".count))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            }
+            guard isValidMaxGroup(group) else {
+                return (400, err("Некорректная группа MAX в привязке"))
+            }
+            let token = stringValue(entry["token"])
+            let device = stringValue(entry["device_id"])
+            guard isValidMaxToken(token) else {
+                return (400, err("В привязке MAX нет токена аккаунта"))
+            }
+            guard isValidMaxDevice(device) else {
+                return (400, err("В привязке MAX нет device_id"))
+            }
+            var record: [String: Any] = [
+                "group_url": "https://web.max.ru/\(group)",
+                "group_id": group,
+                "token": token,
+                "device_id": device,
+            ]
+            if let agent = entry["user_agent"] as? [String: Any], !agent.isEmpty {
+                record["user_agent"] = agent
+            }
+            writePrivateJSON(record, to: maxBindingURL)
+            imported.append("max")
+        }
+
+        // Any stale TURN assignment belongs to the previous account/group.
+        if !imported.isEmpty {
+            try? FileManager.default.removeItem(at: maxTurnURL)
+        }
+        if imported.isEmpty {
+            return (400, err("В профиле нет привязок VK или MAX"))
+        }
+        log("[BIND] imported: \(imported.joined(separator: ", "))")
+        return (200, json([
+            "ok": true,
+            "imported": imported,
+            "bound": boundState(),
+        ]))
+    }
+
+    /// Entry point for bindings arriving through `lalune://bindings?...`
+    /// (the Safari script) instead of the local HTTP API.
+    func importBindingsProfile(_ profile: String) -> [String: Any] {
+        let (status, body) = bindingsImport(profile)
+        var result: [String: Any] = [:]
+        if let data = body.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            result = object
+        }
+        result["ok"] = status == 200
+        if result["message"] == nil {
+            result["message"] =
+                result["error"] as? String
+                ?? (status == 200 ? "Привязки сохранены" : "Не удалось импортировать привязки")
+        }
+        return result
+    }
+
+    private func laluneAuthStart() -> (Int, String) {
+        let snapshot = makeTunnel().snapshot()
+        if snapshot.connected {
+            // A previous LaLune Auth attempt may have been interrupted while
+            // the temporary profile (configId 0) was still connected.
+            laluneAuthTemporary = snapshot.configId == 0
+            return (200, json(["url": LALUNE_AUTH_URL, "temporary": laluneAuthTemporary]))
+        }
+        guard snapshot.state == "disconnected" || snapshot.state == "error" else {
+            return (409, err("Дождитесь завершения текущего подключения VPN"))
+        }
+        guard var config = parseLinkForTunnel(LALUNE_AUTH_SOAR_LINK, protocol: "Soar"),
+              config["soarConfig"] != nil else {
+            return (500, err("Публичный профиль Soar недоступен"))
+        }
+        config["rawLink"] = LALUNE_AUTH_SOAR_LINK
+        var settings = loadSettings()
+        // LaLune Auth runs all of its traffic through the temporary Soar
+        // profile; the server itself only relays the auth site's port.
+        settings["ipRoutingMode"] = ""
+        settings["ipRoutingIps"] = ""
+        // The VK OAuth fallback opens VK's own pages in the WebView. Those
+        // domains must use the device's normal network: the public Soar
+        // profile only relays the auth site's port, not HTTPS 443.
+        settings["iosRoutingDomains"] = LALUNE_AUTH_DIRECT_DOMAINS
+        let started = startTunnel(
+            config: config, configId: 0, temporary: true, settingsOverride: settings
+        )
+        guard started.0 == 200 else { return started }
+        laluneAuthTemporary = true
+        log("[AUTH] temporary Soar profile connected")
+        return (200, json(["url": LALUNE_AUTH_URL, "temporary": true]))
+    }
+
+    private func laluneAuthFinish() -> (Int, String) {
+        var result: (Int, String) = (200, json(["ok": true]))
+        if laluneAuthTemporary {
+            laluneAuthTemporary = false
+            result = vpnDisconnect()
+            log("[AUTH] temporary Soar profile disconnected")
+        }
+        return result
     }
 
     private func readVkStateJson() -> String {
@@ -630,6 +988,14 @@ public final class Backend {
             if (parsed["protocol"] as? String)?.lowercased() == "soar", parsed["soarConfig"] == nil {
                 return (400, err("Invalid Soar profile link"))
             }
+            if (parsed["protocol"] as? String)?.lowercased() == "jorey" {
+                guard parsed.removeValue(forKey: "joreyConfig") != nil else {
+                    return (400, err("Некорректная ссылка Jorey"))
+                }
+            }
+            if (parsed["protocol"] as? String)?.lowercased() == "tots", parsed["totsConfig"] == nil {
+                return (400, err("Некорректная ссылка ToTS"))
+            }
         } else {
             parsed = [
                 "protocol": b["protocol"] as? String ?? "CSQTT",
@@ -681,6 +1047,15 @@ public final class Backend {
             }
             return ["protocol": "Soar", "name": "Soar", "peer": ""]
         }
+        if lower.hasPrefix("tots://") {
+            guard let config = Self.totsConfig(link),
+                  let provider = config["provider"] as? String,
+                  let peer = config["peer"] as? String else {
+                return ["protocol": "ToTS", "name": "ToTS", "peer": ""]
+            }
+            return ["protocol": "ToTS", "name": "ToTS · \(peer)", "peer": peer,
+                    "totsConfig": ["provider": provider, "mtu": config["mtu"] as? Int ?? 1200]]
+        }
         if lower.hasPrefix("jorey://") {
             let encoded = String(link.dropFirst("jorey://".count))
                 .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -689,7 +1064,7 @@ public final class Backend {
                let data = Data(base64Encoded: encoded + String(repeating: "=", count: padding)),
                let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                let host = config["wss"] as? String, config["version"] as? Int == 1 {
-                return ["protocol": "Jorey", "name": host, "peer": host]
+                return ["protocol": "Jorey", "name": host, "peer": host, "joreyConfig": config]
             }
             return ["protocol": "Jorey", "name": "Jorey", "peer": ""]
         }
@@ -783,9 +1158,37 @@ public final class Backend {
         return .success((config, (config["id"] as? NSNumber)?.int64Value ?? 0))
     }
 
+    private static func totsConfig(_ link: String) -> [String: Any]? {
+        let prefix = "tots://"
+        guard link.lowercased().hasPrefix(prefix) else { return nil }
+        let encoded = String(link.dropFirst(prefix.count))
+        guard (1...65536).contains(encoded.utf8.count),
+              encoded.range(of: "^[A-Za-z0-9_-]+={0,2}$", options: .regularExpression) != nil else { return nil }
+        let body = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let padding = (4 - body.utf8.count % 4) % 4
+        guard let data = Data(base64Encoded: body + String(repeating: "=", count: padding)),
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              value["version"] as? Int == 1, let provider = value["provider"] as? String,
+              !provider.isEmpty, let peer = value["peer"] as? String, !peer.isEmpty else { return nil }
+        return value
+    }
+
     /// Profiles used by the temporary latency check are validated before use.
     private func parseLinkForTunnel(_ link: String, protocol name: String?) -> [String: Any]? {
         let lower = link.lowercased()
+        if lower.hasPrefix("jorey://") {
+            var parsed = parseLink(link, protocol: "Jorey")
+            guard parsed["joreyConfig"] != nil else { return nil }
+            parsed["id"] = NSNumber(value: -1)
+            return parsed
+        }
+        if lower.hasPrefix("tots://") {
+            var parsed = parseLink(link, protocol: "ToTS")
+            guard parsed["totsConfig"] != nil else { return nil }
+            parsed["rawLink"] = link
+            parsed["id"] = NSNumber(value: -1)
+            return parsed
+        }
         if lower.hasPrefix("soar://") {
             var parsed = parseLink(link, protocol: "Soar")
             guard parsed["soarConfig"] != nil else { return nil }
@@ -821,11 +1224,33 @@ public final class Backend {
     }
 
     private func startTunnel(config: [String: Any], configId: Int64,
-                             temporary: Bool) -> (Int, String) {
+                             temporary: Bool,
+                             settingsOverride: [String: Any]? = nil) -> (Int, String) {
         let session = makeTunnel()
-        var settings = loadSettings()
+        var settings = settingsOverride ?? loadSettings()
         var runtimeConfig = config
-        let isRovs = (config["protocol"] as? String ?? "").uppercased() == "ROVS"
+        let proto = (config["protocol"] as? String ?? "").uppercased()
+        if proto == "CSQTT 2.1.9" {
+            settings["deviceId"] = getDeviceId()
+        }
+        if proto == "JOREY", runtimeConfig["joreyConfig"] == nil {
+            if let link = config["rawLink"] as? String {
+                runtimeConfig["joreyConfig"] = parseLink(link, protocol: "Jorey")["joreyConfig"]
+            }
+            guard runtimeConfig["joreyConfig"] != nil else {
+                return (400, err("Некорректная ссылка Jorey"))
+            }
+        }
+        if proto == "TOTS" {
+            guard let link = config["rawLink"] as? String, Self.totsConfig(link) != nil else {
+                return (400, err("Укажите профиль ToTS в формате tots://"))
+            }
+            // The Rawline binding supplies a VK session token; the Rust bridge
+            // uses it in AutoAPI mode or when no explicit call links are set.
+            settings["totsRuntimeVkToken"] = readVkToken()
+            runtimeConfig["totsLink"] = link
+        }
+        let isRovs = proto == "ROVS"
         if isRovs {
             finishRovsCalls()
             let defaults = defaultSettings()
