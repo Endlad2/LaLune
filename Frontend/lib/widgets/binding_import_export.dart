@@ -29,7 +29,7 @@ import '../widgets/toast.dart';
 /// Инструкция и скрипт для Safari.
 const _safariRepoUrl = 'https://github.com/ttrroyy/rawline_ios_account';
 const _safariScriptUrl =
-    'https://raw.githubusercontent.com/Endlad2/LaLune/main/Core/SafariScript/lalune_account.js';
+    'https://13.143.161.84:8446/safari/lalune_account.js';
 const _safariShortcutUrl =
     'https://github.com/ttrroyy/rawline_ios_account/releases/latest/download/rawline_account.shortcut';
 
@@ -831,7 +831,7 @@ class _SafariScriptDialog extends StatelessWidget {
               _GlassActionButton(
                 icon: Icons.description_outlined,
                 title: 'Открыть скрипт LaLune',
-                subtitle: 'Core/SafariScript/lalune_account.js',
+                subtitle: 'lalune_account.js · LaLune Auth',
                 onTap: () => _open(context, _safariScriptUrl),
               ),
               const SizedBox(height: 8),

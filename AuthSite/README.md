@@ -15,6 +15,7 @@ Rawline и передаёт его в LaLune iOS через
 | `server.py` | HTTP(S)-сервер, страницы входа и cookies-сессии |
 | `max_auth.py` | MAX (нативный протокол Komet): INIT 6 → AUTH_REQUEST 17 → AUTH 18 → 2FA 115 → LOGIN 19 → OK_TOKEN 158 |
 | `oneme_ca.pem` | Корневой и промежуточный сертификаты для `api2.oneme.ru` |
+| `lalune_account.js` | Копия `Core/SafariScript/lalune_account.js`, отдаётся по `/safari/lalune_account.js` |
 | `vk_auth.py` | VK: `oauth.vk.com/token` (пароль/капча/2FA) и OAuth-фолбэк |
 | `lalune-auth.service` | systemd-юнит |
 
@@ -32,6 +33,7 @@ usermod -aG swg lalune-auth
 
 install -d -o root -g lalune-auth -m 0750 /opt/lalune-auth
 install -o root -g lalune-auth -m 0640 server.py max_auth.py vk_auth.py oneme_ca.pem \
+  lalune_account.js \
   /opt/lalune-auth/
 install -o root -g root -m 0644 lalune-auth.service \
   /etc/systemd/system/lalune-auth.service

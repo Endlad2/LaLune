@@ -32,6 +32,7 @@ KEY = os.environ.get("LALUNE_AUTH_KEY", "/etc/swg-panel/tls/key.pem")
 COOKIE_NAME = "lalune_auth_sid"
 SESSION_TTL = 30 * 60
 MAX_BODY = 64 * 1024
+SCRIPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lalune_account.js")
 
 sessions: dict[str, dict] = {}
 sessions_lock = threading.Lock()
@@ -415,6 +416,17 @@ class Handler(BaseHTTPRequestHandler):
             self._html(_vk_2fa_page())
         elif path == "/health":
             self._send(200, b"ok", "text/plain; charset=utf-8")
+        elif path in ("/safari/lalune_account.js", "/safari/"):
+            try:
+                with open(SCRIPT_PATH, "rb") as script_file:
+                    script = script_file.read(MAX_BODY + 1)
+            except OSError:
+                self._send(404, b"", "text/plain; charset=utf-8")
+                return
+            if len(script) > MAX_BODY:
+                self._send(500, b"", "text/plain; charset=utf-8")
+                return
+            self._send(200, script, "application/javascript; charset=utf-8")
         else:
             self._html(
                 _page("Не найдено", '<h1>Страница не найдена</h1><p class="lead">Вернитесь на главную.</p>'),
