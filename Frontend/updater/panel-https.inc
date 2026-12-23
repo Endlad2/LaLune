@@ -2,22 +2,7 @@
 panel_public_port() {
   local public_port="$1" env_file="$2" ssh_port="$3" local_port="$4"
   if [ -z "$public_port" ]; then
-    public_port=$(python3 - "$env_file" <<'PYPORT'
-from pathlib import Path
-from urllib.parse import urlsplit
-import sys
-file = Path(sys.argv[1])
-for line in (file.read_text().splitlines() if file.exists() else []):
-    if line.startswith("PANEL_PUBLIC_URL="):
-        try:
-            print(urlsplit(line.split("=", 1)[1]).port or 443)
-        except ValueError:
-            print(443)
-        break
-else:
-    print(443)
-PYPORT
-)
+    public_port=$(python3 -c 'exec("import sys, pathlib, urllib.parse\nfile = pathlib.Path(sys.argv[1])\nfor line in (file.read_text().splitlines() if file.exists() else []):\n    if line.startswith(\"PANEL_PUBLIC_URL=\"):\n        try:\n            print(urllib.parse.urlsplit(line.split(\"=\", 1)[1]).port or 443)\n        except ValueError:\n            print(443)\n        break\nelse:\n    print(443)")' "$env_file")
   fi
   if ! [[ "$public_port" =~ ^[1-9][0-9]{0,4}$ ]] ||
      (( public_port > 65535 || public_port == 80 || public_port == ssh_port || public_port == local_port )); then
