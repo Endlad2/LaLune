@@ -732,10 +732,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               FilledButton.icon(
-                onPressed: job.running ? null : () => chooseServerForInstall(context, SshServerProtocol.panel, ref: ref),
+                onPressed: job.running || !supportsPanelInstaller
+                    ? null
+                    : () => chooseServerForInstall(context, SshServerProtocol.panel, ref: ref),
                 icon: const Icon(Icons.dashboard_outlined),
                 label: const Text('Установить LaLune Panel'),
               ),
+              if (!supportsPanelInstaller)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(panelInstallerUnavailable),
+                ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: job.running ? null : () => showServerInstallDialog(context),

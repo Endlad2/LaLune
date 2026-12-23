@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'panel_public_port.dart';
@@ -17,6 +18,21 @@ enum SshServerProtocol {
   const SshServerProtocol(this.label);
   final String label;
 }
+
+// All iOS builds use server-side/manual panel provisioning; there is no
+// bundled panel installer to activate after installation.
+bool get supportsPanelInstaller =>
+    !kIsWeb &&
+    const {
+      TargetPlatform.android,
+      TargetPlatform.linux,
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }.contains(defaultTargetPlatform);
+
+const panelInstallerUnavailable =
+    'Установка LaLune Panel на iOS не поддерживается. '
+    'Установи панель на VPS или с другого устройства.';
 
 bool validPanelDomain(String domain) =>
     domain.length <= 253 &&
@@ -48,6 +64,9 @@ Future<ServerInstallResult> installServerOverSsh({
   verifyHost,
   required void Function(String, int?) onProgress,
 }) async {
+  if (protocol == SshServerProtocol.panel && !supportsPanelInstaller) {
+    throw UnsupportedError(panelInstallerUnavailable);
+  }
   if (InternetAddress.tryParse(host)?.type != InternetAddressType.IPv4 ||
       port < 1 ||
       port > 65535 ||

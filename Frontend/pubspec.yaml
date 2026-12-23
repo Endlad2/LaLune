@@ -5,7 +5,7 @@ publish_to: 'none'
 
 environment:
   sdk: ">=3.7.0 <4.0.0"
-  flutter: ">=3.29.0"
+  flutter: ">=3.41.0"
 
 dependencies:
   flutter:
@@ -80,7 +80,19 @@ flutter:
 
   # Сюда build.py копирует корневой Assets/.
   assets:
-    - updater/
+    # Panel provisioning runs on the VPS, not on iOS. Never bundle its
+    # shell/Python installer into the iOS app or its Flutter framework.
+    - updater/apply.ps1
+    - updater/apply.sh
+    - updater/mrtt-server.sh
+    - updater/rovs-server.sh
+    - updater/tots-server.sh
+    - path: updater/panel-server.sh
+      platforms: [android, linux, macos, windows]
+    - path: updater/panel-terminal.sh
+      platforms: [android, linux, macos, windows]
+    - path: updater/panel-https.inc
+      platforms: [android, linux, macos, windows]
     - auth/wb_chat_session.js
     - auth/deploy_panel.sh
     - assets/themes/Default.zip
