@@ -21,6 +21,13 @@ def check(app, extension):
     if not (extension / ext_info["CFBundleExecutable"]).is_file():
         raise ValueError("Missing embedded extension executable")
 
+    # Panel provisioning is not offered by iOS. Check every nested copy of
+    # Flutter resources, not just the app-level asset directory.
+    for name in ("panel-server.sh", "panel-terminal.sh", "panel-https.inc"):
+        for path in app.rglob(name):
+            if path.is_file():
+                raise ValueError(f"Unexpected panel installer in iOS bundle: {path}")
+
 
 if __name__ == "__main__":
     try:

@@ -35,4 +35,10 @@ cd "${REPO_ROOT}"
   Backend/iOS/UdpNat.swift \
   Backend/iOS/Tests/main.swift
 
-exec ./.scratch/tests/run
+./.scratch/tests/run
+"${SWIFTC}" \
+  -module-cache-path "${CLANG_MODULE_CACHE_PATH}" \
+  -o .scratch/tests/http-recovery \
+  Backend/iOS/HttpRecoveryPolicy.swift \
+  Backend/iOS/Tests/http-recovery/main.swift
+exec ./.scratch/tests/http-recovery

@@ -19,6 +19,12 @@ Future<void> chooseServerForInstall(
   SshServerProtocol protocol, {
   WidgetRef? ref,
 }) async {
+  if (protocol == SshServerProtocol.panel && !supportsPanelInstaller) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text(panelInstallerUnavailable)),
+    );
+    return;
+  }
   String? panelDomain;
   int? panelPublicPort;
   if (protocol == SshServerProtocol.panel) {
@@ -153,6 +159,12 @@ Future<void> showServerSshDialog(
   String? panelDomain,
   int? panelPublicPort,
 }) async {
+  if (protocol == SshServerProtocol.panel && !supportsPanelInstaller) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text(panelInstallerUnavailable)),
+    );
+    return;
+  }
   await showPointDialog<void>(
     context: context,
     barrierDismissible: false,

@@ -39,6 +39,7 @@ final class HttpServer {
 
     // Listener lifecycle is owned by the main queue.
     func start() {
+        guard listener == nil else { return }
         listenerGeneration &+= 1
         let generation = listenerGeneration
         do {
@@ -61,6 +62,11 @@ final class HttpServer {
                         guard let self, self.listenerGeneration == generation else { return }
                         self.listenerFailed = true
                     }
+                case .cancelled:
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.listenerGeneration == generation else { return }
+                        self.listenerFailed = true
+                    }
                 default: break
                 }
             }
@@ -68,12 +74,13 @@ final class HttpServer {
             listenerFailed = false
             listener.start(queue: queue)
         } catch {
+            listenerFailed = true
             print("[HTTP] start error: \(error)")
         }
     }
 
-    func recoverIfNeeded() {
-        guard listenerFailed else { return }
+    func recoverIfNeeded(force: Bool = false) {
+        guard force || listenerFailed || listener == nil else { return }
         stop()
         start()
     }
@@ -82,6 +89,7 @@ final class HttpServer {
         listenerGeneration &+= 1
         listener?.cancel()
         listener = nil
+        listenerFailed = true
     }
 
     private func handle(_ conn: NWConnection) {

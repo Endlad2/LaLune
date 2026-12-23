@@ -45,3 +45,19 @@ class TunnelBundleTest(unittest.TestCase):
         (self.ext / "LaLuneTunnel").unlink()
         with self.assertRaisesRegex(ValueError, "executable"):
             verify.check(self.app, self.ext)
+
+    def test_panel_installer_rejected_in_both_asset_locations(self):
+        for relative in (
+            "flutter_assets/updater",
+            "Frameworks/App.framework/flutter_assets/updater",
+        ):
+            for name in ("panel-server.sh", "panel-terminal.sh", "panel-https.inc"):
+                with self.subTest(relative=relative, name=name):
+                    path = self.app / relative / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.touch()
+                    try:
+                        with self.assertRaisesRegex(ValueError, "Unexpected panel installer"):
+                            verify.check(self.app, self.ext)
+                    finally:
+                        path.unlink()
