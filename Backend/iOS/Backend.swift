@@ -118,8 +118,8 @@ public final class Backend {
     }
 
     /// Recover the control-plane listener without tearing down the data plane.
-    func recoverHttpListener() {
-        httpServer?.recoverIfNeeded()
+    func recoverHttpListener(force: Bool = false) {
+        httpServer?.recoverIfNeeded(force: force)
     }
 
     func setForeground(_ value: Bool) {

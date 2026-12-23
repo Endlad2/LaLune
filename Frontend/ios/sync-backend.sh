@@ -18,7 +18,7 @@ for obsolete in TunnelTypes PacketCodec TcpStack UdpNat DnsMessage TunnelResolve
 done
 
 for source in \
-  Backend.swift HttpServer.swift CoreManager.swift VkWebViewController.swift \
+  Backend.swift HttpServer.swift HttpRecoveryPolicy.swift CoreManager.swift VkWebViewController.swift \
   TunnelSession.swift; do
   cp "$SRC/$source" "$DST/$source"
 done

@@ -18,6 +18,18 @@ import WebKit
 @objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate {
 
     private var backend: Backend?
+    // Single foreground health-check owner. No VPN start/stop is done here.
+    private var httpRecovery = HttpRecoveryPolicy()
+    private var httpWatchdog: Timer?
+    private var httpProbe: URLSessionDataTask?
+    private lazy var httpProbeSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 1
+        config.timeoutIntervalForResource = 1.5
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
     private weak var channelsController: FlutterViewController?
     private var sessionExport: (directory: URL, result: FlutterResult)?
 
@@ -222,12 +234,58 @@ import WebKit
         if let window { attach(window: window) }
         backend?.recoverHttpListener()
         backend?.setForeground(true)
+        startHttpWatchdog()
         super.applicationDidBecomeActive(application)
     }
 
+    override func applicationWillResignActive(_ application: UIApplication) {
+        stopHttpWatchdog()
+        super.applicationWillResignActive(application)
+    }
+
     override func applicationDidEnterBackground(_ application: UIApplication) {
+        stopHttpWatchdog()
         backend?.setForeground(false)
         super.applicationDidEnterBackground(application)
+    }
+
+    private func startHttpWatchdog() {
+        guard httpWatchdog == nil, backend != nil else { return }
+        httpRecovery.resume()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            self?.checkLocalHttp()
+        }
+        httpWatchdog = timer
+        RunLoop.main.add(timer, forMode: .common)
+        checkLocalHttp()
+    }
+
+    private func stopHttpWatchdog() {
+        httpWatchdog?.invalidate()
+        httpWatchdog = nil
+        httpRecovery.suspend()
+        httpProbe?.cancel()
+        httpProbe = nil
+    }
+
+    private func checkLocalHttp() {
+        guard let ticket = httpRecovery.beginProbe() else { return }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:1062/ping")!)
+        request.timeoutInterval = 1
+        let probe = httpProbeSession.dataTask(with: request) { [weak self] _, response, error in
+            let healthy = error == nil && (response as? HTTPURLResponse)?.statusCode == 200
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // A backgrounded/cancelled request can never recover a listener.
+                if self.httpRecovery.finishProbe(ticket, healthy: healthy,
+                    now: ProcessInfo.processInfo.systemUptime) {
+                    self.backend?.recoverHttpListener(force: true)
+                    NSLog("[LaLune] Recovered local HTTP listener")
+                }
+            }
+        }
+        httpProbe = probe
+        probe.resume()
     }
 
     private func requestNotificationPermission() {
