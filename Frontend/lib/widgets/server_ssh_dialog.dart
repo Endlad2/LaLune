@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/panel_public_port.dart';
 import '../api/server_ssh_install.dart';
 import '../state/server_install_job.dart';
 import '../state/saved_servers.dart';
@@ -19,16 +20,23 @@ Future<void> chooseServerForInstall(
   WidgetRef? ref,
 }) async {
   String? panelDomain;
+  int? panelPublicPort;
   if (protocol == SshServerProtocol.panel) {
-    final address = await showPointDialog<String>(
+    final address = await showPointDialog<({String? domain, int? publicPort})>(
       context: context,
       builder: (_) => const _PanelAddressDialog(),
     );
     if (address == null || !context.mounted) return;
-    if (address.isNotEmpty) panelDomain = address;
+    panelDomain = address.domain;
+    panelPublicPort = address.publicPort;
   }
   if (!supportsSavedServers) {
-    await showServerSshDialog(context, protocol, panelDomain: panelDomain);
+    await showServerSshDialog(
+      context,
+      protocol,
+      panelDomain: panelDomain,
+      panelPublicPort: panelPublicPort,
+    );
     return;
   }
   if (protocol == SshServerProtocol.panel && ref != null) {
@@ -51,6 +59,7 @@ Future<void> chooseServerForInstall(
         access: target['sshAccess'] as Map<String, dynamic>,
         autoStart: true,
         panelDomain: panelDomain,
+        panelPublicPort: panelPublicPort,
       );
       return;
     }
@@ -127,6 +136,7 @@ Future<void> chooseServerForInstall(
     login: selected['sshUser'] as String? ?? 'root',
     access: selected['sshAccess'] as Map<String, dynamic>?,
     panelDomain: panelDomain,
+    panelPublicPort: panelPublicPort,
     autoStart:
         protocol == SshServerProtocol.panel && selected['sshAccess'] != null,
   );
@@ -141,6 +151,7 @@ Future<void> showServerSshDialog(
   Map<String, dynamic>? access,
   bool autoStart = false,
   String? panelDomain,
+  int? panelPublicPort,
 }) async {
   await showPointDialog<void>(
     context: context,
@@ -154,6 +165,7 @@ Future<void> showServerSshDialog(
           access: access,
           autoStart: autoStart,
           panelDomain: panelDomain,
+          panelPublicPort: panelPublicPort,
         ),
   );
 }
@@ -167,6 +179,7 @@ class _ServerSshDialog extends ConsumerStatefulWidget {
     required this.access,
     required this.autoStart,
     required this.panelDomain,
+    required this.panelPublicPort,
   });
 
   final SshServerProtocol protocol;
@@ -176,6 +189,7 @@ class _ServerSshDialog extends ConsumerStatefulWidget {
   final Map<String, dynamic>? access;
   final bool autoStart;
   final String? panelDomain;
+  final int? panelPublicPort;
 
   @override
   ConsumerState<_ServerSshDialog> createState() => _ServerSshDialogState();
@@ -331,6 +345,7 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
           passphrase: passphrase?.isEmpty == true ? null : passphrase,
           sudoPassword: sudo,
           panelDomain: widget.panelDomain,
+          panelPublicPort: widget.panelPublicPort,
           verifyHost: _verifyHost,
           onProgress: progress,
         ),
@@ -579,12 +594,15 @@ class _PanelAddressDialog extends StatefulWidget {
 
 class _PanelAddressDialogState extends State<_PanelAddressDialog> {
   final _domain = TextEditingController();
+  final _publicPort = TextEditingController();
+  String? _portError;
   bool _useDomain = false;
   String? _error;
 
   @override
   void dispose() {
     _domain.dispose();
+    _publicPort.dispose();
     super.dispose();
   }
 
@@ -594,7 +612,17 @@ class _PanelAddressDialogState extends State<_PanelAddressDialog> {
       setState(() => _error = 'Введи домен, например panel.example.com');
       return;
     }
-    Navigator.pop(context, _useDomain ? domain : '');
+    final rawPort = _publicPort.text.trim();
+    final publicPort = rawPort.isEmpty ? null : int.tryParse(rawPort);
+    if (rawPort.isNotEmpty &&
+        (publicPort == null || !validPanelPublicPort(publicPort))) {
+      setState(() => _portError = 'Укажи порт от 1 до 65535, кроме 80');
+      return;
+    }
+    Navigator.pop(
+      context,
+      (domain: _useDomain ? domain : null, publicPort: publicPort),
+    );
   }
 
   @override
@@ -630,11 +658,23 @@ class _PanelAddressDialogState extends State<_PanelAddressDialog> {
             decoration: InputDecoration(labelText: 'Домен', errorText: _error),
             onSubmitted: (_) => _submit(),
           ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _publicPort,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: 'Внешний HTTPS-порт панели',
+            hintText: '443 (или текущий при обновлении)',
+            errorText: _portError,
+          ),
+          onChanged: (_) => setState(() => _portError = null),
+          onSubmitted: (_) => _submit(),
+        ),
         const SizedBox(height: 8),
         Text(
           _useDomain
-              ? 'Направь домен на VPS и открой TCP-порты 80 и 443.'
-              : 'Для IPv4 нужен публичный адрес VPS и доступные TCP-порты 80 и 443.',
+              ? 'Направь домен на VPS. Открой TCP-порт 80 для сертификата и выбранный HTTPS-порт.'
+              : 'Нужен публичный IPv4 VPS. Открой TCP-порт 80 для сертификата и выбранный HTTPS-порт.',
         ),
       ],
     ),

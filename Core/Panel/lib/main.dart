@@ -8,12 +8,14 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
 
+import 'configured_ports.dart';
+
 const fields = <String, Map<String, String>>{
   'RoVS': {
     'url': 'Адрес API ядра',
     'token': 'API-токен',
     'host': 'Публичный хост',
-    'port': 'Порт',
+    'port': 'Публичный порт сервера (для конфигов)',
     'hashes': 'Хеши звонков (если нужны)',
     'caPem': 'CA в формате PEM (для частного сертификата)',
   },
@@ -21,7 +23,7 @@ const fields = <String, Map<String, String>>{
     'url': 'Адрес API ядра',
     'token': 'API-токен',
     'host': 'Публичный хост',
-    'port': 'Порт',
+    'port': 'Публичный порт сервера (для конфигов)',
     'hashes': 'Хеши звонков (если нужны)',
     'caPem': 'CA в формате PEM (для частного сертификата)',
   },
@@ -1021,7 +1023,9 @@ class _PanelState extends State<Panel> {
                             subtitle: Text(
                               (settings[protocol] as Record?)?.isNotEmpty ==
                                       true
-                                  ? 'Сервер настроен'
+                                  ? configuredPorts(protocol, (settings[protocol] as Record?) ?? {}).isEmpty
+                                      ? 'Сервер настроен'
+                                      : configuredPorts(protocol, (settings[protocol] as Record?) ?? {})
                                   : 'Требуется настройка сервера',
                             ),
                             trailing: const Icon(Icons.edit_outlined),
@@ -1543,12 +1547,21 @@ class _InlineCoreFormState extends State<InlineCoreForm> {
     child: TextField(
       controller: controllers[key],
       obscureText: key == 'token',
+      keyboardType: key == 'port' ? TextInputType.number : TextInputType.text,
+      inputFormatters: key == 'port' ? [FilteringTextInputFormatter.digitsOnly] : null,
       maxLines: key == 'caPem' || key == 'hashes' ? 3 : 1,
       decoration: InputDecoration(labelText: fields[widget.protocol]![key]),
     ),
   );
 
   void save() {
+    if (controllers['port'] case final controller?) {
+      final port = int.tryParse(controller.text.trim());
+      if (port == null || port < 1 || port > 65535) {
+        setState(() => error = 'Порт должен быть от 1 до 65535.');
+        return;
+      }
+    }
     final values = <String, dynamic>{
       for (final entry in controllers.entries) entry.key: entry.value.text,
     };
@@ -1689,6 +1702,8 @@ class _InlineCoreFormState extends State<InlineCoreForm> {
             'Настройки ${widget.protocol}',
             style: Theme.of(context).textTheme.titleLarge,
           ),
+          const SizedBox(height: 8),
+          const Text('Порты и адреса существующих серверов. Сохранение не меняет порт прослушивания службы на VPS.'),
           const SizedBox(height: 14),
           if (controllers.containsKey('hashes')) input('hashes'),
           if (widget.protocol == 'ToTS') ...[

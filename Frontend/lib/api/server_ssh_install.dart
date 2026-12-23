@@ -7,6 +7,8 @@ import 'dart:math';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/services.dart';
 
+import 'panel_public_port.dart';
+
 enum SshServerProtocol {
   rovs('RoVS'),
   tots('ToTS'),
@@ -41,6 +43,7 @@ Future<ServerInstallResult> installServerOverSsh({
   required String? passphrase,
   required String sudoPassword,
   String? panelDomain,
+  int? panelPublicPort,
   required Future<bool> Function(String algorithm, String fingerprint)
   verifyHost,
   required void Function(String, int?) onProgress,
@@ -53,6 +56,10 @@ Future<ServerInstallResult> installServerOverSsh({
   }
   if (panelDomain != null && !validPanelDomain(panelDomain)) {
     throw ArgumentError('Некорректное доменное имя.');
+  }
+  if (panelPublicPort != null &&
+      (!validPanelPublicPort(panelPublicPort) || panelPublicPort == port)) {
+    throw ArgumentError('Некорректный HTTPS-порт панели или конфликт с SSH.');
   }
   final keys =
       privateKey == null ? null : SSHKeyPair.fromPem(privateKey, passphrase);
@@ -109,7 +116,7 @@ Future<ServerInstallResult> installServerOverSsh({
             : '';
     final panelSetup =
         protocol == SshServerProtocol.panel
-            ? 'export LALUNE_PANEL_NAME=${panelDomain ?? host} LALUNE_PANEL_TLS=${panelDomain == null ? 'ip' : 'domain'}'
+            ? 'export LALUNE_PANEL_NAME=${panelDomain ?? host} LALUNE_PANEL_TLS=${panelDomain == null ? 'ip' : 'domain'} LALUNE_PANEL_PUBLIC_PORT=${panelPublicPort ?? ''}'
             : '';
     final script = '''
 main() {
