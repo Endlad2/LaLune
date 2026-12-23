@@ -1,14 +1,46 @@
+# Resolve the public HTTPS port without touching the service or firewall.
+panel_public_port() {
+  local public_port="$1" env_file="$2" ssh_port="$3" local_port="$4"
+  if [ -z "$public_port" ]; then
+    public_port=$(python3 - "$env_file" <<'PYPORT'
+from pathlib import Path
+from urllib.parse import urlsplit
+import sys
+file = Path(sys.argv[1])
+for line in (file.read_text().splitlines() if file.exists() else []):
+    if line.startswith("PANEL_PUBLIC_URL="):
+        try:
+            print(urlsplit(line.split("=", 1)[1]).port or 443)
+        except ValueError:
+            print(443)
+        break
+else:
+    print(443)
+PYPORT
+)
+  fi
+  if ! [[ "$public_port" =~ ^[1-9][0-9]{0,4}$ ]] ||
+     (( public_port > 65535 || public_port == 80 || public_port == ssh_port || public_port == local_port )); then
+    echo 'Некорректный HTTPS-порт панели или конфликт с SSH/локальной службой.' >&2
+    return 1
+  fi
+  printf '%s\n' "$public_port"
+}
+
 configure_https() {
   local name="$LALUNE_PANEL_NAME" acme=/var/www/lalune-acme
   local nginx_file=/etc/nginx/conf.d/lalune-panel.conf state=/etc/lalune-panel/https.env
-  local url="https://$name" cert cert_name candidate
+  local public_port url cert cert_name candidate
+  public_port=$(panel_public_port "${LALUNE_PANEL_PUBLIC_PORT:-}" /etc/lalune-panel/server.env "$ROVS_SSH_PORT" "$LALUNE_PANEL_PORT") || return 1
+  url="https://$name"
+  [ "$public_port" = 443 ] || url="$url:$public_port"
   if grep -Fxq "PANEL_PUBLIC_URL=$url" /etc/lalune-panel/server.env; then
     local existing_password
     existing_password=$(cat /etc/lalune-panel/admin.password)
-    if ! { curl -fsS --max-time 10 --resolve "$name:443:127.0.0.1" "$url/api/auth/mode" 2>/dev/null |
+    if ! { curl -fsS --max-time 10 --resolve "$name:$public_port:127.0.0.1" "$url/api/auth/mode" 2>/dev/null |
          python3 -c 'import json,sys; assert json.load(sys.stdin).get("password") is True' 2>/dev/null; } &&
        ! printf 'user = "admin:%s"\n' "$existing_password" | curl --config - -fsS --max-time 10 \
-         --resolve "$name:443:127.0.0.1" "$url/api/groups" |
+         --resolve "$name:$public_port:127.0.0.1" "$url/api/groups" |
          python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin)["groups"], list)'; then
       echo 'Существующий HTTPS-маршрут LaLune не отвечает. Проверь прокси для этого адреса.'
       return 1
@@ -126,7 +158,7 @@ CONF
     http_vhost "308 $url\$request_uri"
     cat <<CONF
 server {
-    listen 443 ssl;
+    listen $public_port ssl;
     server_name $name;
     ssl_certificate $cert/fullchain.pem;
     ssl_certificate_key $cert/privkey.pem;
@@ -172,7 +204,7 @@ CONF
     done
     return 1
   }
-  if ! check_panel_route --resolve "$name:443:127.0.0.1"; then
+  if ! check_panel_route --resolve "$name:$public_port:127.0.0.1"; then
     restore_nginx
     echo 'Локальный HTTPS-маршрут занят другим сайтом. Проверь server_name и listen в Nginx.'
     return 1
@@ -183,7 +215,7 @@ CONF
     return 1
   fi
   if ! printf 'user = "%s"\n' "admin:$password" | curl --config - --silent --show-error --fail --max-time 10 \
-       --resolve "$name:443:127.0.0.1" "$url/api/groups" |
+       --resolve "$name:$public_port:127.0.0.1" "$url/api/groups" |
        python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin)["groups"], list)'; then
     restore_nginx
     echo 'Панель не подтвердила авторизацию или API недоступен.'

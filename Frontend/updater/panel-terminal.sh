@@ -65,7 +65,7 @@ if [ "${2:-}" = "--existing-nginx" ]; then
   settings=/etc/lalune-panel/server.env
   route=/etc/nginx/conf.d/lalune-panel.conf
   origin=$(sed -n 's/^PANEL_PUBLIC_URL=//p' "$settings")
-  [[ "$origin" =~ ^https://[A-Za-z0-9.-]+$ ]]
+  [[ "$origin" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]
   grep -Eq '^[[:space:]]*auth_basic "LaLune Panel";|location = /lalune-session-check' "$route"
   if ! grep -qF "proxy_pass http://127.0.0.1:$port/;" "$route"; then
     test "$(grep -cF '    location ^~ /config/ {' "$route")" -eq 1
