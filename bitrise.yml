@@ -49,7 +49,6 @@ stages:
     workflows:
       - macos: {}
 
-triggers:
-  push:
-    - branch: main
-      pipeline: apple
+trigger_map:
+  - push_branch: main
+    pipeline: apple
