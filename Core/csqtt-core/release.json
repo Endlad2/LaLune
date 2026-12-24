@@ -1,0 +1,79 @@
+{
+  "repository": "Endlad2/csqtt-core",
+  "tag": "2026.12.24.14.05",
+  "commit": "511b313ec63590a8145d5800a3716e517888b257",
+  "assets": {
+    "client-linux-arm64": {
+      "sha256": "8e286e1fb12ed56ea5d1e3342305cd24caff6269b091ab4c76af0d01353c65a0",
+      "size": 9510728
+    },
+    "client-linux-armv7": {
+      "sha256": "8a697886489d93d01336ab4f91fda481a8362316199cb20c77fbb93c11422862",
+      "size": 8065952
+    },
+    "client-linux-i686": {
+      "sha256": "8365e761beaeba1b58693dc2634ae59f177a05f508a43923c34b667f8fcf9be9",
+      "size": 9740964
+    },
+    "client-linux-x86_64": {
+      "sha256": "0017973c71f08fed6f80e338caeca6f8bbade4cfc3002ede84323b8f0081a1a2",
+      "size": 11397528
+    },
+    "client-macos-universal": {
+      "sha256": "ddd9a4fa5f8a3fd1596bcd586c49998761fe656bc43f6913f1d4c50b57c2574a",
+      "size": 19566640
+    },
+    "client-macos-x86_64": {
+      "sha256": "119a0c8a5d4ed4adee6bc1f4a6ef6f001c949ce615b58cb23567fd4a3431c748",
+      "size": 10478944
+    },
+    "client-openwrt-aarch64": {
+      "sha256": "17f15ecf558ff4a8e196975e6162201d4f797183f3a1812ad12280178310ab1d",
+      "size": 9009080
+    },
+    "client-openwrt-armv5": {
+      "sha256": "d1c80b827e63a1edc2bbd0ab880a86a8f699346101ad57e435ec37488c562fb8",
+      "size": 8560632
+    },
+    "client-openwrt-armv7": {
+      "sha256": "bca0daa61079bc6e349de06b39880b7bd0149e732640fb512d014e52f6a731a3",
+      "size": 8407624
+    },
+    "client-openwrt-i386": {
+      "sha256": "f00b96161a88fef7861d995fad7f9203dd24e2aae6a595d611bb124f3e432a12",
+      "size": 9077364
+    },
+    "client-openwrt-mips": {
+      "sha256": "020ac412391f24142f596f557eb4f174d8d83c444b3c48f96fc9966793a2c367",
+      "size": 11161368
+    },
+    "client-openwrt-mipsel_24kc": {
+      "sha256": "2c339ff1cffcb81b78c133d4fb62266e2254ba78256a936caf017bcbe5eb9d62",
+      "size": 11144160
+    },
+    "client-openwrt-x86_64": {
+      "sha256": "4cbce8a66a672709aaeb62d3d9e84a24d1cee1bed37368cfe64c3ef88fd01ac6",
+      "size": 10702392
+    },
+    "client-windows-x86_64.exe": {
+      "sha256": "aa7668d6702a6c35f8f6cef89e4a95524c636ccd22d03aab9d231edcf4317f88",
+      "size": 10763776
+    },
+    "libclient-android-arm64-v8a.so": {
+      "sha256": "bbae52185d978036505aa30d2eda6c291e9e96dd96ce4c44043176df101a6fa9",
+      "size": 9423960
+    },
+    "libclient-android-armeabi-v7a.so": {
+      "sha256": "711200953183df4ea3fdd997b3cc293ebf8ef032e3be3b302a890bf959585731",
+      "size": 6899344
+    },
+    "libclient-android-x86_64.so": {
+      "sha256": "7c5e176ba41b763bd203bf283f32f6baa2f9e2ca1bba30185b14643290e1c901",
+      "size": 11073640
+    },
+    "libcsqtt_ios_core.a": {
+      "sha256": "37f9b09f9cd518858c5d131547d12aff16ae30c54c898f2969d9aac7917e835a",
+      "size": 43198240
+    }
+  }
+}

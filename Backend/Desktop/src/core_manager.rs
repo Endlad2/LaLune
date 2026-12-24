@@ -6,6 +6,7 @@
 // и параллельно пишутся в logs.log (для watchdog'а).
 
 use anyhow::{anyhow, Result};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -22,14 +23,21 @@ pub const CSQTTR_URL_TEMPLATE: &str =
 
 pub const CSQTT_URL_TEMPLATE: &str =
     "https://github.com/Endlad2/csqtt-core/releases/download/{VER}/{FILE}";
-pub const ROVS_RELEASE: &str = "2026.12.09.06.50";
+pub const ROVS_RELEASE: &str = "2026.12.24.13.50.49";
 pub const CSQTT_219_RELEASE: &str = "2026.09.17.17.36";
+pub const CSQTT_RELEASE: &str = "2026.12.24.14.05";
+pub const CSQTTR_RELEASE: &str = "2026.12.24.15.07";
 const TOTS_URL_TEMPLATE: &str =
-    "https://github.com/Endlad2/LaLune/releases/latest/download/{FILE}";
+    "https://github.com/Endlad2/ToTS/releases/download/{VER}/{FILE}";
 pub const TOTS_CORE_VERSION: &str = match option_env!("TOTS_REVISION") {
     Some(revision) => revision,
-    None => "f818d3052312e6fb84917fd14c302697b611934e",
+    None => "4a168f938958ff47f33c9eb34b567adc500f64d1",
 };
+
+const CSQTT_RELEASE_JSON: &str = include_str!("../../../Core/csqtt-core/release.json");
+const CSQTT_219_RELEASE_JSON: &str = include_str!("../../../Core/csqtt-core/release-2.1.9.json");
+const CSQTTR_RELEASE_JSON: &str = include_str!("../../../Core/csqttr-core/release.json");
+const TOTS_RELEASE_JSON: &str = include_str!("../../../Core/ToTS/release.json");
 
 pub const PROXY_URL: &str = "http://31.77.148.203:8855/?url=";
 pub const USER_AGENT_BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -46,9 +54,8 @@ pub fn csqtt_asset_name() -> &'static str {
     { "client-linux-arm64" }
     #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
     { "client-linux-x86_64" }
-    // Apple Silicon запускает x86_64-сборку через Rosetta 2.
     #[cfg(target_os = "macos")]
-    { "client-macos-x86_64" }
+    { "client-macos-universal" }
     #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     { "client-unknown" }
 }
@@ -60,13 +67,20 @@ pub fn csqtt_local_filename() -> &'static str {
     { "csqtt-core" }
 }
 
+fn csqtt_219_asset_name() -> &'static str {
+    #[cfg(target_os = "macos")]
+    { "client-macos-x86_64" }
+    #[cfg(not(target_os = "macos"))]
+    { csqtt_asset_name() }
+}
+
 // ============================================================
 //  CSQTTR: имена ассетов
 // ============================================================
 
 pub fn csqttr_asset_name() -> &'static str {
     #[cfg(target_os = "macos")]
-    { "client-macos-x86_64" }
+    { "client-macos-universal" }
     #[cfg(not(target_os = "macos"))]
     { csqtt_asset_name() }
 }
@@ -213,12 +227,11 @@ pub fn tots_asset_name() -> &'static str {
     { "tots-client-x86_64-unknown-linux-gnu.tar.gz" }
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     { "tots-client-aarch64-unknown-linux-gnu.tar.gz" }
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    { "tots-client-aarch64-apple-darwin.tar.gz" }
+    #[cfg(target_os = "macos")]
+    { "tots-client-universal-apple-darwin.tar.gz" }
     #[cfg(any(
         all(target_os = "windows", not(target_arch = "x86_64")),
         all(target_os = "linux", not(any(target_arch = "x86_64", target_arch = "aarch64"))),
-        all(target_os = "macos", not(target_arch = "aarch64")),
         not(any(target_os = "windows", target_os = "linux", target_os = "macos"))
     ))]
     { "tots-client-unsupported" }
@@ -330,12 +343,14 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
 
 /// Скачивает LATEST для CSQTT.
 pub async fn fetch_latest_csqtt(client: &reqwest::Client, events: &EventBus) -> Option<String> {
-    fetch_latest_generic(client, events, LATEST_CSQTT_URL).await
+    let _ = (client, events);
+    Some(CSQTT_RELEASE.to_owned())
 }
 
 /// Скачивает LATEST для CSQTTR.
 pub async fn fetch_latest_csqttr(client: &reqwest::Client, events: &EventBus) -> Option<String> {
-    fetch_latest_generic(client, events, LATEST_CSQTTR_URL).await
+    let _ = (client, events);
+    Some(CSQTTR_RELEASE.to_owned())
 }
 
 /// Скачивает и кладёт ядро CSQTTR.
@@ -345,8 +360,21 @@ pub async fn download_csqttr(
     dest: &Path,
     events: &EventBus,
 ) -> Result<()> {
-    let url = CSQTTR_URL_TEMPLATE.replace("{VER}", version).replace("{FILE}", csqttr_asset_name());
-    download_binary(client, &url, dest, events).await
+    let _ = version;
+    let manifest: serde_json::Value = serde_json::from_str(CSQTTR_RELEASE_JSON)?;
+    let tag = manifest["tag"].as_str().ok_or_else(|| anyhow!("CSQTTR release tag missing"))?;
+    let asset = csqttr_asset_name();
+    let info = &manifest["assets"][asset];
+    let sha = info["sha256"].as_str().ok_or_else(|| anyhow!("CSQTTR asset unsupported"))?;
+    let size = info["size"].as_u64().ok_or_else(|| anyhow!("CSQTTR asset size missing"))?;
+    let url = CSQTTR_URL_TEMPLATE.replace("{VER}", tag).replace("{FILE}", asset);
+    download_binary(client, &url, dest, events).await?;
+    let bytes = tokio::fs::read(dest).await?;
+    if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != sha {
+        let _ = tokio::fs::remove_file(dest).await;
+        return Err(anyhow!("CSQTTR SHA-256 or size mismatch"));
+    }
+    Ok(())
 }
 
 async fn fetch_latest_generic(
@@ -412,11 +440,23 @@ pub async fn download_csqtt(
     dest: &Path,
     events: &EventBus,
 ) -> Result<()> {
+    let _ = version;
+    let manifest: serde_json::Value = serde_json::from_str(CSQTT_RELEASE_JSON)?;
+    let tag = manifest["tag"].as_str().ok_or_else(|| anyhow!("CSQTT release tag missing"))?;
     let file = csqtt_asset_name();
+    let info = &manifest["assets"][file];
+    let sha = info["sha256"].as_str().ok_or_else(|| anyhow!("CSQTT asset unsupported"))?;
+    let size = info["size"].as_u64().ok_or_else(|| anyhow!("CSQTT asset size missing"))?;
     let url = CSQTT_URL_TEMPLATE
-        .replace("{VER}", version)
+        .replace("{VER}", tag)
         .replace("{FILE}", file);
-    download_binary(client, &url, dest, events).await
+    download_binary(client, &url, dest, events).await?;
+    let bytes = tokio::fs::read(dest).await?;
+    if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != sha {
+        let _ = tokio::fs::remove_file(dest).await;
+        return Err(anyhow!("CSQTT SHA-256 or size mismatch"));
+    }
+    Ok(())
 }
 
 /// Скачивает CSQTT 2.1.9 строго из закреплённого релиза.
@@ -425,10 +465,22 @@ pub async fn download_csqtt_219(
     dest: &Path,
     events: &EventBus,
 ) -> Result<()> {
+    let manifest: serde_json::Value = serde_json::from_str(CSQTT_219_RELEASE_JSON)?;
+    let tag = manifest["tag"].as_str().ok_or_else(|| anyhow!("CSQTT 2.1.9 release tag missing"))?;
+    let file = csqtt_219_asset_name();
+    let info = &manifest["assets"][file];
+    let sha = info["sha256"].as_str().ok_or_else(|| anyhow!("CSQTT 2.1.9 asset unsupported"))?;
+    let size = info["size"].as_u64().ok_or_else(|| anyhow!("CSQTT 2.1.9 asset size missing"))?;
     let url = CSQTT_URL_TEMPLATE
-        .replace("{VER}", CSQTT_219_RELEASE)
-        .replace("{FILE}", csqtt_asset_name());
-    download_binary(client, &url, dest, events).await
+        .replace("{VER}", tag)
+        .replace("{FILE}", file);
+    download_binary(client, &url, dest, events).await?;
+    let bytes = tokio::fs::read(dest).await?;
+    if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != sha {
+        let _ = tokio::fs::remove_file(dest).await;
+        return Err(anyhow!("CSQTT 2.1.9 SHA-256 or size mismatch"));
+    }
+    Ok(())
 }
 
 pub async fn download_tots(
@@ -452,11 +504,16 @@ pub async fn download_tots(
         }
     }
 
+    let manifest: serde_json::Value = serde_json::from_str(TOTS_RELEASE_JSON)?;
+    let tag = manifest["tag"].as_str().ok_or_else(|| anyhow!("ToTS release tag missing"))?;
     let asset = tots_asset_name();
     if asset == "tots-client-unsupported" {
         return Err(anyhow!("ToTS desktop binary is not published for this platform/architecture"));
     }
-    let url = TOTS_URL_TEMPLATE.replace("{FILE}", asset);
+    let info = &manifest["assets"][asset];
+    let sha = info["sha256"].as_str().ok_or_else(|| anyhow!("ToTS asset unsupported"))?;
+    let size = info["size"].as_u64().ok_or_else(|| anyhow!("ToTS asset size missing"))?;
+    let url = TOTS_URL_TEMPLATE.replace("{VER}", tag).replace("{FILE}", asset);
     if let Some(parent) = dest.parent() { tokio::fs::create_dir_all(parent).await?; }
     let urls = [
         url.clone(),
@@ -470,6 +527,10 @@ pub async fn download_tots(
         let resp = match client.get(candidate).header("User-Agent", ua).send().await { Ok(v) => v, Err(_) => continue };
         if resp.status().as_u16() != 200 { continue; }
         let bytes = match resp.bytes().await { Ok(v) if v.len() > 1024 => v, _ => continue };
+        if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != sha {
+            events.emit(Event::log("[DOWNLOAD][ToTS] SHA-256 or size mismatch".to_string()));
+            continue;
+        }
         let extracted: Vec<u8> = {
             #[cfg(target_os = "windows")]
             {

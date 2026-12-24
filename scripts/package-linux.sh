@@ -3,7 +3,7 @@
 # Run on a native Linux runner after build.py and ToTS have completed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${PACKAGE_VERSION:?}" "${PACKAGE_ARCH:?}" "${PACKAGE_BUILD:?}" "${TOTS_REVISION:?}"
+: "${PACKAGE_VERSION:?}" "${PACKAGE_ARCH:?}" "${PACKAGE_BUILD:?}"
 case "$PACKAGE_ARCH" in
     amd64) rpm_arch=x86_64; asset=client-linux-x86_64; machine='Advanced Micro Devices X86-64' ;;
     arm64) rpm_arch=aarch64; asset=client-linux-arm64; machine='AArch64' ;;
@@ -35,43 +35,34 @@ StartupNotify=true
 StartupWMClass=lalune
 DESKTOP
 printf '%s\n' "$PACKAGE_BUILD" > "$prefix/PACKAGE_BUILD"
-download() {
-    local repo="$1" tag="$2" asset="$3" dest="$4"
-    curl -fL --retry 3 --connect-timeout 30 --max-time 600 -o "$dest" "https://github.com/Endlad2/$repo/releases/download/$tag/$asset"
-    test -s "$dest"
-}
-# Exact reviewed release tags; do not download anything in install/postinst.
-csqtt=2026.10.23.20.54
-csqtt219=2026.09.17.17.36
-csqttr=2026.11.14.07.32
+# Exact reviewed release tags live in the core manifests; every download is
+# verified against the pinned SHA-256 and size.
+csqtt=$(python3 -c 'import json; print(json.load(open("Core/csqtt-core/release.json"))["tag"])')
+csqtt219=$(python3 -c 'import json; print(json.load(open("Core/csqtt-core/release-2.1.9.json"))["tag"])')
+csqttr=$(python3 -c 'import json; print(json.load(open("Core/csqttr-core/release.json"))["tag"])')
+tots_version=$(python3 -c 'import json; print(json.load(open("Core/ToTS/release.json"))["commit"])')
 cores="$prefix/cores"
-core_cache="$PWD/.cache/linux-package-cores/$PACKAGE_ARCH"
-if [ "${GITHUB_ACTIONS:-}" != true ]; then core_cache="$tmp/cores"; fi
-mkdir -p "$core_cache"
-for core in csqtt-core csqtt-219 csqttr-core rovs-core; do
-    if [ ! -s "$core_cache/$core" ]; then
-        case "$core" in
-            csqtt-core) download csqtt-core "$csqtt" "$asset" "$tmp/$core" ;;
-            csqtt-219) download csqtt-core "$csqtt219" "$asset" "$tmp/$core" ;;
-            csqttr-core) download csqttr-core "$csqttr" "$asset" "$tmp/$core" ;;
-            rovs-core) python3 scripts/fetch-rovs-asset.py "$asset" "$tmp/$core" ;;
-        esac
-        mv "$tmp/$core" "$core_cache/$core"
-    fi
-    install -m 755 "$core_cache/$core" "$cores/$core"
-done
+python3 scripts/fetch-core-asset.py csqtt-core "$asset" "$cores/csqtt-core"
+python3 scripts/fetch-core-asset.py csqtt-219 "$asset" "$cores/csqtt-219"
+python3 scripts/fetch-core-asset.py csqttr-core "$asset" "$cores/csqttr-core"
+python3 scripts/fetch-core-asset.py RoVS "$asset" "$cores/rovs-core"
+python3 scripts/fetch-core-asset.py ToTS "tots-client-$rpm_arch-unknown-linux-gnu.tar.gz" "$tmp/tots.tar.gz"
+mkdir -p "$tmp/tots-unpack"
+tar -xzf "$tmp/tots.tar.gz" -C "$tmp/tots-unpack"
+tots_bin="$(find "$tmp/tots-unpack" -type f -name tots-client -print -quit)"
+test -n "$tots_bin"
+install -m 755 "$tots_bin" "$cores/tots-client"
 install -m 755 "Output/lalune-jorey-linux-$rpm_arch" "$cores/lalune-jorey"
 sed -n 's/^version = "\([^"]*\)"/\1/p' Core/Jorey/Cargo.toml > "$cores/LATEST.Jorey"
 test -s "$cores/LATEST.Jorey"
 install -m 755 "Output/lalune-soar-linux-$rpm_arch" "$cores/lalune-soar"
 awk -F '"' '/^version = "/ { print $2; exit }' Core/Soar/Cargo.toml > "$cores/LATEST.Soar"
 test -s "$cores/LATEST.Soar"
-install -m 755 tots-source/target/release/tots-client "$cores/tots-client"
 printf '%s\n' "$csqtt" > "$cores/LATEST.Csqtt"
 printf '%s\n' "$csqtt219" > "$cores/LATEST.CSQTT-2.1.9"
 printf '%s\n' "$csqttr" > "$cores/LATEST.CSQTTR"
 python3 -c 'import json; print(json.load(open("Core/RoVS/release.json"))["tag"])' > "$cores/LATEST.RoVS"
-printf '%s\n' "$TOTS_REVISION" > "$cores/LATEST.ToTS"
+printf '%s\n' "$tots_version" > "$cores/LATEST.ToTS"
 chmod 755 "$cores/"*-core "$cores/csqtt-219" "$cores/tots-client"
 # Reject mixed-architecture bundles, including compressed embedded VK helper.
 gzip -dc "Backend/Desktop/assets/token-fetcher-linux-$PACKAGE_ARCH.gz" > "$tmp/token-fetcher"
@@ -83,15 +74,15 @@ doc="$root/usr/share/doc/lalune"
 cp LICENSE "$doc/copyright"
 cp NOTICE "$doc/NOTICE"
 cp -r LICENSES "$doc/LICENSES"
-cp tots-source/LICENSE "$doc/ToTS-LICENSE"
-cp tots-source/NOTICE "$doc/ToTS-NOTICE"
+cp "$tmp/tots-unpack/LICENSE" "$doc/ToTS-LICENSE"
+cp "$tmp/tots-unpack/NOTICE" "$doc/ToTS-NOTICE"
 cat > "$doc/bundled-sources.txt" <<SOURCES
 LaLune: https://github.com/Endlad2/LaLune/tree/$PACKAGE_BUILD
 CSQTT: https://github.com/Endlad2/csqtt-core/tree/$csqtt
 CSQTT 2.1.9: https://github.com/Endlad2/csqtt-core/tree/$csqtt219
 CSQTTR: https://github.com/Endlad2/csqttr-core/tree/$csqttr
 RoVS: https://github.com/Endlad2/RoVS/tree/$(cat "$cores/LATEST.RoVS")
-ToTS: https://github.com/Endlad2/ToTS/tree/$TOTS_REVISION
+ToTS: https://github.com/Endlad2/ToTS/tree/$tots_version
 SOURCES
 # DEB/RPM include the same complete payload and no downloading maintainer scripts.
 mkdir "$root/DEBIAN"

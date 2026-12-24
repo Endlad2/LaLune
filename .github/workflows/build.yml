@@ -21,7 +21,7 @@ env:
   PYTHONUTF8: "1"
   FLUTTER_VERSION: "3.47.5"
   RUST_VERSION: "stable"
-  TOTS_REVISION: f818d3052312e6fb84917fd14c302697b611934e
+  TOTS_REVISION: 4a168f938958ff47f33c9eb34b567adc500f64d1
 
 concurrency:
   group: lalune-build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
@@ -317,14 +317,6 @@ jobs:
       - name: Generate icons
         run: python make_icons.py
 
-      - name: Checkout ToTS
-        uses: actions/checkout@v4
-        with:
-          repository: Endlad2/ToTS
-          ref: ${{ env.TOTS_REVISION }}
-          path: tots-source
-          persist-credentials: false
-
       - name: Identify build tools
         id: tools
         shell: bash
@@ -332,17 +324,6 @@ jobs:
           tools=$(rustc -vV)
           id=$(printf '%s\n' "$tools" | sha256sum | cut -d' ' -f1)
           echo "id=$id" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@v4
-        id: tots
-        with:
-          path: tots-source/target/release/tots-client
-          key: tots-${{ matrix.runner }}-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
-
-      - name: Build Linux ToTS core
-        if: steps.tots.outputs.cache-hit != 'true'
-        working-directory: tots-source
-        run: cargo build --locked --release -p tots-client
 
       - uses: actions/cache@v4
         id: backend
@@ -363,20 +344,10 @@ jobs:
           LALUNE_CACHED_FRONTEND: ${{ steps.frontend.outputs.cache-hit }}
         run: python build.py --ci --no-clean --target linux
 
-      - name: Package Linux ToTS core
+      - name: Download pinned ToTS core
         run: |
           set -euo pipefail
-          printf '%s\n' "$TOTS_REVISION" > tots-source/target/release/LATEST.ToTS
-          tar -czf Output/tots-client-${{ matrix.rust_arch }}-unknown-linux-gnu.tar.gz \
-            -C tots-source/target/release tots-client LATEST.ToTS \
-            -C "$PWD/tots-source" LICENSE NOTICE Providers/jazz-session/LICENSE
-
-      - uses: actions/cache@v4
-        id: package_cores
-        with:
-          path: .cache/linux-package-cores
-          key: linux-package-cores-${{ matrix.arch }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', 'scripts/package-linux.sh') }}
-
+          python3 scripts/fetch-core-asset.py ToTS "tots-client-${{ matrix.rust_arch }}-unknown-linux-gnu.tar.gz" "Output/tots-client-${{ matrix.rust_arch }}-unknown-linux-gnu.tar.gz"
       - name: Fetch Jorey for the Linux packages
         uses: actions/download-artifact@v4
         with:
@@ -500,14 +471,6 @@ jobs:
       - name: Flutter doctor (diagnostics)
         run: flutter doctor -v
 
-      - name: Checkout ToTS
-        uses: actions/checkout@v4
-        with:
-          repository: Endlad2/ToTS
-          ref: ${{ env.TOTS_REVISION }}
-          path: tots-source
-          persist-credentials: false
-
       - name: Identify build tools
         id: tools
         shell: bash
@@ -515,19 +478,6 @@ jobs:
           tools=$(rustc -vV)
           id=$(printf '%s\n' "$tools" | sha256sum | cut -d' ' -f1)
           echo "id=$id" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@v4
-        id: tots
-        with:
-          path: tots-source/target/x86_64-pc-windows-msvc/release/tots-client.exe
-          key: tots-windows-latest-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
-
-      - name: Build Windows ToTS core
-        if: steps.tots.outputs.cache-hit != 'true'
-        working-directory: tots-source
-        shell: pwsh
-        run: |
-          cargo build --locked --release --target x86_64-pc-windows-msvc -p tots-client
 
       - uses: actions/cache@v4
         id: backend
@@ -553,6 +503,20 @@ jobs:
           name: Soar-x86_64-pc-windows-msvc
           path: Installer/launcher
 
+      - name: Download pinned ToTS core for the installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/fetch-core-asset.py ToTS tots-client-x86_64-pc-windows-msvc.zip Output/tots-client-x86_64-pc-windows-msvc.zip
+          rm -rf "$RUNNER_TEMP/tots-local"
+          mkdir -p "$RUNNER_TEMP/tots-local"
+          python - <<'PY'
+          import os, zipfile
+          zipfile.ZipFile('Output/tots-client-x86_64-pc-windows-msvc.zip').extractall(
+              os.path.join(os.environ['RUNNER_TEMP'], 'tots-local'))
+          PY
+          echo "LALUNE_TOTS_CLIENT=$RUNNER_TEMP/tots-local/tots-client.exe" >> "$GITHUB_ENV"
+          echo "TOTS_REVISION=$(python -c 'import json; print(json.load(open("Core/ToTS/release.json"))["commit"])')" >> "$GITHUB_ENV"
       - name: Build (CI mode)
         shell: cmd
         env:
@@ -568,27 +532,6 @@ jobs:
             python scripts/bundle-desktop-soar.py "Output/$zip" Installer/launcher/lalune-soar-windows-x86_64.exe \
               --windows-runtime Installer/launcher/lalune-jorey-windows-x86_64.zip
           done
-
-      - name: Set Windows ToTS path
-        shell: pwsh
-        run: '"LALUNE_TOTS_CLIENT=$PWD/tots-source/target/x86_64-pc-windows-msvc/release/tots-client.exe" >> $env:GITHUB_ENV'
-
-      - name: Package Windows ToTS core
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'wintun.zip'
-          Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $archive
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') {
-            throw 'Wintun SHA-256 mismatch'
-          }
-          Expand-Archive $archive (Join-Path $env:RUNNER_TEMP 'wintun-dist') -Force
-          $stage = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'tots-windows')
-          Copy-Item $env:LALUNE_TOTS_CLIENT, tots-source/LICENSE, tots-source/NOTICE $stage
-          Copy-Item tots-source/Providers/jazz-session/LICENSE (Join-Path $stage 'JAZZ-SESSION-LICENSE')
-          Copy-Item "$env:RUNNER_TEMP/wintun-dist/wintun/bin/amd64/wintun.dll" $stage
-          Copy-Item "$env:RUNNER_TEMP/wintun-dist/wintun/LICENSE.txt" (Join-Path $stage 'WINTUN-LICENSE.txt')
-          Set-Content -LiteralPath (Join-Path $stage 'LATEST.ToTS') -Value $env:TOTS_REVISION -Encoding ascii
-          Compress-Archive -Path "$stage/*" -DestinationPath Output/tots-client-x86_64-pc-windows-msvc.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -637,24 +580,10 @@ jobs:
           id=$(printf '%s\n' "$tools" | sha256sum | cut -d' ' -f1)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v4
-        id: cores
-        with:
-          path: .cache/openwrt-ci/cores.zip
-          key: openwrt-cores-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}
-
-      - uses: actions/cache@v4
-        id: backend
-        with:
-          path: Backend/OpenWRT/output/
-          key: openwrt-backend-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
-
       - name: Build OpenWRT backend + bundled cores
-        if: steps.backend.outputs.cache-hit != 'true'
         working-directory: Backend/OpenWRT
         env:
           OPENWRT_SDK_ARMSR_DRIVE_IDS: ${{ vars.OPENWRT_SDK_ARMSR_DRIVE_IDS || '1ItQmGSrW-kIit2qkCZGbTLO4N9bVWaqa 1DInTBoivm4B60qcuHc78uBdB7Anr5hSl 16aBBzfqFkRB8VGBilxSB48e8aYp25xp2' }}
-          LALUNE_OPENWRT_CORE_CACHE: ${{ github.workspace }}/.cache/openwrt-ci/cores.zip
         run: |
           set -o pipefail
           chmod +x build.sh
@@ -720,24 +649,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends curl zstd zip unzip cmake jq qemu-user
 
-      - uses: actions/cache@v4
-        id: cores
-        with:
-          path: .cache/openwrt-ci/cores.zip
-          key: openwrt-cores-ramips-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-ramips.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}
-
-      - uses: actions/cache@v4
-        id: backend
-        with:
-          path: Backend/OpenWRT/output/
-          key: openwrt-backend-ramips-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-ramips.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
-
       - name: Build ramips (mipsel_24kc) backend and bundled cores
-        if: steps.backend.outputs.cache-hit != 'true'
         working-directory: Backend/OpenWRT
         env:
           OPENWRT_SDK_RAMIPS_DRIVE_IDS: ${{ vars.OPENWRT_SDK_RAMIPS_DRIVE_IDS || '1oUyfCjXg0Ghwgsw2g209EkFlVHjoVyib 1IsUItWOoI7DTZNnL5JEmSWQ_njWCaDeY 1u5mINbNwg-hABM6CtYB2RgdzmAXw-SQZ' }}
-          LALUNE_OPENWRT_CORE_CACHE: ${{ github.workspace }}/.cache/openwrt-ci/cores.zip
         run: bash build-ramips.sh
 
       - name: Smoke-test the ramips backend under QEMU
@@ -872,23 +787,9 @@ jobs:
           path: .cache/openwrt-multiarch/zig-linux-x86_64-0.13.0.tar.xz
           key: openwrt-zig-v1-linux-x86_64-0.13.0-d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
 
-      - uses: actions/cache@v4
-        id: cores
-        with:
-          path: .cache/openwrt-ci/cores.zip
-          key: openwrt-cores-${{ matrix.abi }}-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-multiarch.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}
-
-      - uses: actions/cache@v4
-        id: backend
-        with:
-          path: Backend/OpenWRT/output/
-          key: openwrt-backend-${{ matrix.abi }}-nightly-2026-11-06-${{ hashFiles('Backend/OpenWRT/build-multiarch.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}-${{ hashFiles('Backend/OpenWRT/src/**', 'Backend/OpenWRT/Cargo.*', 'Backend/OpenWRT/build.rs', 'Backend/Desktop/src/config.rs', 'Backend/*.rs') }}
-
       - name: Build ${{ matrix.abi }} backend and bundled cores (+ smoke test)
-        if: steps.backend.outputs.cache-hit != 'true'
         working-directory: Backend/OpenWRT
-        env:
-          LALUNE_OPENWRT_CORE_CACHE: ${{ github.workspace }}/.cache/openwrt-ci/cores.zip
+        env: {}
         run: |
           set -o pipefail
           # Логи job требуют прав администратора, поэтому хвост вывода попадает
@@ -1074,18 +975,6 @@ jobs:
           rm -rf Frontend/assets
           cp -r Assets Frontend/assets
 
-      - name: Resolve Android core release tags
-        id: upstream
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for repo in csqtt-core csqttr-core; do
-            tag=$(gh api "repos/Endlad2/$repo/releases/latest" --jq .tag_name)
-            test -n "$tag" && test "$tag" != null
-            echo "$repo=$tag" >> "$GITHUB_OUTPUT"
-          done
-
       - uses: actions/cache@v4
         id: published_cores
         with:
@@ -1094,106 +983,25 @@ jobs:
             Frontend/android/app/src/main/jniLibs/*/libcsqtt219.so
             Frontend/android/app/src/main/jniLibs/*/libcsqttr-android-*.so
             Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
-          key: android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml') }}
+          key: android-published-${{ hashFiles('Core/csqtt-core/release.json', 'Core/csqtt-core/release-2.1.9.json', 'Core/csqttr-core/release.json', 'Core/RoVS/release.json', 'scripts/fetch-core-asset.py', '.github/workflows/build.yml') }}
 
+      - name: Download pinned Android ToTS core
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fetch-core-asset.py ToTS tots-android-multiabi.zip tots-android-multiabi.zip
       - name: Download core binaries (jniLibs)
         if: steps.published_cores.outputs.cache-hit != 'true'
-        env:
-          CSQTT_TAG: ${{ steps.upstream.outputs.csqtt-core }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p Frontend/android/app/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}
-          curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/arm64-v8a/libclient-android-arm64-v8a.so \
-            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-arm64-v8a.so
-          curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/armeabi-v7a/libclient-android-armeabi-v7a.so \
-            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-armeabi-v7a.so
-          curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/x86_64/libclient-android-x86_64.so \
-            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-x86_64.so
-
-          # CSQTT 2.1.9: pinned release, kept under distinct names so it
-          # coexists with the current core in the same APK.
-          curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/arm64-v8a/libcsqtt219.so \
-            https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/libclient-android-arm64-v8a.so
-          curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/armeabi-v7a/libcsqtt219.so \
-            https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/libclient-android-armeabi-v7a.so
-          curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/x86_64/libcsqtt219.so \
-            https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/libclient-android-x86_64.so
-
-      - name: Download CSQTTR core binaries (jniLibs)
-        if: steps.published_cores.outputs.cache-hit != 'true'
-        env:
-          CSQTTR_TAG: ${{ steps.upstream.outputs.csqttr-core }}
-        run: |
-          set -euo pipefail
-          base="https://github.com/Endlad2/csqttr-core/releases/download/$CSQTTR_TAG"
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            curl -fL --retry 3 "$base/libclient-android-$abi.so" \
-              -o "Frontend/android/app/src/main/jniLibs/$abi/libcsqttr-android-$abi.so"
+            python3 scripts/fetch-core-asset.py csqtt-core "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/libclient-android-$abi.so"
+            python3 scripts/fetch-core-asset.py csqtt-219 "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/libcsqtt219.so"
+            python3 scripts/fetch-core-asset.py csqttr-core "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/libcsqttr-android-$abi.so"
+            python3 scripts/fetch-core-asset.py RoVS "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/librovs-android-$abi.so"
           done
-
-      - name: Download verified RoVS Android binaries
-        if: steps.published_cores.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            python3 scripts/fetch-rovs-asset.py "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/librovs-android-$abi.so"
-          done
-
-      - uses: actions/cache@v4
-        id: tots
-        with:
-          path: tots-android-multiabi.zip
-          key: android-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
-
-      - name: Checkout ToTS
-        if: steps.tots.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: Endlad2/ToTS
-          ref: ${{ env.TOTS_REVISION }}
-          path: tots-source
-          persist-credentials: false
-
-      - name: Build and package Android ToTS core
-        if: steps.tots.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
-          staging="$(mktemp -d)"
-          trap 'rm -rf "$staging"' EXIT
-          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
-            case "$target" in
-              aarch64-*) abi=arm64-v8a ;;
-              armv7-*) abi=armeabi-v7a ;;
-              x86_64-*) abi=x86_64 ;;
-            esac
-            bash tots-source/scripts/build-android.sh "$target"
-            install -D -m 755 "tots-source/dist/android/$abi/libtots.so" \
-              "$staging/jniLibs/$abi/libtots.so"
-          done
-          install -m 644 tots-source/LICENSE tots-source/NOTICE "$staging/"
-          install -D -m 644 tots-source/Providers/jazz-session/LICENSE "$staging/Providers/jazz-session/LICENSE"
-          # Ревизия ядра кладётся и в архив, и в assets APK: приложение
-          # сравнивает их и понимает, что скачанное ядро новее встроенного.
-          printf '%s\n' "$TOTS_REVISION" > "$staging/LATEST.ToTS"
-          artifact="$PWD/tots-android-multiabi.zip"
-          (cd "$staging" && zip -qr "$artifact" .)
-
-      - name: Stage Android ToTS core
-        run: |
-          set -euo pipefail
-          staging=$(mktemp -d)
-          trap 'rm -rf "$staging"' EXIT
-          unzip -q tots-android-multiabi.zip -d "$staging"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            install -D -m 755 "$staging/jniLibs/$abi/libtots.so" \
-              "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
-          done
-          install -m 644 "$staging/LATEST.ToTS" Frontend/assets/LATEST.ToTS
-
       - name: Build Android local DNS resolver
         shell: bash
         run: |
@@ -1566,14 +1374,6 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           targets: aarch64-apple-ios
 
-      - name: Checkout CSQTT for iOS
-        uses: actions/checkout@v4
-        with:
-          repository: Endlad2/csqtt-core
-          ref: 181a0d9f162bb8040c255496af0aeb14828e612e
-          path: ios-core-source/csqtt
-          persist-credentials: false
-
       - name: Checkout CSQTT 2.1.9 for iOS
         uses: actions/checkout@v4
         with:
@@ -1582,22 +1382,14 @@ jobs:
           path: ios-core-source/csqtt219
           persist-credentials: false
 
-      - name: Checkout CSQTTR for iOS
-        uses: actions/checkout@v4
-        with:
-          repository: Endlad2/csqttr-core
-          ref: adac48fd380973121254fc2ccbf814f469e6f79b
-          path: ios-core-source/csqttr
-          persist-credentials: false
-
-      - name: Checkout RoVS for iOS
-        uses: actions/checkout@v4
-        with:
-          repository: Endlad2/RoVS
-          ref: e32ec8b2a4567270d1dac73cf50d5e7ad83d131b
-          path: ios-core-source/rovs
-          persist-credentials: false
-
+      - name: Download pinned iOS static libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ios-prebuilt
+          python3 scripts/fetch-core-asset.py csqtt-core libcsqtt_ios_core.a ios-prebuilt/libcsqtt_ios_core.a
+          python3 scripts/fetch-core-asset.py csqttr-core libcsqttr_ios_core.a ios-prebuilt/libcsqttr_ios_core.a
+          python3 scripts/fetch-core-asset.py RoVS librovs_ios_core.a ios-prebuilt/librovs_ios_core.a
       - name: Checkout ToTS for iOS
         uses: actions/checkout@v4
         with:
@@ -1616,7 +1408,7 @@ jobs:
 
       - name: Build all native iOS cores and the ToTS XCFramework
         run: |
-          bash scripts/build-ios-cores.sh ios-core-source
+          bash scripts/build-ios-cores.sh ios-core-source ios-prebuilt
           bash scripts/build-soar-ios.sh
           bash scripts/build-tots-ios.sh ios-core-source/tots
 
@@ -1993,173 +1785,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  build-macos-cores:
-    name: macOS cores
-    needs: [prepare-version, build-jorey-macos]
-    if: ${{ !cancelled() && needs.prepare-version.result == 'success' }}
-    permissions:
-      contents: read
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare-version.outputs.build_ref }}
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Identify Rust and macOS SDK
-        id: tools
-        run: |
-          { rustc -vV; xcodebuild -version; xcrun --show-sdk-version; } > "$RUNNER_TEMP/toolchain.txt"
-          echo "id=$(shasum -a 256 "$RUNNER_TEMP/toolchain.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@v4
-        id: core-csqtt-core
-        with:
-          path: macos-cores/csqtt-core
-          key: macos-core-${{ runner.arch }}-csqtt-core-181a0d9f162bb8040c255496af0aeb14828e612e-2026.10.23.20.54-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
-
-      - uses: actions/checkout@v4
-        if: steps.core-csqtt-core.outputs.cache-hit != 'true'
-        with:
-          repository: Endlad2/csqtt-core
-          ref: 181a0d9f162bb8040c255496af0aeb14828e612e
-          path: core-source
-          persist-credentials: false
-
-      - name: Build csqtt-core from source
-        if: steps.core-csqtt-core.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/build-macos-core.sh 'csqtt-core' 'rust-client' 'client' 'LATEST.Csqtt' '2026.10.23.20.54'
-          mkdir -p macos-cores
-          mv core-output macos-cores/csqtt-core
-          rm -rf core-source
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-core-csqtt-core
-          path: macos-cores/csqtt-core/*
-          if-no-files-found: error
-
-      - uses: actions/cache@v4
-        id: core-csqtt-219
-        with:
-          path: macos-cores/csqtt-219
-          key: macos-core-${{ runner.arch }}-csqtt-219-eda00fce6343430b40413da01791946dccb9c6ff-2026.09.17.17.36-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
-
-      - uses: actions/checkout@v4
-        if: steps.core-csqtt-219.outputs.cache-hit != 'true'
-        with:
-          repository: Endlad2/csqtt-core
-          ref: eda00fce6343430b40413da01791946dccb9c6ff
-          path: core-source
-          persist-credentials: false
-
-      - name: Build csqtt-219 from source
-        if: steps.core-csqtt-219.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/build-macos-core.sh 'csqtt-219' 'rust-client' 'client' 'LATEST.CSQTT-2.1.9' '2026.09.17.17.36'
-          mkdir -p macos-cores
-          mv core-output macos-cores/csqtt-219
-          rm -rf core-source
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-core-csqtt-219
-          path: macos-cores/csqtt-219/*
-          if-no-files-found: error
-
-      - uses: actions/cache@v4
-        id: core-csqttr-core
-        with:
-          path: macos-cores/csqttr-core
-          key: macos-core-${{ runner.arch }}-csqttr-core-adac48fd380973121254fc2ccbf814f469e6f79b-2026.11.14.07.32-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
-
-      - uses: actions/checkout@v4
-        if: steps.core-csqttr-core.outputs.cache-hit != 'true'
-        with:
-          repository: Endlad2/csqttr-core
-          ref: adac48fd380973121254fc2ccbf814f469e6f79b
-          path: core-source
-          persist-credentials: false
-
-      - name: Build csqttr-core from source
-        if: steps.core-csqttr-core.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/build-macos-core.sh 'csqttr-core' 'rust-client' 'client' 'LATEST.Csqttr' '2026.11.14.07.32'
-          mkdir -p macos-cores
-          mv core-output macos-cores/csqttr-core
-          rm -rf core-source
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-core-csqttr-core
-          path: macos-cores/csqttr-core/*
-          if-no-files-found: error
-
-      - uses: actions/cache@v4
-        id: core-rovs-core
-        with:
-          path: macos-cores/rovs-core
-          key: macos-core-${{ runner.arch }}-rovs-core-e32ec8b2a4567270d1dac73cf50d5e7ad83d131b-2026.12.09.06.50-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
-
-      - uses: actions/checkout@v4
-        if: steps.core-rovs-core.outputs.cache-hit != 'true'
-        with:
-          repository: Endlad2/RoVS
-          ref: e32ec8b2a4567270d1dac73cf50d5e7ad83d131b
-          path: core-source
-          persist-credentials: false
-
-      - name: Build rovs-core from source
-        if: steps.core-rovs-core.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/build-macos-core.sh 'rovs-core' 'rust-client' 'client' 'LATEST.RoVS' '2026.12.09.06.50'
-          mkdir -p macos-cores
-          mv core-output macos-cores/rovs-core
-          rm -rf core-source
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-core-rovs-core
-          path: macos-cores/rovs-core/*
-          if-no-files-found: error
-
-      - uses: actions/cache@v4
-        id: core-tots-client
-        with:
-          path: macos-cores/tots-client
-          key: macos-core-${{ runner.arch }}-tots-client-f818d3052312e6fb84917fd14c302697b611934e-f818d3052312e6fb84917fd14c302697b611934e-tots-client-${{ steps.tools.outputs.id }}-${{ hashFiles('scripts/build-macos-core.sh', 'scripts/macos-packet-core-fd.patch') }}
-
-      - uses: actions/checkout@v4
-        if: steps.core-tots-client.outputs.cache-hit != 'true'
-        with:
-          repository: Endlad2/ToTS
-          ref: f818d3052312e6fb84917fd14c302697b611934e
-          path: core-source
-          persist-credentials: false
-
-      - name: Build tots-client from source
-        if: steps.core-tots-client.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/build-macos-core.sh 'tots-client' '.' 'tots-client' 'LATEST.ToTS' 'f818d3052312e6fb84917fd14c302697b611934e'
-          mkdir -p macos-cores
-          mv core-output macos-cores/tots-client
-          rm -rf core-source
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-core-tots-client
-          path: macos-cores/tots-client/*
-          if-no-files-found: error
-
   build-desktop-macos:
     name: Desktop macOS
-    needs: [prepare-version, build-macos-cores]
-    if: ${{ !cancelled() && needs.prepare-version.result == 'success' && needs.build-macos-cores.result == 'success' }}
+    needs:
+      - prepare-version
+      - build-jorey-macos
+    if: ${{ !cancelled() && needs.prepare-version.result == 'success' && needs.build-jorey-macos.result == 'success' }}
     permissions:
       contents: read
     runs-on: xcode-27
@@ -2293,12 +1924,28 @@ jobs:
           flutter pub get
           flutter build macos --release --dart-define="LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG"
 
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: macos-core-*
-          merge-multiple: true
-          path: dist-macos/cores
-
+      - name: Fetch pinned macOS core binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-macos/cores Output
+          python3 scripts/fetch-core-asset.py csqtt-core client-macos-universal dist-macos/cores/csqtt-core
+          python3 scripts/fetch-core-asset.py csqtt-219 client-macos-x86_64 dist-macos/cores/csqtt-219
+          python3 scripts/fetch-core-asset.py csqttr-core client-macos-universal dist-macos/cores/csqttr-core
+          python3 scripts/fetch-core-asset.py RoVS client-macos-universal dist-macos/cores/rovs-core
+          python3 scripts/fetch-core-asset.py ToTS tots-client-universal-apple-darwin.tar.gz dist-macos/cores/tots-client-aarch64-apple-darwin.tar.gz
+          mkdir -p dist-macos/tots-unpack
+          tar -xzf dist-macos/cores/tots-client-aarch64-apple-darwin.tar.gz -C dist-macos/tots-unpack
+          install -m 755 dist-macos/tots-unpack/tots-client dist-macos/cores/tots-client
+          for core in csqtt-core csqtt-219 csqttr-core rovs-core tots-client; do
+            codesign --force --sign - "dist-macos/cores/$core"
+            codesign --verify --strict "dist-macos/cores/$core"
+          done
+          python3 -c 'import json; print(json.load(open("Core/csqtt-core/release.json"))["tag"])' > dist-macos/cores/LATEST.Csqtt
+          python3 -c 'import json; print(json.load(open("Core/csqtt-core/release-2.1.9.json"))["tag"])' > dist-macos/cores/LATEST.CSQTT-2.1.9
+          python3 -c 'import json; print(json.load(open("Core/csqttr-core/release.json"))["tag"])' > dist-macos/cores/LATEST.Csqttr
+          python3 -c 'import json; print(json.load(open("Core/RoVS/release.json"))["tag"])' > dist-macos/cores/LATEST.RoVS
+          python3 -c 'import json; print(json.load(open("Core/ToTS/release.json"))["commit"])' > dist-macos/cores/LATEST.ToTS
       - name: Build the universal macOS Soar core
         run: |
           set -euo pipefail

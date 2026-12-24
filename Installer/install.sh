@@ -15,10 +15,13 @@ REPO_CSQTTR="Endlad2/csqttr-core"
 
 URL_LALUNE_ZIP="https://github.com/${REPO_LALUNE}/releases/latest/download/LaLune-Linux.zip"
 URL_BACKEND_ZIP="https://github.com/${REPO_LALUNE}/releases/latest/download/Backend-Linux.zip"
-URL_LATEST_CSQTT="https://raw.githubusercontent.com/${REPO_CSQTT}/refs/heads/main/LATEST"
-URL_CSQTTR_LATEST="https://raw.githubusercontent.com/${REPO_CSQTTR}/refs/heads/main/LATEST"
 URL_ICON="https://raw.githubusercontent.com/${REPO_LALUNE}/refs/heads/main/icon.ico"
-URL_TOTS_LINUX="https://github.com/${REPO_LALUNE}/releases/latest/download/tots-client-x86_64-unknown-linux-gnu.tar.gz"
+CSQTT_RELEASE="2026.12.24.14.05"
+CSQTTR_RELEASE="2026.12.24.15.07"
+CSQTT219_RELEASE="2026.09.17.17.36"
+ROVS_RELEASE="2026.12.24.13.50.49"
+TOTS_RELEASE="26.24.12.14.37"
+TOTS_COMMIT="4a168f938958ff47f33c9eb34b567adc500f64d1"
 
 HOME_DIR="${HOME}"
 APPDATA_DIR="${HOME_DIR}/.la-lune"
@@ -74,6 +77,52 @@ download() {
         fail "Нужен curl или wget"; exit 1
     fi
     mv -f "$tmp" "$dest"
+}
+
+download_verified() {
+    local url="$1" dest="$2" sha="$3"
+    if [ -f "$dest" ] && [ -n "$sha" ] &&
+       printf '%s  %s\n' "$sha" "$dest" | sha256sum --check --status; then
+        gray "уже есть: $(basename "$dest")"
+        return 0
+    fi
+    rm -f "$dest"
+    download "$url" "$dest"
+    printf '%s  %s\n' "$sha" "$dest" | sha256sum --check
+}
+
+csqtt_sha() {
+    case "$1" in
+        client-linux-arm64) echo 8e286e1fb12ed56ea5d1e3342305cd24caff6269b091ab4c76af0d01353c65a0 ;;
+        client-linux-armv7) echo 8a697886489d93d01336ab4f91fda481a8362316199cb20c77fbb93c11422862 ;;
+        client-linux-i686)  echo 8365e761beaeba1b58693dc2634ae59f177a05f508a43923c34b667f8fcf9be9 ;;
+        client-linux-x86_64) echo 0017973c71f08fed6f80e338caeca6f8bbade4cfc3002ede84323b8f0081a1a2 ;;
+        *) return 1 ;;
+    esac
+}
+
+csqttr_sha() {
+    case "$1" in
+        client-linux-arm64) echo 1de3bd67901c5ebd6157a95a1c669e69e1abf3140a420b085307d0d93b6b3e89 ;;
+        client-linux-armv7) echo 91ba0ec0f6d7ffe2d46a623cb917b2cd3d804e48e2416d63003b67619b410c24 ;;
+        client-linux-i686)  echo 1630706a06f3e9ab9073a0f094ae65d485b659c6bf4668438b040087c58b356f ;;
+        client-linux-x86_64) echo 787045954f3611dc58ee7d884dc56d54a81040cea976e4db916a7ad0ed5c6337 ;;
+        *) return 1 ;;
+    esac
+}
+
+csqtt219_sha() {
+    case "$1" in
+        client-linux-arm64) echo 9a5b917665fda6ee7b3cf8439e3194d46c763f2305d188b4962caee69048ae31 ;;
+        client-linux-armv7) echo b33f5868fbcab6b02350a9aeac70987f1226f3197f022d364cb805689b80218d ;;
+        client-linux-i686)  echo 471ea34238d64d4a376414ae2e7b47446b16f226df66d7b2f30e402ad0af0caf ;;
+        client-linux-x86_64) echo 0261aa52182e43c85735df67c26548137c33c223191ca442b8661fbda3f15bf5 ;;
+        *) return 1 ;;
+    esac
+}
+
+tots_linux_sha() {
+    echo b960b136b6d6b102e799f804223175b738f9d93c078f624c0a9b9cfa63cc4078
 }
 
 unzip_overwrite() {
@@ -142,51 +191,53 @@ main() {
     local tots_archive="${TEMP_DIR}/tots-client-x86_64-unknown-linux-gnu.tar.gz"
     local tots_supported=0
     case "$(uname -m)" in x86_64|amd64) tots_supported=1 ;; esac
+    local tots_url="https://github.com/Endlad2/ToTS/releases/download/${TOTS_RELEASE}/tots-client-x86_64-unknown-linux-gnu.tar.gz"
 
     if [ "$CI_MODE" = "1" ]; then
-        [ -f "$latest_csqtt219" ] || printf '%s' '2026.09.17.17.36' > "$latest_csqtt219"
+        printf '%s' "$CSQTT_RELEASE" > "$latest_csqtt"
+        printf '%s' "$CSQTTR_RELEASE" > "$latest_csqttr"
+        printf '%s' "$CSQTT219_RELEASE" > "$latest_csqtt219"
         local missing=()
         for f in "$lalune_zip" "$backend_zip" "$csqtt_exe" "$csqtt219_exe" "$csqttr_exe" \
                  "$latest_csqtt" "$latest_csqtt219" "$latest_csqttr" "$icon_file"; do
             [ -f "$f" ] || missing+=("$f")
         done
         if [ "$tots_supported" = "1" ] && [ ! -f "$tots_archive" ]; then
-            step "ToTS archive отсутствует в CI staging — скачиваю latest release"
-            download "$URL_TOTS_LINUX" "$tots_archive"
+            step "ToTS archive отсутствует в CI staging — скачиваю pinned release"
+            download_verified "$tots_url" "$tots_archive" "$(tots_linux_sha)"
+        elif [ "$tots_supported" = "1" ]; then
+            printf '%s  %s\n' "$(tots_linux_sha)" "$tots_archive" | sha256sum --check --status ||
+                { rm -f "$tots_archive"; download_verified "$tots_url" "$tots_archive" "$(tots_linux_sha)"; }
         fi
         if [ "${#missing[@]}" -gt 0 ]; then
             fail "Не хватает файлов:"; for m in "${missing[@]}"; do echo "  $m" >&2; done; exit 1
         fi
     else
-        download "https://github.com/${REPO_CSQTT}/releases/latest/download/${csqtt_asset}" "$csqtt_exe"
-        download "https://github.com/${REPO_CSQTT}/releases/download/2026.09.17.17.36/${csqtt_asset}" "$csqtt219_exe"
-        printf '%s' '2026.09.17.17.36' > "$latest_csqtt219"
-        download "https://github.com/${REPO_CSQTTR}/releases/latest/download/${csqttr_asset}" "$csqttr_exe"
-        download "$URL_CSQTTR_LATEST" "$latest_csqttr"
+        download_verified "https://github.com/${REPO_CSQTT}/releases/download/${CSQTT_RELEASE}/${csqtt_asset}" "$csqtt_exe" "$(csqtt_sha "$csqtt_asset")"
+        download_verified "https://github.com/${REPO_CSQTT}/releases/download/${CSQTT219_RELEASE}/${csqtt219_asset}" "$csqtt219_exe" "$(csqtt219_sha "$csqtt219_asset")"
+        printf '%s' "$CSQTT219_RELEASE" > "$latest_csqtt219"
+        download_verified "https://github.com/${REPO_CSQTTR}/releases/download/${CSQTTR_RELEASE}/${csqttr_asset}" "$csqttr_exe" "$(csqttr_sha "$csqttr_asset")"
+        printf '%s' "$CSQTT_RELEASE" > "$latest_csqtt"
+        printf '%s' "$CSQTTR_RELEASE" > "$latest_csqttr"
         download "${URL_LALUNE_ZIP%.zip}$suffix.zip" "$lalune_zip"
         download "${URL_BACKEND_ZIP%.zip}$suffix.zip" "$backend_zip"
-        download "$URL_LATEST_CSQTT" "$latest_csqtt"
         download "$URL_ICON"         "$icon_file"
         if [ "$tots_supported" = "1" ]; then
-            download "$URL_TOTS_LINUX" "$tots_archive"
+            download_verified "$tots_url" "$tots_archive" "$(tots_linux_sha)"
         else
             warn "ToTS: для $(uname -m) в указанном релизе нет desktop-бинарника; пропускаю"
         fi
     fi
-    local rovs_exe="$TEMP_DIR/rovs-${csqtt_asset}-2026.12.09.06.50"
+    local rovs_exe="$TEMP_DIR/rovs-${csqtt_asset}-${ROVS_RELEASE}"
     local rovs_sha
     case "$csqtt_asset" in
         client-linux-arm64) rovs_sha="4335d42bf7628965bd5ad39178bb188d94b2abcb977ede7bbd570f3c894464b0" ;;
-        client-linux-armv7) rovs_sha="84f5ca0f20eb8df1d958e39f63c6574561431933dfcf4c972c2f1856291d2dc3" ;;
+        client-linux-armv7) rovs_sha="f2303862e91234023fe3e3d00ef2ea32dc6653b1da4c1c917d3021e93b564e4a" ;;
         client-linux-i686) rovs_sha="adb0db0df103b63d5d30bbd926915710183f5bddf053864f223357014c104c31" ;;
         client-linux-x86_64) rovs_sha="15803782b850f712b89d1d7784342da8b0255bfc4936fa75144837f1f31dd9c1" ;;
         *) fail "Нет RoVS для $csqtt_asset"; exit 1 ;;
     esac
-    if [ -f "$rovs_exe" ] && ! printf '%s  %s\n' "$rovs_sha" "$rovs_exe" | sha256sum --check --status; then
-        rm -f "$rovs_exe"
-    fi
-    download "https://github.com/Endlad2/RoVS/releases/download/2026.12.09.06.50/$csqtt_asset" "$rovs_exe"
-    printf '%s  %s\n' "$rovs_sha" "$rovs_exe" | sha256sum --check
+    download_verified "https://github.com/Endlad2/RoVS/releases/download/${ROVS_RELEASE}/$csqtt_asset" "$rovs_exe" "$rovs_sha"
 
     local jorey_asset=""
     case "$(uname -m)" in
@@ -251,7 +302,7 @@ main() {
     cp -f "$latest_csqttr" "${APPDATA_DIR}/LATEST.CSQTTR"
     step "Кладу RoVS core"
     install -m 755 "$rovs_exe" "${APPDATA_DIR}/rovs-core"
-    printf '%s\n' '2026.12.09.06.50' > "${APPDATA_DIR}/LATEST.RoVS"
+    printf '%s\n' "$ROVS_RELEASE" > "${APPDATA_DIR}/LATEST.RoVS"
 
 
     if [ "$tots_supported" = "1" ]; then
@@ -265,6 +316,8 @@ main() {
         chmod +x "${APPDATA_DIR}/tots-client"
         if [ -f "$tots_unpack/LATEST.ToTS" ]; then
             cp -f "$tots_unpack/LATEST.ToTS" "${APPDATA_DIR}/LATEST.ToTS"
+        else
+            printf '%s\n' "$TOTS_COMMIT" > "${APPDATA_DIR}/LATEST.ToTS"
         fi
     fi
 

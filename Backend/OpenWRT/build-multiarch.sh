@@ -8,8 +8,8 @@
 #
 # Static musl binaries are cross-compiled with Rust + `zig cc` as the C
 # compiler/linker (one pinned zig works for every target, no per-arch SDK).
-# Builds the three pinned cores, embeds them in the backend and smoke-tests
-# the result (natively or under qemu-user).
+# Downloads the pinned cores, builds Soar and legacy CSQTT 2.1.9, embeds
+# them in the backend and smoke-tests the result (natively or under qemu-user).
 #
 # Usage: build-multiarch.sh <abi> [cache-dir]
 # Output: output/lalune-openwrt-backend-<abi>, output/lalune-openwrt-cores-<abi>.zip
@@ -19,6 +19,7 @@ export LC_ALL=C
 
 abi=${1:?usage: build-multiarch.sh <x86_64|i386|armv7|armv5|mips|riscv64> [cache-dir]}
 backend_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(cd -- "$backend_dir/../.." && pwd)
 cache=${2:-$backend_dir/../../.cache/openwrt-multiarch}
 mkdir -p "$cache" "$backend_dir/output"
 cache=$(cd -- "$cache" && pwd)
@@ -235,19 +236,11 @@ if [ -n "$core_cache" ] && [ -s "$core_cache" ]; then
     cp "$core_cache" "$work/openwrt-cores.zip"
     unzip -q "$work/openwrt-cores.zip" -d "$work"
 else
-    build_core csqtt-core 181a0d9f162bb8040c255496af0aeb14828e612e \
-        2e658ce1225c691b93430efdd15cc0832fe91f208585103a23b2305a925d58c1 csqtt-client
-    build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
-        58fb9d29c5a12f3ab44260a90d22fbb53714c2d620f6eb5a64a189a1ec1927a7 csqttr-client
+    python3 "$repo_root/scripts/fetch-openwrt-cores.py" "$abi" "$work"
+    # CSQTT 2.1.9 is the pinned legacy core; all current cores are downloaded.
     build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
         f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
-    build_core RoVS e32ec8b2a4567270d1dac73cf50d5e7ad83d131b "" rovs-client
-
-    # ToTS собираются из исходников тем же тулчейном (zig + build-std),
-    # что и ядра CSQTT.
-    source "$backend_dir/build-thirdparty-cores.sh"
-    build_tots_core "$work/tots-openwrt"
     (
         export CARGO_TARGET_DIR="$cache/target-soar"
         build --manifest-path "$backend_dir/../../Core/Soar/Cargo.toml" --bin lalune-soar

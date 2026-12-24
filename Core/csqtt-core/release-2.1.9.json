@@ -1,0 +1,47 @@
+{
+  "repository": "Endlad2/csqtt-core",
+  "tag": "2026.09.17.17.36",
+  "commit": "eda00fce6343430b40413da01791946dccb9c6ff",
+  "assets": {
+    "client-linux-arm64": {
+      "sha256": "9a5b917665fda6ee7b3cf8439e3194d46c763f2305d188b4962caee69048ae31",
+      "size": 8592664
+    },
+    "client-linux-armv7": {
+      "sha256": "b33f5868fbcab6b02350a9aeac70987f1226f3197f022d364cb805689b80218d",
+      "size": 7221952
+    },
+    "client-linux-i686": {
+      "sha256": "471ea34238d64d4a376414ae2e7b47446b16f226df66d7b2f30e402ad0af0caf",
+      "size": 8913348
+    },
+    "client-linux-x86_64": {
+      "sha256": "0261aa52182e43c85735df67c26548137c33c223191ca442b8661fbda3f15bf5",
+      "size": 10253680
+    },
+    "client-macos-x86_64": {
+      "sha256": "f860845460089dc754b9c431c6fd28cad0f775d33b390ce9477282c96990197b",
+      "size": 9735152
+    },
+    "client-windows-x86_64.exe": {
+      "sha256": "8a0edfcb1008ac36241f06ece1fbcb2c1491007c9f75ea470f2e05e85d360f9c",
+      "size": 9617920
+    },
+    "libclient-android-arm64-v8a.so": {
+      "sha256": "ae4ba6f3a0a7a83a53ef647a424385ba5fb69432840128d350389552959a4026",
+      "size": 8673968
+    },
+    "libclient-android-armeabi-v7a.so": {
+      "sha256": "a2780b92815b9a67ac8f3fa65b1cace581aed5bef2b280764cffed46077fc061",
+      "size": 6323120
+    },
+    "libclient-android-x86_64.so": {
+      "sha256": "8ebfadf232233251c66249e448ce896fdfcf8e9038c9be3bc8fceb0f67fecc79",
+      "size": 10293584
+    },
+    "libcsqtt_ios_core.a": {
+      "sha256": "8c21e4928cd31e3b8e7b926b7c2f2c5f151f5c5bcbb7b6976151532c1dcc2e1b",
+      "size": 39869112
+    }
+  }
+}

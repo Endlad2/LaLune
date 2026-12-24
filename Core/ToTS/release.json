@@ -1,0 +1,95 @@
+{
+  "repository": "Endlad2/ToTS",
+  "tag": "26.24.12.14.37",
+  "commit": "4a168f938958ff47f33c9eb34b567adc500f64d1",
+  "assets": {
+    "tots-android-multiabi.zip": {
+      "sha256": "f1c72eb4630dece89d419ae8f6afbfdb2676ab708439d1aad485bed88970a8fa",
+      "size": 15109247
+    },
+    "tots-client-aarch64-apple-darwin.tar.gz": {
+      "sha256": "673fb4f06b4590b1be546787d5b3aad219be5e70dcb022ef3f77f00b0c3c57cd",
+      "size": 4839544
+    },
+    "tots-client-aarch64-unknown-linux-gnu.tar.gz": {
+      "sha256": "a7c3648db426a294c02f8a7167d612a76cc1043cc0db586f25983a0def94d852",
+      "size": 5267555
+    },
+    "tots-client-universal-apple-darwin.tar.gz": {
+      "sha256": "f2259b6b45c2434edd05aaf38379a321d245cf49c40cecabdd14fd7333fc63c1",
+      "size": 10112475
+    },
+    "tots-client-x86_64-apple-darwin.tar.gz": {
+      "sha256": "f261c3edc407f2674b0ccbac6ba862a942fc645f0399e92e1c89ac669c919493",
+      "size": 5284149
+    },
+    "tots-client-x86_64-pc-windows-msvc.zip": {
+      "sha256": "12fc67b27661a1934e0f9f15bc2a3bc3ac598cb181bc8a91242f8d91dd4a36c7",
+      "size": 5619597
+    },
+    "tots-client-x86_64-unknown-linux-gnu.tar.gz": {
+      "sha256": "b960b136b6d6b102e799f804223175b738f9d93c078f624c0a9b9cfa63cc4078",
+      "size": 5555655
+    },
+    "tots-openwrt-aarch64.tar.gz": {
+      "sha256": "da2047846fd7d7ed4d39ae02a47ea668424b56538a9874fecc795b01e0dd9f36",
+      "size": 5241245
+    },
+    "tots-openwrt-aarch64.tar.gz.sha256": {
+      "sha256": "c48fbc21dc6937cd9e40e56b7a84cc6e0c140d976d055ddb67ca39be07d49307",
+      "size": 94
+    },
+    "tots-openwrt-armv5.tar.gz": {
+      "sha256": "21c76fa9bba95a1a69f3af83b494818f4fd0f4d6c4b1f02ef8d80de250f36e64",
+      "size": 5256286
+    },
+    "tots-openwrt-armv5.tar.gz.sha256": {
+      "sha256": "937989cb2aa64429101e2547c67b616baa39f5c9a8fd8f50abc0d9e713019fc7",
+      "size": 92
+    },
+    "tots-openwrt-armv7.tar.gz": {
+      "sha256": "785e7a5173810ab7c320a92ebb0a2e9f78ea809a67594d8dcd1c5274b620201a",
+      "size": 5207737
+    },
+    "tots-openwrt-armv7.tar.gz.sha256": {
+      "sha256": "838db59c50e0695e942cb24175634754ea0f10c11eb2cb35addbb20c619c691d",
+      "size": 92
+    },
+    "tots-openwrt-i386.tar.gz": {
+      "sha256": "c14bc789090264136d9264f36eb61f8d3a2c49421656d5633c1f07f9670c0f5c",
+      "size": 5324288
+    },
+    "tots-openwrt-i386.tar.gz.sha256": {
+      "sha256": "d4c8ef57c69dcab623c7be2072d7f3816610303e22c0ce69860713a95297a39b",
+      "size": 91
+    },
+    "tots-openwrt-mips.tar.gz": {
+      "sha256": "15389d03072411fb514903e7289d8489320695ae9211b6b3addec9e822dc7ec4",
+      "size": 6196661
+    },
+    "tots-openwrt-mips.tar.gz.sha256": {
+      "sha256": "3a032d1f7935ebb6a217bbc765f54a6f9f31e25efe2f7dee2b56f616ffa01ab4",
+      "size": 91
+    },
+    "tots-openwrt-mipsel_24kc.tar.gz": {
+      "sha256": "ebad43d24f7b432481cd8cc99fd6de8ee8bf0fdabac847897c36b1d0e6db0337",
+      "size": 6113623
+    },
+    "tots-openwrt-mipsel_24kc.tar.gz.sha256": {
+      "sha256": "46586c5b48f84a5e84530eb96142257b5d3cf10a427d2777ace4b7a7973add39",
+      "size": 98
+    },
+    "tots-openwrt-x86_64.tar.gz": {
+      "sha256": "da18cbbf5c93cff3f55154f5b254d68423827a0a96e0311ed1711dc870010c63",
+      "size": 5528530
+    },
+    "tots-openwrt-x86_64.tar.gz.sha256": {
+      "sha256": "4358729bcbdcb669518a7bf216fd957844dfcfd7e623272bfdf6a1628a8d200b",
+      "size": 93
+    },
+    "tots-server-x86_64-unknown-linux-gnu.tar.gz": {
+      "sha256": "78184c4bd684a366f8a92df14bb6bce357ba50d4149272d4c7665c4bfb75aa36",
+      "size": 6795963
+    }
+  }
+}

@@ -11,7 +11,7 @@ for core in csqtt-core csqtt-219 csqttr-core rovs-core tots-client lalune-soar; 
     test -s "$source_dir/$core"
     install -m 755 "$source_dir/$core" "$destination/$core"
     archs=(arm64 x86_64)
-    if [ "$core" = tots-client ]; then archs=(arm64); fi
+    if [ "$core" = csqtt-219 ]; then archs=(x86_64); fi
     for arch in "${archs[@]}"; do lipo "$destination/$core" -verify_arch "$arch"; done
     codesign --verify --strict "$destination/$core"
 done

@@ -26,7 +26,8 @@ def main():
     args = p.parse_args()
     tag = release["tag"]
     info = release["assets"][args.asset]
-    if args.asset == "librovs_ios_core.a" and release.get("iosCommit") != release.get("commit"):
+    ios_commit = release.get("iosCommit", release.get("commit"))
+    if args.asset == "librovs_ios_core.a" and ios_commit != release.get("commit"):
         raise SystemExit("RoVS iOS revision must match the pinned release commit")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if verify(args.output, info):
@@ -41,6 +42,7 @@ def main():
         if not verify(tmp, info):
             raise SystemExit(f"RoVS asset integrity check failed: {args.asset}")
         os.replace(tmp, args.output)
+        args.output.chmod(0o755)
     finally:
         tmp.unlink(missing_ok=True)
 

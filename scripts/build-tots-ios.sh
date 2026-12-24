@@ -6,7 +6,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source_tree=${1:?pass the clean, pinned ToTS checkout}
 output=${2:-"$root/Frontend/ios/ToTS/LaLuneToTS.xcframework"}
-expected=f818d3052312e6fb84917fd14c302697b611934e
+expected=${LALUNE_TOTS_COMMIT:-$(python3 -c 'import json; print(json.load(open("'"$root"'/Core/ToTS/release.json"))["commit"])')}
 test "$(git -C "$source_tree" rev-parse HEAD)" = "$expected"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

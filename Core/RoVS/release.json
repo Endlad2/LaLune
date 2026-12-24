@@ -1,15 +1,15 @@
 {
   "repository": "Endlad2/RoVS",
-  "tag": "2026.12.09.06.50",
-  "commit": "e32ec8b2a4567270d1dac73cf50d5e7ad83d131b",
+  "tag": "2026.12.24.13.50.49",
+  "commit": "3595de7483463b8bb47e90e4eeca8b8475d6f562",
   "assets": {
     "client-linux-arm64": {
       "sha256": "4335d42bf7628965bd5ad39178bb188d94b2abcb977ede7bbd570f3c894464b0",
       "size": 9576264
     },
     "client-linux-armv7": {
-      "sha256": "84f5ca0f20eb8df1d958e39f63c6574561431933dfcf4c972c2f1856291d2dc3",
-      "size": 8131488
+      "sha256": "f2303862e91234023fe3e3d00ef2ea32dc6653b1da4c1c917d3021e93b564e4a",
+      "size": 8115112
     },
     "client-linux-i686": {
       "sha256": "adb0db0df103b63d5d30bbd926915710183f5bddf053864f223357014c104c31",
@@ -19,12 +19,44 @@
       "sha256": "15803782b850f712b89d1d7784342da8b0255bfc4936fa75144837f1f31dd9c1",
       "size": 11474608
     },
+    "client-macos-universal": {
+      "sha256": "de726046a8b7fd19f842cb61102335a0aed9db8ce328cb0149ac1974184dbbf0",
+      "size": 19616848
+    },
     "client-macos-x86_64": {
-      "sha256": "6b012e14e672e59d9e9df54e10e10b2ba388b8d481628542bed20d33bed4c0bc",
-      "size": 10520056
+      "sha256": "aafb4058b08d7a77d7d928f6b05a011aae1988299f0c4c04944926cc2d4dd2d4",
+      "size": 10498032
+    },
+    "client-openwrt-aarch64": {
+      "sha256": "6f7364e49bd5778578742a54782f8b4a1cfa06225f2363eee21a0d3f1d9efb70",
+      "size": 9064952
+    },
+    "client-openwrt-armv5": {
+      "sha256": "f544e8a3a45fdb31c74dd37a1d5ac2d678e14c839f6132427544e892471d8ba5",
+      "size": 8614912
+    },
+    "client-openwrt-armv7": {
+      "sha256": "a47491bb19ad0886dc94d2d435e91bbc2f3e4b72f10c2167ea275530ff32a1c0",
+      "size": 8461384
+    },
+    "client-openwrt-i386": {
+      "sha256": "5ef1deae70ac7b5dca143a77e701ee7ac77e30ebf36f50242a881d38d65ebf0e",
+      "size": 9136276
+    },
+    "client-openwrt-mips": {
+      "sha256": "ee1dbc078ef6056c0e250d4c7cb6390c381be9e76fa466d6464667236f07754a",
+      "size": 11250792
+    },
+    "client-openwrt-mipsel_24kc": {
+      "sha256": "d3480dc3f7dfbb71cf060393822aebaa03f9df1f7b25a09ef4ed4efe266d4dcf",
+      "size": 11233392
+    },
+    "client-openwrt-x86_64": {
+      "sha256": "ef2f91a0433de4a20361a57db5c99b68392ea72535e5cd87334a687c402cb3f4",
+      "size": 10767888
     },
     "client-windows-x86_64.exe": {
-      "sha256": "4589105df80037c11f7d76991a20ed5b84fd230bbb2e2a8cca796bd90fc2dfd2",
+      "sha256": "0ee9a3202be0ec33a83aef3bd839d4bae30a5124bf3da309f6d596ab16342a9f",
       "size": 10835456
     },
     "libclient-android-arm64-v8a.so": {
@@ -40,9 +72,32 @@
       "size": 11152416
     },
     "librovs_ios_core.a": {
-      "sha256": "d79bfcbdf3575ba7cf32ac3d6e535ca122d131a7ee0bd224b9ce5bd950c5a45b",
-      "size": 44027072
+      "sha256": "1844e3a6843c92193f126ac1e24d02eb134c441e400efceafb9914cfbf5796f8",
+      "size": 43880536
+    },
+    "RoVS-arm64-v8a.apk": {
+      "sha256": "d6127a771640df8450054a1519cf42d40b08db0b898d952993b096ff55f676ba",
+      "size": 11875572
+    },
+    "RoVS-armeabi-v7a.apk": {
+      "sha256": "019f8703094e69140080c8a1b49c71d307db083b0bdd655d0cbf2a40961a9c55",
+      "size": 11277208
+    },
+    "RoVS-universal.apk": {
+      "sha256": "551f18d0c5e0d091b59008611194690e03c169c2244e8dc06f5b86e5ef086006",
+      "size": 20623277
+    },
+    "RoVS-x86_64.apk": {
+      "sha256": "f3cf604d92473601f70b7189d1cc8b0f584fbac9d83612eab6497fea0819e6c4",
+      "size": 12226776
+    },
+    "server-linux-amd64": {
+      "sha256": "cc75a4e0437e9e82a8e1dc68734017d049387b7c53989d59141ed5e198339668",
+      "size": 11279880
+    },
+    "server-linux-arm64": {
+      "sha256": "10c9b4ed3621f7ac0152f9f307e34ac877136e1ba6038ebfdb41395948fdcb29",
+      "size": 9585352
     }
-  },
-  "iosCommit": "e32ec8b2a4567270d1dac73cf50d5e7ad83d131b"
+  }
 }

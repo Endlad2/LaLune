@@ -14,21 +14,8 @@ const URL_LALUNE_ZIP: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/LaLune-Windows.zip";
 const URL_BACKEND_ZIP: &str =
     "https://github.com/Endlad2/LaLune/releases/latest/download/Backend-Windows.zip";
-const URL_CSQTT_EXE: &str =
-    "https://github.com/Endlad2/csqtt-core/releases/latest/download/client-windows-x86_64.exe";
-const URL_CSQTT_219_EXE: &str =
-    "https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/client-windows-x86_64.exe";
-const CSQTT_219_VERSION: &str = "2026.09.17.17.36";
-const URL_CSQTTR_EXE: &str =
-    "https://github.com/Endlad2/csqttr-core/releases/latest/download/client-windows-x86_64.exe";
-const URL_LATEST_CSQTTR: &str =
-    "https://raw.githubusercontent.com/Endlad2/csqttr-core/refs/heads/main/LATEST";
-const URL_LATEST_CSQTT: &str =
-    "https://raw.githubusercontent.com/Endlad2/csqtt-core/refs/heads/main/LATEST";
 const URL_ICON: &str =
     "https://raw.githubusercontent.com/Endlad2/LaLune/refs/heads/main/icon.ico";
-const URL_TOTS_ZIP: &str =
-    "https://github.com/Endlad2/LaLune/releases/latest/download/tots-client-x86_64-pc-windows-msvc.zip";
 
 const WINTUN_SOURCES: &[&str] = &[
     "https://raw.githubusercontent.com/Endlad2/Endlad2.github.io/refs/heads/main/wintun.zip",
@@ -67,6 +54,44 @@ fn download(client: &reqwest::blocking::Client, url: &str, dest: &Path) -> Resul
     fs::rename(&tmp, dest)?;
     let size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
     println!("cargo:warning=downloaded {size} bytes");
+    Ok(())
+}
+
+fn sha256_hex(path: &Path) -> Result<String> {
+    Ok(format!("{:x}", Sha256::digest(fs::read(path)?)))
+}
+
+fn load_release(path: &str) -> Result<serde_json::Value> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path);
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    Ok(serde_json::from_str(&fs::read_to_string(manifest)?)?)
+}
+
+fn download_pinned(
+    client: &reqwest::blocking::Client,
+    release: &serde_json::Value,
+    asset: &str,
+    dest: &Path,
+) -> Result<()> {
+    let info = release["assets"]
+        .get(asset)
+        .with_context(|| format!("missing pinned core asset {asset}"))?;
+    let sha = info["sha256"].as_str().context("missing pinned SHA-256")?;
+    let size = info["size"].as_u64().context("missing pinned size")?;
+    if dest.is_file() && fs::metadata(dest)?.len() == size && sha256_hex(dest)? == sha {
+        return Ok(());
+    }
+    if dest.exists() {
+        fs::remove_file(dest)?;
+    }
+    let repository = release["repository"].as_str().context("missing core repository")?;
+    let tag = release["tag"].as_str().context("missing core tag")?;
+    let url = format!("https://github.com/{repository}/releases/download/{tag}/{asset}");
+    download(client, &url, dest)?;
+    if fs::metadata(dest)?.len() != size || sha256_hex(dest)? != sha {
+        let _ = fs::remove_file(dest);
+        bail!("{asset}: SHA-256 or size mismatch");
+    }
     Ok(())
 }
 
@@ -162,22 +187,21 @@ fn main() -> Result<()> {
     } else {
         download(&client, URL_BACKEND_ZIP, &out.join("Backend-Windows.zip"))?;
     }
-    download(&client, URL_CSQTT_EXE, &out.join("client-windows-x86_64.exe"))?;
-    download(&client, URL_CSQTT_219_EXE, &out.join("csqtt-219.exe"))?;
-    fs::write(out.join("LATEST.CSQTT-2.1.9"), CSQTT_219_VERSION)?;
-    download(&client, URL_CSQTTR_EXE, &out.join("csqttr-windows-x86_64.exe"))?;
-    download(&client, URL_LATEST_CSQTTR, &out.join("LATEST.CSQTTR"))?;
+    let csqtt_release = load_release("../../Core/csqtt-core/release.json")?;
+    let csqtt219_release = load_release("../../Core/csqtt-core/release-2.1.9.json")?;
+    let csqttr_release = load_release("../../Core/csqttr-core/release.json")?;
+    let rovs_release = load_release("../../Core/RoVS/release.json")?;
+    let tots_release = load_release("../../Core/ToTS/release.json")?;
+
+    download_pinned(&client, &csqtt_release, "client-windows-x86_64.exe", &out.join("client-windows-x86_64.exe"))?;
+    download_pinned(&client, &csqtt219_release, "client-windows-x86_64.exe", &out.join("csqtt-219.exe"))?;
+    fs::write(out.join("LATEST.CSQTT-2.1.9"), csqtt219_release["tag"].as_str().unwrap_or(""))?;
+    download_pinned(&client, &csqttr_release, "client-windows-x86_64.exe", &out.join("csqttr-windows-x86_64.exe"))?;
+    fs::write(out.join("LATEST.CSQTTR"), csqttr_release["tag"].as_str().unwrap_or(""))?;
     let rovs = out.join("rovs-windows-x86_64.exe");
-    const ROVS_SHA: &str = "4589105df80037c11f7d76991a20ed5b84fd230bbb2e2a8cca796bd90fc2dfd2";
-    if rovs.is_file() && format!("{:x}", Sha256::digest(fs::read(&rovs)?)) != ROVS_SHA {
-        fs::remove_file(&rovs)?;
-    }
-    download(&client, "https://github.com/Endlad2/RoVS/releases/download/2026.12.09.06.50/client-windows-x86_64.exe", &rovs)?;
-    if format!("{:x}", Sha256::digest(fs::read(&rovs)?)) != ROVS_SHA {
-        bail!("RoVS SHA-256 mismatch");
-    }
-    fs::write(out.join("LATEST.RoVS"), "2026.12.09.06.50")?;
-    download(&client, URL_LATEST_CSQTT, &out.join("LATEST.Csqtt"))?;
+    download_pinned(&client, &rovs_release, "client-windows-x86_64.exe", &rovs)?;
+    fs::write(out.join("LATEST.RoVS"), rovs_release["tag"].as_str().unwrap_or(""))?;
+    fs::write(out.join("LATEST.Csqtt"), csqtt_release["tag"].as_str().unwrap_or(""))?;
     download(&client, URL_ICON, &out.join("icon.ico"))?;
     println!("cargo:rerun-if-env-changed=LALUNE_TOTS_CLIENT");
     println!("cargo:rerun-if-env-changed=TOTS_REVISION");
@@ -186,10 +210,10 @@ fn main() -> Result<()> {
         fs::copy(local, out.join("tots-client.exe"))?;
     } else {
         let tots_zip = out.join("tots-client-x86_64-pc-windows-msvc.zip");
-        download(&client, URL_TOTS_ZIP, &tots_zip)?;
+        download_pinned(&client, &tots_release, "tots-client-x86_64-pc-windows-msvc.zip", &tots_zip)?;
         extract_tots_client(&tots_zip, &out)?;
     }
-    fs::write(out.join("LATEST.ToTS"), std::env::var("TOTS_REVISION").unwrap_or_default())?;
+    fs::write(out.join("LATEST.ToTS"), tots_release["commit"].as_str().unwrap_or(""))?;
 
     let jorey_asset = "lalune-jorey-windows-x86_64.zip";
     let jorey_local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(jorey_asset);

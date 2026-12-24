@@ -54,7 +54,9 @@ class CoreManager(private val context: Context) {
         const val PROTO_CSQTT_251 = "CSQTT 2.5.1"
         const val PROTO_CSQTTR = "CSQTTR"
         const val PROTO_ROVS = "RoVS"
-        const val ROVS_RELEASE = "2026.12.09.06.50"
+        const val ROVS_RELEASE = "2026.12.24.13.50.49"
+        const val CSQTT_RELEASE = "2026.12.24.14.05"
+        const val CSQTTR_RELEASE = "2026.12.24.15.07"
 
         fun effectiveSettings(settings: org.json.JSONObject, protocol: String): org.json.JSONObject {
             if (!protocol.equals(PROTO_ROVS, ignoreCase = true)) return settings
@@ -82,6 +84,30 @@ class CoreManager(private val context: Context) {
         /** MRTT — Go-клиент MRTT: raw-IP пакеты поверх TURN звонков VK/MAX. */
         const val PROTO_MRTT = "MRTT"
         const val CSQTT_219_RELEASE = "2026.09.17.17.36"
+        const val TOTS_RELEASE = "26.24.12.14.37"
+        const val TOTS_RELEASE_COMMIT = "4a168f938958ff47f33c9eb34b567adc500f64d1"
+
+        private val CSQTT_SHA = mapOf(
+            "libclient-android-arm64-v8a.so" to "bbae52185d978036505aa30d2eda6c291e9e96dd96ce4c44043176df101a6fa9",
+            "libclient-android-armeabi-v7a.so" to "711200953183df4ea3fdd997b3cc293ebf8ef032e3be3b302a890bf959585731",
+            "libclient-android-x86_64.so" to "7c5e176ba41b763bd203bf283f32f6baa2f9e2ca1bba30185b14643290e1c901",
+        )
+        private val CSQTT219_SHA = mapOf(
+            "libclient-android-arm64-v8a.so" to "ae4ba6f3a0a7a83a53ef647a424385ba5fb69432840128d350389552959a4026",
+            "libclient-android-armeabi-v7a.so" to "a2780b92815b9a67ac8f3fa65b1cace581aed5bef2b280764cffed46077fc061",
+            "libclient-android-x86_64.so" to "8ebfadf232233251c66249e448ce896fdfcf8e9038c9be3bc8fceb0f67fecc79",
+        )
+        private val CSQTTR_SHA = mapOf(
+            "libclient-android-arm64-v8a.so" to "a04abb76443ca1edf57a86251042c2466ce588b85e89677818cdaf61f0ced284",
+            "libclient-android-armeabi-v7a.so" to "f047be8fe37545ee6dd7ca08488cc3735aa3885a7ea41380349cdb4c2d49c959",
+            "libclient-android-x86_64.so" to "bbeb1ddc608339a91c76966b82496082ae6066ea00f0e6941e471553a5d962bf",
+        )
+        private val ROVS_SHA = mapOf(
+            "libclient-android-arm64-v8a.so" to "bc820183910d4417745e60210fe4a74c0284b158f95d237db4e16dab506cd839",
+            "libclient-android-armeabi-v7a.so" to "91cffecd2f33d2bfb6b3a4aa0d57fae3abd26ce426461a258ebca7a8a3cef5a8",
+            "libclient-android-x86_64.so" to "a4b9df601e5cac180038c11b7a32aab48e51505edc8a52e78b31fc56a0d20a18",
+        )
+        private const val TOTS_ANDROID_SHA = "f1c72eb4630dece89d419ae8f6afbfdb2676ab708439d1aad485bed88970a8fa"
 
         const val LATEST_CSQTT_URL =
             "https://raw.githubusercontent.com/Endlad2/csqtt-core/refs/heads/main/LATEST"
@@ -93,7 +119,7 @@ class CoreManager(private val context: Context) {
         const val CSQTT_URL_TEMPLATE =
             "https://github.com/Endlad2/csqtt-core/releases/download/%s/%s"
         const val TOTS_ANDROID_URL =
-            "https://github.com/Endlad2/LaLune/releases/latest/download/tots-android-multiabi.zip"
+            "https://github.com/Endlad2/ToTS/releases/download/%s/tots-android-multiabi.zip"
         const val WDTT_ANDROID_URL =
             "https://github.com/Endlad2/wdtt-rslib/releases/latest/download/wdtt-android-multiabi.zip"
         const val MRTT_ANDROID_URL =
@@ -320,7 +346,9 @@ class CoreManager(private val context: Context) {
     fun fetchLatestVersion(protocol: String = PROTO_CSQTT): String? {
         if (protocol.equals(PROTO_ROVS, ignoreCase = true)) return ROVS_RELEASE
         if (protocol.equals(PROTO_CSQTT_219, ignoreCase = true)) return CSQTT_219_RELEASE
-        if (protocol.equals(PROTO_TOTS, ignoreCase = true)) return "latest"
+        if (protocol.equals(PROTO_CSQTT, ignoreCase = true) || protocol.equals(PROTO_CSQTT_251, ignoreCase = true)) return CSQTT_RELEASE
+        if (protocol.equals(PROTO_CSQTTR, ignoreCase = true)) return CSQTTR_RELEASE
+        if (protocol.equals(PROTO_TOTS, ignoreCase = true)) return TOTS_RELEASE_COMMIT
         if (protocol.equals(PROTO_JOREY, ignoreCase = true)) return JOREY_VERSION
         if (protocol.equals(PROTO_WDTT, ignoreCase = true)) return "latest"
         if (protocol.equals(PROTO_MRTT, ignoreCase = true)) return "latest"
@@ -370,11 +398,12 @@ class CoreManager(private val context: Context) {
 
     private fun downloadCsqtt(): Boolean {
         val name = getRemoteAssetName(PROTO_CSQTT) ?: return false
-        val version = fetchLatestVersion(PROTO_CSQTT) ?: return false
+        val version = CSQTT_RELEASE
+        val sha = CSQTT_SHA[name] ?: return false
         val url = String.format(CSQTT_URL_TEMPLATE, version, name)
         Log.i(TAG, "[CORE] downloading CSQTT 2.5.1/latest $url")
 
-        return downloadFrom(url, File(coreDir, getCoreName(PROTO_CSQTT)!!)).also { ok ->
+        return downloadFrom(url, File(coreDir, getCoreName(PROTO_CSQTT)!!), sha).also { ok ->
             if (ok) try { latestCsqtt.writeText(version) } catch (_: Exception) {}
         }
     }
@@ -382,12 +411,7 @@ class CoreManager(private val context: Context) {
     private fun downloadRovs(): Boolean {
         val asset = getRemoteAssetName(PROTO_ROVS) ?: return false
         val local = getCoreName(PROTO_ROVS) ?: return false
-        val sha = when (asset) {
-            "libclient-android-arm64-v8a.so" -> "bc820183910d4417745e60210fe4a74c0284b158f95d237db4e16dab506cd839"
-            "libclient-android-armeabi-v7a.so" -> "91cffecd2f33d2bfb6b3a4aa0d57fae3abd26ce426461a258ebca7a8a3cef5a8"
-            "libclient-android-x86_64.so" -> "a4b9df601e5cac180038c11b7a32aab48e51505edc8a52e78b31fc56a0d20a18"
-            else -> return false
-        }
+        val sha = ROVS_SHA[asset] ?: return false
         if (File(context.applicationInfo.nativeLibraryDir, local).isFile) return true
         val ok = downloadFrom("https://github.com/Endlad2/RoVS/releases/download/$ROVS_RELEASE/$asset", File(coreDir, local), sha)
         if (ok) latestRovs.writeText(ROVS_RELEASE)
@@ -397,10 +421,11 @@ class CoreManager(private val context: Context) {
     private fun downloadCsqttr(): Boolean {
         val remoteName = getRemoteAssetName(PROTO_CSQTT) ?: return false
         val localName = getCoreName(PROTO_CSQTTR) ?: return false
-        val version = fetchLatestVersion(PROTO_CSQTTR) ?: return false
+        val version = CSQTTR_RELEASE
+        val sha = CSQTTR_SHA[remoteName] ?: return false
         val url = String.format(CSQTTR_URL_TEMPLATE, version, remoteName)
         Log.i(TAG, "[CORE] downloading CSQTTR $url")
-        return downloadFrom(url, File(coreDir, localName)).also { ok ->
+        return downloadFrom(url, File(coreDir, localName), sha).also { ok ->
             if (ok) try { latestCsqttr.writeText(version) } catch (_: Exception) {}
         }
     }
@@ -408,20 +433,22 @@ class CoreManager(private val context: Context) {
     private fun downloadCsqtt219(): Boolean {
         val remoteName = getRemoteAssetName(PROTO_CSQTT) ?: return false
         val localName = getCoreName(PROTO_CSQTT_219) ?: return false
+        val sha = CSQTT219_SHA[remoteName] ?: return false
         val url = String.format(CSQTT_URL_TEMPLATE, CSQTT_219_RELEASE, remoteName)
         Log.i(TAG, "[CORE] downloading CSQTT 2.1.9 pinned release $url")
-        return downloadFrom(url, File(coreDir, localName)).also { ok ->
+        return downloadFrom(url, File(coreDir, localName), sha).also { ok ->
             if (ok) try { latestCsqtt219.writeText(CSQTT_219_RELEASE) } catch (_: Exception) {}
         }
     }
 
     private fun downloadTots(): Boolean {
         val remoteEntry = getRemoteAssetName(PROTO_TOTS) ?: return false
-        Log.i(TAG, "[CORE] downloading ToTS $TOTS_ANDROID_URL")
+        val totsUrl = String.format(TOTS_ANDROID_URL, TOTS_RELEASE)
+        Log.i(TAG, "[CORE] downloading ToTS $totsUrl")
         for (level in 1..3) {
             try {
-                val useUrl = if (level == 1) TOTS_ANDROID_URL
-                    else PROXY_URL + URLEncoder.encode(TOTS_ANDROID_URL, "UTF-8")
+                val useUrl = if (level == 1) totsUrl
+                    else PROXY_URL + URLEncoder.encode(totsUrl, "UTF-8")
                 val conn = URL(useUrl).openConnection() as HttpURLConnection
                 conn.connectTimeout = 30_000
                 conn.readTimeout = 120_000
@@ -430,13 +457,15 @@ class CoreManager(private val context: Context) {
                     val tmpZip = File(coreDir, "tots-android-multiabi.zip.tmp")
                     conn.inputStream.use { input -> FileOutputStream(tmpZip).use { input.copyTo(it) } }
                     if (tmpZip.length() < 1024) { tmpZip.delete(); continue }
+                    if (sha256(tmpZip) != TOTS_ANDROID_SHA) {
+                        Log.w(TAG, "[DOWNLOAD][ToTS][LEVEL $level] SHA-256 mismatch")
+                        tmpZip.delete(); continue
+                    }
                     val dest = File(coreDir, "libtots.so")
                     if (extractFileFromZip(tmpZip, remoteEntry, dest)) {
                         dest.setExecutable(true, false)
-                        // Версия из архива: по ней приложение понимает, что
-                        // скачанное ядро новее встроенного в APK.
-                        val version = extractTextFromZip(tmpZip, "LATEST.ToTS")
-                        try { latestTots.writeText(version.ifEmpty { "latest" }) } catch (_: Exception) {}
+                        val version = TOTS_RELEASE_COMMIT
+                        try { latestTots.writeText(version) } catch (_: Exception) {}
                         tmpZip.delete()
                         Log.i(TAG, "[CORE] ToTS extracted OK (${dest.length()} bytes, version=${version.ifEmpty { "latest" }})")
                         return true
@@ -592,6 +621,19 @@ class CoreManager(private val context: Context) {
             }
         }
         return false
+    }
+
+    private fun sha256(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
     fun startCore(

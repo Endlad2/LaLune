@@ -2,189 +2,119 @@
 
 ## Workflow'ы
 
-| Файл ↕▾ | Что делает ↕▾ |
+| Файл | Что делает |
 |---|---|
-| `build.yml` | Desktop (Windows + Linux), OpenWRT, Android APK, Token Fetcher, macOS ZIP/DMG, архив ядер `MacOS-core.zip`, неподписанный iOS IPA, Release |
-| `deploy-site.yml` | Astro + Tailwind CSS + GSAP → GitHub Pages |
+| `build.yml` | Linux/Windows/macOS desktop, OpenWRT (7 ABI), Android APK, iOS IPA, Jorey, Token Fetcher, MAX helper, сборка релизных файлов |
+| `publish-release.yml` | По событию `release: published`: проверяет, что сборка для тега уже прошла, прикрепляет к релизу артефакты и запускает публикацию iOS-сборки в TestFlight |
+| `build-panel.yml` | Тесты и образ LaLune Panel |
+| `deploy-site.yml` | Сайт на GitHub Pages |
 
-## Триггеры
+## Триггеры `build.yml`
 
-Сборочные workflow запускаются:
+- `push` в `main` и `release` — обычная сборка с версией `<последний стабильный тег>-<sha>`;
+- `push` тега `vX.Y.Z` на коммит из `main` — сборка всех платформ с версией из тега; сборка iOS отправляется во внутренний TestFlight;
+- `pull_request` в `main` — проверка сборки (без публикации);
+- ручной запуск `workflow_dispatch`; `apple_only` собирает только Apple-приложения, остальные платформы пропускаются.
 
-- при `push` в `main` / `release`
-- при `push` тега `vX.Y.Z` на коммит из `main` — сборка всех платформ с версией из тега: файлы остаются в запуске, iOS-сборка уходит во внутренний TestFlight
-- вручную через **Actions → Run workflow** (только сборка, без релиза)
-- Опубликованный вручную GitHub Release для тега `vX.Y.Z` запускает `publish-release.yml`: он прикрепляет к релизу файлы сборки этого тега и переводит iOS-сборку в публичный TestFlight. Ручной запуск `build.yml` с `apple_only` собирает только iOS и macOS.
+Ручной `release: published` для тега `vX.Y.Z` запускает `publish-release.yml`:
+он прикрепляет к релизу файлы уже выполненной сборки и переводит iOS-сборку в публичный TestFlight.
 
-## Кэш сборки
+## Ядра и версии
 
-CI сохраняет артефакты компонентов отдельно по исходникам, архитектуре и инструментам сборки. Версия релиза входит в ключи компонентов, в которые она встраивается. При смене тега ядра и независимые бэкенды могут использовать предыдущий кэш. Для macOS матрица кэширует каждое ядро по его ревизии, а OpenWRT хранит набор ядер отдельно от бэкенда по архитектуре.
+Актуальные версии CSQTT, CSQTT 2.1.9, CSQTTR, RoVS и ToTS закреплены в:
 
-## Как работает `build.yml`
+- `Core/csqtt-core/release.json` и `Core/csqtt-core/release-2.1.9.json`;
+- `Core/csqttr-core/release.json`;
+- `Core/RoVS/release.json`;
+- `Core/ToTS/release.json`.
 
-### `build-desktop-linux`
+В каждом манифесте указаны тег, коммит и SHA-256/размер каждого используемого файла.
+Загрузка идёт через `scripts/fetch-core-asset.py`; OpenWRT-набор — через
+`scripts/fetch-openwrt-cores.py`. Несовпадение размера или SHA-256 останавливает сборку.
 
-```
-ubuntu-22.04
-├── python 3.12
-├── rust stable
-├── flutter 3.47.5
-├── apt install gtk3-dev, clang, cmake, ninja, pkg-config
-└── python build.py --ci --target linux
-     ├── cargo build --release (Backend/Desktop)
-     ├── flutter pub get
-     ├── flutter build linux --release
-     ├── rename lalune → LaLune
-     ├── package LaLune-Linux.zip
-     ├── package Backend-Linux.zip
-     └── clean
-```
+Ядра собираются один раз в своих репозиториях:
 
-Артефакт: `Output-Linux` (содержит `LaLune-Linux.zip`, `Backend-Linux.zip`).
+- `Endlad2/csqtt-core`, `Endlad2/csqttr-core`, `Endlad2/RoVS` — Linux (x64/arm64/armv7/i686),
+  Windows, universal macOS, Android, iOS staticlib и OpenWRT (7 ABI);
+- `Endlad2/ToTS` — Linux (x64/arm64), universal macOS, Windows, Android и OpenWRT (7 ABI).
 
-### `build-desktop-windows`
+В LaLune эти ядра больше не компилируются из исходников: при сборке скачиваются готовые
+файлы закреплённых релизов. Исключения — собственные компоненты LaLune (Soar, Jorey,
+LuaJIT-код, DNS-резолвер) и legacy-сборки CSQTT 2.1.9 / ToTS-iOS, которым нужна
+интеграция с кодом LaLune.
 
-```
-windows-latest
-├── python 3.12
-├── rust stable
-├── flutter 3.47.5
-└── python build.py --ci --target windows
-     ├── cargo build --release (Backend/Desktop)
-     ├── cargo build --release (Installer/launcher)
-     ├── flutter pub get
-     ├── flutter build windows --release
-     ├── rename lalune.exe → LaLune.exe
-     ├── package LaLune-Windows.zip
-     ├── package Backend-Windows.zip
-     ├── package Installer-Windows.zip
-     └── clean
-```
+macOS-патч для packet-core (`rust-client/tun.rs` с Apple-заглушкой) применён
+непосредственно в `csqttr-core` и `RoVS`; отдельного патча в LaLune больше нет.
 
-Артефакт: `Output-Windows` (содержит 3 zip).
+## Основные jobs `build.yml`
 
-### `build-android`
+### `prepare-version`
 
-```
-ubuntu-latest
-├── python 3.12
-├── flutter 3.47.5
-├── java 17
-├── Android SDK + NDK 27
-├── build or restore native Android dependencies for supported ABIs
-├── build or restore unsigned release APK
-├── zipalign
-├── sign with apksigner using the temporary keystore from ANDROID_KEYSTORE_BASE64
-└── verify Output/LaLune-Android.apk with apksigner
-```
+Определяет версию из тега `vX.Y.Z` или `<стабильный тег>-<sha>`, штампует её в файлы
+проекта и передаёт `build_ref` всем остальным jobs.
 
-Артефакт: `Output-Android` (`LaLune-Android.apk`), release-подпись обязательна.
+### Desktop Linux (`ubuntu-22.04`, `ubuntu-22.04-arm`)
 
-Для сборки нужны GitHub Actions Secrets:
+Rust + Flutter 3.47.5; собирает backend и Flutter-приложение, затем тянет закреплённые
+CSQTT/CSQTTR/RoVS/ToTS из их релизов и упаковывает `.deb`, `.rpm` и portable-архивы.
+Артефакты: `Output-Linux`, `Output-Linux-arm64`.
 
-- `ANDROID_KEYSTORE_BASE64` — Base64 содержимое `my-release-key.jks`.
-- `ANDROID_KEYSTORE_PASSWORD` — пароль keystore.
-- `ANDROID_KEY_PASSWORD` — пароль приватного ключа.
+### Desktop Windows
 
-Подпись выполняется при каждом запуске. В кэш попадает APK до подписи. Временный JKS удаляется после подписи.
+Собирает backend, Flutter-приложение и Windows installer. ToTS, CSQTT, CSQTTR и RoVS
+берутся из закреплённых релизов; installer встраивает их локально, без `latest`.
+Артефакт: `Output-Windows`.
 
-### `build-token-fetcher`
+### Desktop macOS (`xcode-27`)
 
-**Без изменений** — matrix Windows + Linux, `dotnet publish` через
-`build_token_grabber.py` → `Core/TokenFetcher/build.sh` (Go). Бинарники
-упаковываются в gzip в `Backend/Desktop/assets/` и встраиваются в desktop-бэкенды,
-а для обратной совместимости публикуются и `LaLuneTokenFetcher_<OS>.zip`.
+Один Apple-раннер на этап. Здесь собираются backend, Flutter-приложение, WB-login,
+DeployManager и Soar; ядра CSQTT/CSQTT 2.1.9/CSQTTR/RoVS/ToTS скачиваются готовыми.
+Результат: `LaLune-macOS.zip`, `LaLune-macOS.dmg`, `MacOS-core.zip`, `Output-macOS`.
 
-### `create-release`
+### Android
 
-Запускается после всех. Собирает все zip'ы + APK в `release/` и создаёт
-GitHub Release с тегом вида `26.10.03.15.30`.
+Собирает `csqtt-link`, Jorey, Soar и DNS-резолвер из исходников LaLune, а ядра
+CSQTT/CSQTT 2.1.9/CSQTTR/RoVS/ToTS скачивает из их релизов с проверкой SHA-256.
+Затем собирает universal release APK и подписывает его через
+`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_PASSWORD`.
+Артефакт: `Output-Android` (`LaLune-Android.apk`, `tots-android-multiabi.zip`).
 
-Файлы в релизе:
+### iOS
 
-- `LaLune-Windows.zip`
-- `Backend-Windows.zip`
-- `Installer-Windows.zip`
-- `LaLune-Linux.zip`
-- `Backend-Linux.zip`
-- `LaLune-Android.apk`
-- `LaLuneTokenFetcher_Windows.zip`
-- `LaLuneTokenFetcher_Linux.zip`
+Один Apple-раннер. Скачивает готовые `libcsqtt_ios_core.a`, `libcsqttr_ios_core.a`,
+`librovs_ios_core.a`; собирает ToTS XCFramework из закреплённого ToTS с мостом
+`Core/ToTS-iOS`, legacy CSQTT 2.1.9 и Jorey; затем Flutter/Xcode сборку двух target'ов
+(`Runner` + `LaLuneTunnel` packet-tunnel-provider) и неподписанный IPA.
+Артефакт: `LaLune-iOS-unsigned`.
 
-## Как собирается IPA в `build.yml`
+Сборка Apple-задач намеренно выстроена последовательно (iOS → Jorey → desktop macOS),
+чтобы не занимать несколько macOS-раннеров одновременно.
 
-```
-macos-latest
-├── Xcode 15.4
-├── flutter 3.29.0
-├── xcodegen
-├── sh Frontend/ios/sync-backend.sh → Runner/ (без Tunnel/)
-├── copy Assets/ → Frontend/assets/
-├── flutter pub get
-├── download libcsqtt_ios_core.a → Frontend/ios/Core/
-├── xcodegen generate (Runner.xcodeproj)
-├── patch objectVersion 77 → 56
-├── xcodebuild build -sdk iphoneos -destination generic/platform=iOS (unsigned)
-└── package Payload/ → LaLune.ipa
-```
+### OpenWRT
 
-Артефакт: `LaLune-iOS-unsigned` (`LaLune.ipa`).
+Три jobs: aarch64, ramips/mipsel_24kc и matrix `x86_64/i386/armv7/armv5/mips`.
+Для каждого ABI скачиваются CSQTT/CSQTTR/RoVS/ToTS из закреплённых релизов; Soar и
+legacy CSQTT 2.1.9 собираются локально. Собранный backend проверяется под QEMU.
+Артефакты: `Output-OpenWRT`, `Output-OpenWRT-Ramips`, `Output-OpenWRT-Multi-*`.
 
-**Что нужно от тебя:**
+### `assemble-release` и `create-release`
 
-- `Frontend/ios/project.yml` — конфиг XcodeGen с двумя target'ами:
-`Runner` (основное приложение) + `Tunnel` (Network Extension).
-- `Frontend/ios/Entitlements/Runner.entitlements` — App Groups + Network Extension.
-- `Frontend/ios/Entitlements/Tunnel.entitlements` — packet-tunnel-provider.
-
-Как только будут — workflow соберётся. Структура каталогов должна быть:
-
-```
-Frontend/ios/
-├── project.yml
-├── Entitlements/
-│   ├── Runner.entitlements
-│   └── Tunnel.entitlements
-├── Runner/
-│   ├── AppDelegate.swift        ← наш
-│   ├── SceneDelegate.swift      ← копируется workflow'ом
-│   ├── Backend.swift            ← копируется workflow'ом
-│   ├── TunnelSession.swift      ← копируется workflow'ом
-│   ├── TcpStack.swift / UdpNat.swift / PacketPump.swift
-│   ├── TunnelSocks5Server.swift / IncyConfig.swift
-│   ├── Info.plist               ← наш
-│   └── Assets.xcassets/
-└── Core/
-    ├── libcsqtt_ios_core.a      ← скачивается workflow'ом
-    └── libcsqttr_ios_core.a
-```
-
-Расширения `Tunnel/` больше нет: системный VPN поднимает incy, LaLune
-запускает ядро в процессе приложения и отдаёт наружу локальный SOCKS5.
+После успешной сборки всех платформ собирает релизные архивы и публикует GitHub Release.
+Для тега `vX.Y.Z` сборка iOS передаётся в `strangerxxx/lalune-ios-release` и попадает
+во внутренний TestFlight.
 
 ## Локальная проверка
 
-Если хочешь понять, что workflow делает, просто прогони то же самое локально:
+```bash
+# Linux desktop
+python3 build.py --ci --target linux
 
-**Windows:**
-
-```
+# Windows desktop
 python build.py --ci --target windows
+
+# Один OpenWRT ABI
+bash scripts/build-openwrt.sh x86_64
 ```
 
-**Linux:**
-
-```
-python build.py --ci --target linux
-```
-
-Оба требуют Flutter, Rust и Python в PATH.
-
-## Отладка
-
-Если job падает:
-
-1. **Desktop** — проверь `flutter doctor -v` и `cargo --version` в логах. Часто Flutter не находит VS на Windows — тогда в `build.py` увидишь `[FAIL] flutter build windows`.
-2. **Android** — проверь, что `Backend/Android/*.kt` скопировались в нужный package (`com.lalune.backend`). Если gradle не видит — смотри `app/build.gradle`, нужно `sourceSets` включать `.kt` из этого пакета.
-3. **Token Fetcher** — оставлен без изменений, работает как раньше.
-4. **iOS** — самый хрупкий. Порядок: Xcode → xcodegen → patch objectVersion → archive. Если `xcodegen generate` падает — проверь `project.yml`.
+Для локального запуска нужны Flutter 3.47.5, Rust и Python в `PATH`. Полный список
+зависимостей и шагов конкретного job'а виден в `build.yml`.

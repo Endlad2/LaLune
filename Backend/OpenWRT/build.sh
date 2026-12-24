@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# ARM64 OpenWRT build. Builds CSQTT, CSQTTR and pinned CSQTT 2.1.9 from
-# source, packs them into one ZIP and embeds that ZIP in the backend binary.
+# ARM64 OpenWRT build. Downloads the pinned CSQTT/CSQTTR/RoVS/ToTS
+# binaries, builds the legacy CSQTT 2.1.9 and Soar locally, and embeds the
+# resulting cores in the backend binary.
 
 set -euo pipefail
 export LC_ALL=C
@@ -118,19 +119,12 @@ if [ -n "$core_cache" ] && [ -s "$core_cache" ]; then
     cp "$core_cache" "$work/openwrt-cores.zip"
     unzip -q "$work/openwrt-cores.zip" -d "$work"
 else
-    build_core csqtt-core 181a0d9f162bb8040c255496af0aeb14828e612e \
-        2e658ce1225c691b93430efdd15cc0832fe91f208585103a23b2305a925d58c1 csqtt-client
-    build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
-        58fb9d29c5a12f3ab44260a90d22fbb53714c2d620f6eb5a64a189a1ec1927a7 csqttr-client
+    python3 "$repo_root/scripts/fetch-openwrt-cores.py" aarch64 "$work"
+    # CSQTT 2.1.9 is the pinned legacy core and is still built from its
+    # immutable source revision; the current cores come from their releases.
     build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
         f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
-    build_core RoVS e32ec8b2a4567270d1dac73cf50d5e7ad83d131b "" rovs-client
-
-    # ToTS собираются из исходников тем же тулчейном, что и ядра CSQTT:
-    # так на роутер попадают ядра, собранные именно под этот ABI.
-    source "$backend_dir/build-thirdparty-cores.sh"
-    build_tots_core "$work/tots-openwrt"
     (
         export CARGO_TARGET_DIR="$cache/target-soar"
         cargo build --locked --release --target "$rust_target" --manifest-path "$backend_dir/../../Core/Soar/Cargo.toml" --bin lalune-soar

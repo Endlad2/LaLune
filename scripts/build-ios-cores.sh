@@ -4,6 +4,7 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 sources=${1:?pass the directory with the pinned iOS core checkouts}
+prebuilt=${2:-"$root/ios-prebuilt"}
 output="$root/Frontend/ios/Core"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -34,7 +35,6 @@ host_cc="/usr/bin/env -u IPHONEOS_DEPLOYMENT_TARGET -u SDKROOT /usr/bin/clang -t
 TARGET_SYS=iOS HOST_CC="$host_cc" \
     build "$sources/jorey" jorey jorey --no-default-features --features ios-ffi
 
-build "$sources/csqtt/ios-core" csqtt_ios_core csqtt_ios_core
 copy="$work/csqtt219"
 mkdir -p "$copy"
 cp -R "$sources/csqtt219/." "$copy/"
@@ -70,10 +70,19 @@ assert source.count(old) == 1
 path.write_text(source.replace(old, 'primp = { path = "../rust-client/vendor/primp" }'))
 PYTHON
 build "$copy/ios-core" csqtt_ios_core csqtt219_ios_core
-# Both clients use the packet bridge on Apple platforms. The Linux-only
-# abstract socket receiver is not available in a NetworkExtension.
-for core in csqttr rovs; do
-    (cd "$sources/$core" && patch -p1 < "$root/scripts/macos-packet-core-fd.patch")
+
+# Current CSQTT / CSQTTR / RoVS iOS libraries are produced by their own CI and
+# pinned in Core/*/release.json. Only the legacy CSQTT 2.1.9 core and Jorey are
+# still built here because they need LaLune-specific symbol/feature wiring.
+for pair in \
+    "csqtt_ios_core:libcsqtt_ios_core.a" \
+    "csqttr_ios_core:libcsqttr_ios_core.a" \
+    "rovs_ios_core:librovs_ios_core.a"; do
+    destination=${pair%%:*}
+    source=${pair#*:}
+    test -s "$prebuilt/$source" || {
+        echo "missing prebuilt iOS core: $prebuilt/$source" >&2
+        exit 1
+    }
+    install -m 644 "$prebuilt/$source" "$output/lib$destination.a"
 done
-build "$sources/csqttr/ios-core" csqttr_ios_core csqttr_ios_core
-build "$sources/rovs/ios-core" rovs_ios_core rovs_ios_core

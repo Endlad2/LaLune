@@ -19,16 +19,22 @@ $REPO_LALUNE   = 'Endlad2/LaLune'
 $REPO_CSQTT    = 'Endlad2/csqtt-core'
 $REPO_CSQTTR = 'Endlad2/csqttr-core'
 
+$CSQTT_RELEASE    = '2026.12.24.14.05'
+$CSQTTR_RELEASE   = '2026.12.24.15.07'
+$CSQTT219_RELEASE = '2026.09.17.17.36'
+$ROVS_RELEASE     = '2026.12.24.13.50.49'
+$ROVS_SHA         = '0ee9a3202be0ec33a83aef3bd839d4bae30a5124bf3da309f6d596ab16342a9f'
+$TOTS_RELEASE     = '26.24.12.14.37'
+$TOTS_COMMIT      = '4a168f938958ff47f33c9eb34b567adc500f64d1'
+
 $URL_LALUNE_ZIP     = "https://github.com/$REPO_LALUNE/releases/latest/download/LaLune-Windows.zip"
 $URL_BACKEND_ZIP    = "https://github.com/$REPO_LALUNE/releases/latest/download/Backend-Windows.zip"
-$URL_CSQTT_EXE      = "https://github.com/$REPO_CSQTT/releases/latest/download/client-windows-x86_64.exe"
-$URL_CSQTT_219_EXE  = "https://github.com/$REPO_CSQTT/releases/download/2026.09.17.17.36/client-windows-x86_64.exe"
-$URL_CSQTTR_EXE     = "https://github.com/$REPO_CSQTTR/releases/latest/download/client-windows-x86_64.exe"
-$URL_CSQTTR_LATEST  = "https://raw.githubusercontent.com/$REPO_CSQTTR/refs/heads/main/LATEST"
-$URL_CSQTT_LATEST   = "https://raw.githubusercontent.com/$REPO_CSQTT/refs/heads/main/LATEST"
+$URL_CSQTT_EXE      = "https://github.com/$REPO_CSQTT/releases/download/$CSQTT_RELEASE/client-windows-x86_64.exe"
+$URL_CSQTT_219_EXE  = "https://github.com/$REPO_CSQTT/releases/download/$CSQTT219_RELEASE/client-windows-x86_64.exe"
+$URL_CSQTTR_EXE     = "https://github.com/$REPO_CSQTTR/releases/download/$CSQTTR_RELEASE/client-windows-x86_64.exe"
 $URL_ICON           = "https://raw.githubusercontent.com/$REPO_LALUNE/refs/heads/main/icon.ico"
 $URL_WINTUN_ZIP     = "https://endlad2.github.io/wintun.zip"
-$URL_TOTS_ZIP       = "https://github.com/$REPO_LALUNE/releases/latest/download/tots-client-x86_64-pc-windows-msvc.zip"
+$URL_TOTS_ZIP       = "https://github.com/Endlad2/ToTS/releases/download/$TOTS_RELEASE/tots-client-x86_64-pc-windows-msvc.zip"
 
 $APPDATA_DIR  = Join-Path $env:APPDATA '.la-lune'
 $APP_DIR      = Join-Path $APPDATA_DIR 'app'
@@ -64,6 +70,42 @@ function Download-File {
     } catch {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
         throw "Не удалось скачать $Url : $($_.Exception.Message)"
+    }
+}
+
+function Get-Sha256 {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Download-Verified {
+    param(
+        [Parameter(Mandatory=$true)][string]$Url,
+        [Parameter(Mandatory=$true)][string]$Dest,
+        [Parameter(Mandatory=$true)][string]$Sha
+    )
+    if (Test-Path -LiteralPath $Dest) {
+        if ((Get-Sha256 $Dest) -eq $Sha) {
+            Write-Host "    already present: $([System.IO.Path]::GetFileName($Dest))" -ForegroundColor DarkGray
+            return
+        }
+        Remove-Item -LiteralPath $Dest -Force
+    }
+    Download-File -Url $Url -Dest $Dest
+    if ((Get-Sha256 $Dest) -ne $Sha) {
+        Remove-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue
+        throw "SHA-256 mismatch for $Url"
+    }
+}
+
+function Get-CoreSha {
+    param([Parameter(Mandatory=$true)][string]$Name)
+    switch ($Name) {
+        'csqtt-windows-x86_64.exe'       { return 'aa7668d6702a6c35f8f6cef89e4a95524c636ccd22d03aab9d231edcf4317f88' }
+        'csqtt219-windows-x86_64.exe'    { return '8a0edfcb1008ac36241f06ece1fbcb2c1491007c9f75ea470f2e05e85d360f9c' }
+        'csqttr-windows-x86_64.exe'      { return '2079a5af7bf51f449856e60e395f5cc47794cbef94bb2062d2a9e69755a9e84a' }
+        'tots-client-x86_64-pc-windows-msvc.zip' { return '12fc67b27661a1934e0f9f15bc2a3bc3ac598cb181bc8a91242f8d91dd4a36c7' }
+        default { throw "No pinned SHA-256 for $Name" }
     }
 }
 
@@ -216,17 +258,14 @@ function Main {
     $totsZip         = Join-Path $TEMP_DIR 'tots-client-x86_64-pc-windows-msvc.zip'
 
     if ($ci) {
+        Set-Content -LiteralPath $csqttLatest -Value $CSQTT_RELEASE -NoNewline -Encoding ascii
+        Set-Content -LiteralPath $csqttrLatest -Value $CSQTTR_RELEASE -NoNewline -Encoding ascii
+        Set-Content -LiteralPath $csqtt219Latest -Value $CSQTT219_RELEASE -NoNewline -Encoding ascii
         if (-not (Test-Path -LiteralPath $csqttrExe)) {
-            Download-File -Url $URL_CSQTTR_EXE -Dest $csqttrExe
-        }
-        if (-not (Test-Path -LiteralPath $csqttrLatest)) {
-            Download-File -Url $URL_CSQTTR_LATEST -Dest $csqttrLatest
-        }
-        if (-not (Test-Path -LiteralPath $csqtt219Latest)) {
-            Set-Content -LiteralPath $csqtt219Latest -Value '2026.09.17.17.36' -NoNewline -Encoding ascii
+            Download-Verified -Url $URL_CSQTTR_EXE -Dest $csqttrExe -Sha (Get-CoreSha 'csqttr-windows-x86_64.exe')
         }
         if (-not (Test-Path -LiteralPath $totsZip)) {
-            Download-File -Url $URL_TOTS_ZIP -Dest $totsZip
+            Download-Verified -Url $URL_TOTS_ZIP -Dest $totsZip -Sha (Get-CoreSha 'tots-client-x86_64-pc-windows-msvc.zip')
         }
         $missing = @()
         foreach ($f in @($laLuneZip, $backendZip, $csqttExe, $csqtt219Exe, $csqtt219Latest, $csqttrExe, $csqttrLatest, $csqttLatest, $iconFile, $wintunZip, $totsZip)) {
@@ -239,15 +278,15 @@ function Main {
     } else {
         Download-File -Url $URL_LALUNE_ZIP    -Dest $laLuneZip
         Download-File -Url $URL_BACKEND_ZIP   -Dest $backendZip
-        Download-File -Url $URL_CSQTT_EXE     -Dest $csqttExe
-        Download-File -Url $URL_CSQTT_219_EXE -Dest $csqtt219Exe
-        Set-Content -LiteralPath $csqtt219Latest -Value '2026.09.17.17.36' -NoNewline -Encoding ascii
-        Download-File -Url $URL_CSQTTR_EXE -Dest $csqttrExe
-        Download-File -Url $URL_CSQTTR_LATEST -Dest $csqttrLatest
-        Download-File -Url $URL_CSQTT_LATEST  -Dest $csqttLatest
+        Download-Verified -Url $URL_CSQTT_EXE     -Dest $csqttExe -Sha (Get-CoreSha 'csqtt-windows-x86_64.exe')
+        Download-Verified -Url $URL_CSQTT_219_EXE -Dest $csqtt219Exe -Sha (Get-CoreSha 'csqtt219-windows-x86_64.exe')
+        Set-Content -LiteralPath $csqtt219Latest -Value $CSQTT219_RELEASE -NoNewline -Encoding ascii
+        Download-Verified -Url $URL_CSQTTR_EXE -Dest $csqttrExe -Sha (Get-CoreSha 'csqttr-windows-x86_64.exe')
+        Set-Content -LiteralPath $csqttLatest -Value $CSQTT_RELEASE -NoNewline -Encoding ascii
+        Set-Content -LiteralPath $csqttrLatest -Value $CSQTTR_RELEASE -NoNewline -Encoding ascii
         Download-File -Url $URL_ICON          -Dest $iconFile
         Download-File -Url $URL_WINTUN_ZIP    -Dest $wintunZip
-        Download-File -Url $URL_TOTS_ZIP      -Dest $totsZip
+        Download-Verified -Url $URL_TOTS_ZIP -Dest $totsZip -Sha (Get-CoreSha 'tots-client-x86_64-pc-windows-msvc.zip')
         Write-Ok 'Все файлы скачаны'
     }
 
@@ -278,17 +317,10 @@ function Main {
     Copy-Item -LiteralPath $csqtt219Exe -Destination (Join-Path $APPDATA_DIR 'csqtt-219.exe') -Force
 
     # RoVS (pinned, verified)
-    $rovsExe = Join-Path $TEMP_DIR 'rovs-windows-x86_64-2026.12.09.06.50.exe'
-    $rovsHash = '4589105df80037c11f7d76991a20ed5b84fd230bbb2e2a8cca796bd90fc2dfd2'
-    if ((Test-Path -LiteralPath $rovsExe) -and ((Get-FileHash -LiteralPath $rovsExe -Algorithm SHA256).Hash -ne $rovsHash)) {
-        Remove-Item -LiteralPath $rovsExe -Force
-    }
-    Download-File -Url 'https://github.com/Endlad2/RoVS/releases/download/2026.12.09.06.50/client-windows-x86_64.exe' -Dest $rovsExe
-    if ((Get-FileHash -LiteralPath $rovsExe -Algorithm SHA256).Hash -ne $rovsHash) {
-        throw 'RoVS SHA-256 mismatch'
-    }
+    $rovsExe = Join-Path $TEMP_DIR "rovs-windows-x86_64-$ROVS_RELEASE.exe"
+    Download-Verified -Url "https://github.com/Endlad2/RoVS/releases/download/$ROVS_RELEASE/client-windows-x86_64.exe" -Dest $rovsExe -Sha $ROVS_SHA
     Copy-Item -LiteralPath $rovsExe -Destination (Join-Path $APPDATA_DIR 'rovs-core.exe') -Force
-    Set-Content -LiteralPath (Join-Path $APPDATA_DIR 'LATEST.RoVS') -Value '2026.12.09.06.50' -NoNewline -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $APPDATA_DIR 'LATEST.RoVS') -Value $ROVS_RELEASE -NoNewline -Encoding ascii
 
     # CSQTTR core
     Copy-Item -LiteralPath $csqttrExe -Destination (Join-Path $APPDATA_DIR 'csqttr-core.exe') -Force
@@ -296,6 +328,7 @@ function Main {
     # ToTS client
     Write-Step 'Кладу ToTS client'
     Extract-TotsClient -ZipPath $totsZip -DestDir $APPDATA_DIR
+    Set-Content -LiteralPath (Join-Path $APPDATA_DIR 'LATEST.ToTS') -Value $TOTS_COMMIT -NoNewline -Encoding ascii
 
     # LATEST-версии
     Write-Step 'Кладу LATEST-файлы'
