@@ -296,7 +296,8 @@ final class TunnelSession {
         view.state = state
         view.phase = phase
         view.message = message
-        log("[VPN] state=\(state), phase=\(phase)")
+        log("[VPN] state=\(state), phase=\(phase)"
+            + (message.isEmpty ? "" : ", message=\(message)"))
         publish()
     }
 

@@ -217,7 +217,7 @@ class MaxBinding extends ChangeNotifier {
         Toast.show(
           context,
           defaultTargetPlatform == TargetPlatform.iOS
-              ? 'Мессенджер, который ловит даже на парковке, вернул неверный адрес группы'
+              ? 'Мессенджер который нигде не ловит, вернул неверный адрес группы'
               : 'MAX вернул неверный адрес группы',
           isError: true,
         );

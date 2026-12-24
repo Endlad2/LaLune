@@ -1,0 +1,43 @@
+format_version: "26"
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+
+meta:
+  bitrise.io:
+    stack: osx-xcode-27.0.x
+
+# Apple builds run on Bitrise macOS runners instead of the frequently queued
+# GitHub-hosted macOS pool. The scripts keep the same pinned cores and commit
+# revisions as .github/workflows/build.yml.
+workflows:
+  ios:
+    description: Build the unsigned iOS IPA.
+    steps:
+      - git-clone@8: {}
+      - script@1:
+          title: Build unsigned iOS IPA
+          inputs:
+            - content: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                bash scripts/bitrise-ios.sh
+      - deploy-to-bitrise-io@3: {}
+
+  macos:
+    description: Build the universal macOS app and DMG.
+    steps:
+      - git-clone@8: {}
+      - script@1:
+          title: Build macOS app and DMG
+          inputs:
+            - content: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                bash scripts/bitrise-macos.sh
+      - deploy-to-bitrise-io@3: {}
+
+triggers:
+  push:
+    - branch: main
+      workflow: ios
+    - branch: main
+      workflow: macos

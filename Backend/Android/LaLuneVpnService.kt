@@ -322,6 +322,27 @@ class LaLuneVpnService : VpnService() {
                         runCatching { SoarNative.start(soarConfig.toString(), 0) }
                             .getOrDefault(0).also { soarProxy = it; coreReady = it != 0L }
                         coreReady
+                    } else if (runtime.optString("joreyLink").isEmpty()) {
+                        // ToTS needs its packet path immediately, just like the
+                        // Android VpnService contract expects: create and
+                        // configure the TUN before starting the worker pool.
+                        // The socketpair bridge stays alive across TUN
+                        // generations (auto-sleep), so the core never owns the
+                        // VpnService interface directly.
+                        val prepared = preparePacketTransport()
+                        if (prepared == null) {
+                            notifyLog(this@LaLuneVpnService, "[VPN] ToTS packet transport is not available")
+                            false
+                        } else if (!establishTunLocked(readRoutingSettings())) {
+                            runCatching { Os.close(prepared.first) }
+                            runCatching { Os.close(prepared.second) }
+                            closePacketTransportLocked()
+                            false
+                        } else {
+                            startPacketCoreLocked(runtime, prepared).also { started ->
+                                if (!started) teardownTunnelOnlyLocked("ToTS core startup failed")
+                            }
+                        }
                     } else {
                         startPacketCoreLocked(runtime).also { coreReady = it }
                     }
@@ -789,17 +810,43 @@ class LaLuneVpnService : VpnService() {
     /** Keep a packet-oriented endpoint alive across VpnService TUN generations.
      * The ToTS runner uses read/write and epoll on the supplied descriptor;
      * passing the real TUN would let its process keep the interface open. */
-    private suspend fun startPacketCoreLocked(runtime: JSONObject): Boolean {
-        val joreyLink = runtime.optString("joreyLink").takeIf { it.isNotEmpty() }
-        val protocol = if (joreyLink != null) CoreManager.PROTO_JOREY else CoreManager.PROTO_TOTS
+    private fun preparePacketTransport(): Pair<FileDescriptor, FileDescriptor>? {
         val localFd = FileDescriptor()
         val coreFd = FileDescriptor()
+        return try {
+            Os.socketpair(
+                OsConstants.AF_UNIX,
+                OsConstants.SOCK_DGRAM or OsConstants.SOCK_CLOEXEC,
+                0, localFd, coreFd,
+            )
+            Os.fcntlInt(localFd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+            packetTransport = ParcelFileDescriptor.dup(localFd)
+            localFd to coreFd
+        } catch (e: Exception) {
+            Log.e(TAG, "preparePacketTransport: ${e.message}", e)
+            runCatching { if (localFd.valid()) Os.close(localFd) }
+            runCatching { if (coreFd.valid()) Os.close(coreFd) }
+            closePacketTransportLocked()
+            null
+        }
+    }
+
+    private suspend fun startPacketCoreLocked(
+        runtime: JSONObject,
+        prepared: Pair<FileDescriptor, FileDescriptor>? = null,
+    ): Boolean {
+        val joreyLink = runtime.optString("joreyLink").takeIf { it.isNotEmpty() }
+        val protocol = if (joreyLink != null) CoreManager.PROTO_JOREY else CoreManager.PROTO_TOTS
+        val localFd = prepared?.first ?: FileDescriptor()
+        val coreFd = prepared?.second ?: FileDescriptor()
         var ok = false
         try {
-            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or OsConstants.SOCK_CLOEXEC, 0, localFd, coreFd)
-            Os.fcntlInt(localFd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
-            val transport = ParcelFileDescriptor.dup(localFd)
-            packetTransport = transport
+            if (prepared == null) {
+                Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or OsConstants.SOCK_CLOEXEC, 0, localFd, coreFd)
+                Os.fcntlInt(localFd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+                packetTransport = ParcelFileDescriptor.dup(localFd)
+            }
+            val transport = checkNotNull(packetTransport) { "packet transport is not prepared" }
             val fdSocketName = "lalune-${UUID.randomUUID().toString().replace("-", "")}"
             val coreTunReady = CompletableDeferred<Boolean>()
             LocalServerSocket(fdSocketName).use { server ->

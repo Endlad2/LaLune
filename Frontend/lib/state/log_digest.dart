@@ -226,9 +226,9 @@ Map<String, String> get _totsProviderNames =>
 
 final _iosTotsProviderNames = {
   ..._standardTotsProviderNames,
-  'vk': 'Мессенджер Паши',
+  'vk': 'Мессенджер Пашки',
   'vk_workspace': 'Workspace Паши',
-  'max': 'Мессенджер, который ловит даже на парковке',
+  'max': 'Мессенджер который нигде не ловит',
 };
 
 const _standardTotsProviderNames = {

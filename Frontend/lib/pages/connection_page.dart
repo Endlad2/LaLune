@@ -627,7 +627,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                                   children: [
                                     _ProviderWorkers(
                                         label: defaultTargetPlatform == TargetPlatform.iOS
-                                            ? 'Мессенджер Паши'
+                                            ? 'Мессенджер Пашки'
                                             : 'VK',
                                         count: vpn.workersVk),
                                     _ProviderWorkers(
@@ -637,7 +637,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                                         count: vpn.workersVkWorkspace),
                                     _ProviderWorkers(
                                         label: defaultTargetPlatform == TargetPlatform.iOS
-                                            ? 'Мессенджер, который ловит даже на парковке'
+                                            ? 'Мессенджер который нигде не ловит'
                                             : 'MAX',
                                         count: vpn.workersMax),
                                     _ProviderWorkers(label: 'Jazz', count: vpn.workersJazz),

@@ -28,12 +28,16 @@ import '../widgets/toast.dart';
 
 /// Инструкция и скрипт для Safari.
 const _safariRepoUrl = 'https://github.com/ttrroyy/rawline_ios_account';
-const _safariScriptUrl =
-    'https://13.143.161.84:8446/safari/lalune_account.js';
+const _safariScriptUrl = 'https://13.143.161.84:8446/safari/lalune_account.js';
 const _safariShortcutUrl =
     'https://github.com/ttrroyy/rawline_ios_account/releases/latest/download/rawline_account.shortcut';
 
 bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+/// User-facing binding names. These are deliberately descriptive instead of
+/// the provider names used in technical settings.
+const String _vkBindingName = 'Мессенджер Пашки';
+const String _maxBindingName = 'Мессенджер который нигде не ловит';
 
 /// Кнопка «Управление привязками» для страницы настроек.
 class BindingManagerButton extends StatelessWidget {
@@ -84,9 +88,9 @@ Future<void> showBindingManagerDialog(
 
 /// Совместимость со старым вызовом из настроек.
 Future<void> showBindingImportDialog(
-  BuildContext context,
-  [WidgetRef? ref]
-) async {
+  BuildContext context, [
+  WidgetRef? ref,
+]) async {
   await showPointDialog<void>(
     context: context,
     builder: (_) => const _BindingImportDialog(),
@@ -131,8 +135,8 @@ String bindingSuccessMessage(Object? bound) {
   }
 
   final names = <String>[];
-  if (flag('vk')) names.add('ВК');
-  if (flag('max')) names.add('MAX');
+  if (flag('vk')) names.add(_vkBindingName);
+  if (flag('max')) names.add(_maxBindingName);
   if (flag('wb')) names.add('ВБ');
   return names.isEmpty
       ? 'Привязки сохранены'
@@ -315,7 +319,7 @@ class _BindingManagerDialogState extends ConsumerState<_BindingManagerDialog> {
               else ...[
                 _BindingStatusRow(
                   icon: Icons.chat_bubble_outline,
-                  title: 'MAX',
+                  title: _maxBindingName,
                   subtitle:
                       _maxBound
                           ? (_maxGroup.isEmpty
@@ -327,7 +331,7 @@ class _BindingManagerDialogState extends ConsumerState<_BindingManagerDialog> {
                 const SizedBox(height: 8),
                 _BindingStatusRow(
                   icon: Icons.alternate_email,
-                  title: 'VK',
+                  title: _vkBindingName,
                   subtitle:
                       _vkBound
                           ? (_vkUser.isEmpty
@@ -650,7 +654,8 @@ class _BindingImportDialogState extends ConsumerState<_BindingImportDialog> {
                 _GlassActionButton(
                   icon: Icons.public,
                   title: 'LaLune Auth',
-                  subtitle: 'Вход в MAX и VK на сайте LaLune',
+                  subtitle:
+                      'Вход в $_maxBindingName и $_vkBindingName на сайте LaLune',
                   large: true,
                   onTap: _busy ? null : _laluneAuth,
                 ),
@@ -794,15 +799,11 @@ class _SafariScriptDialog extends StatelessWidget {
                 '2. Скачайте скрипт по ссылке ниже (откроется в Safari) и скопируйте весь текст.',
                 '3. В приложении «Команды» создайте команду «LaLune»: действие «Запустить JavaScript на веб-странице» — вставьте скрипт; затем действие «Открыть URL» — передайте в него «Результат JavaScript». Разрешите открытие LaLune.',
               ]),
-              _section(
-                context,
-                'Мессенджер, который ловит даже на парковке',
-                const [
-                  '1. Войдите в его веб-версию в Safari и откройте группу для звонков.',
-                  '2. «Поделиться» → LaLune. Если iOS спросит про доступ, разрешите.',
-                  '3. LaLune импортирует привязки автоматически.',
-                ],
-              ),
+              _section(context, 'Мессенджер который нигде не ловит', const [
+                '1. Войдите в его веб-версию в Safari и откройте группу для звонков.',
+                '2. «Поделиться» → LaLune. Если iOS спросит про доступ, разрешите.',
+                '3. LaLune импортирует привязки автоматически.',
+              ]),
               _section(context, 'Первый мессенджер Пашки', const [
                 '1. Войдите на его сайт в Safari.',
                 '2. «Поделиться» → LaLune. Откроется страница выдачи доступа.',
@@ -991,7 +992,10 @@ class _BindingExportDialogState extends ConsumerState<_BindingExportDialog> {
               CheckboxListTile(
                 value: _selectVk,
                 activeColor: const Color(0xFF2FBF71),
-                title: const Text('VK', style: TextStyle(color: Colors.white)),
+                title: const Text(
+                  _vkBindingName,
+                  style: TextStyle(color: Colors.white),
+                ),
                 subtitle: Text(
                   widget.hasVk
                       ? 'Аккаунт подключён'
@@ -1013,10 +1017,13 @@ class _BindingExportDialogState extends ConsumerState<_BindingExportDialog> {
               CheckboxListTile(
                 value: _selectMax,
                 activeColor: const Color(0xFF2FBF71),
-                title: const Text('MAX', style: TextStyle(color: Colors.white)),
+                title: const Text(
+                  _maxBindingName,
+                  style: TextStyle(color: Colors.white),
+                ),
                 subtitle: Text(
                   widget.hasMax
-                      ? 'Аккаунт MAX: токен, устройство и группа'
+                      ? 'Аккаунт $_maxBindingName: токен, устройство и группа'
                       : 'Нет привязанного аккаунта',
                   style: TextStyle(
                     color: Colors.white.withOpacity(0.5),

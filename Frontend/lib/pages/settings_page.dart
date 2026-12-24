@@ -689,7 +689,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (ok)
       Toast.show(
         context,
-        _isIos ? 'Вход в Мессенджер Паши выполнен' : 'Вход в ВК выполнен',
+        _isIos ? 'Вход в Мессенджер Пашки выполнен' : 'Вход в ВК выполнен',
       );
   }
 
@@ -1694,7 +1694,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         const SizedBox(height: 10),
         _totsProviderFrame(
           provider: 'vk',
-          title: _isIos ? 'Мессенджер Паши' : 'VK',
+          title: _isIos ? 'Мессенджер Пашки' : 'VK',
           enabled: _s.totsVkEnabled && _totsHasData('vk'),
           percent: _s.totsVkPercent,
           percentController: _totsVkPercentCtl,
@@ -1855,7 +1855,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         _totsProviderFrame(
           provider: 'max',
-          title: _isIos ? 'Мессенджер, который ловит даже на парковке' : 'MAX',
+          title: _isIos ? 'Мессенджер который нигде не ловит' : 'MAX',
           enabled: _s.totsMaxEnabled && _totsHasData('max'),
           percent: _s.totsMaxPercent,
           percentController: _totsMaxPercentCtl,
@@ -2173,7 +2173,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         _toggleRow(
           _isIos
-              ? 'Мессенджер, который ловит даже на парковке (личный аккаунт)'
+              ? 'Мессенджер который нигде не ловит (личный аккаунт)'
               : 'MAX (личный аккаунт)',
           _s.mrttMaxEnabled,
           (v) {
@@ -2400,9 +2400,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
               _authOption(
                 'autoVk',
-                _isIos ? 'Авто Мессенджер Паши' : 'Авто ВК',
+                _isIos ? 'Авто Мессенджер Пашки' : 'Авто ВК',
                 _isIos
-                    ? 'Ядро само авторизуется через Мессенджер Паши'
+                    ? 'Ядро само авторизуется через Мессенджер Пашки'
                     : 'Ядро само авторизуется через VK',
                 enabled: hasToken,
                 vk: vk,

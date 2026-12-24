@@ -15,6 +15,7 @@ import UserNotifications
 @objc class AppDelegate: FlutterAppDelegate {
 
     private var watchdogTimer: Timer?
+    private var recoveryInFlight = false
     private let API_URL = URL(string: "http://127.0.0.1:1062/ping")!
     private let BG_TASK_ID = "com.lalune.lalune.refresh"
 
@@ -81,8 +82,18 @@ import UserNotifications
             } ?? false
             if !ok {
                 NSLog("[LaLune] API not responding")
-                // НЕ перезапускаем здесь — SceneDelegate сам перезапустит
-                // при sceneWillEnterForeground.
+                // A listener that dies while the app is alive must be
+                // recovered immediately; waiting for the next foreground
+                // transition used to leave the UI on "Backend offline" until
+                // the user killed the app.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.recoveryInFlight else { return }
+                    self.recoveryInFlight = true
+                    Backend.shared.ensureRunning()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        self.recoveryInFlight = false
+                    }
+                }
             }
         }.resume()
     }
@@ -125,4 +136,3 @@ import UserNotifications
         }.resume()
     }
 }
-

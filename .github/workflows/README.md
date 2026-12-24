@@ -90,6 +90,16 @@ CSQTT/CSQTT 2.1.9/CSQTTR/RoVS/ToTS скачивает из их релизов �
 Сборка Apple-задач намеренно выстроена последовательно (iOS → Jorey → desktop macOS),
 чтобы не занимать несколько macOS-раннеров одновременно.
 
+### Bitrise (iOS и macOS)
+
+Те же Apple-сборки можно запускать на раннерах Bitrise: `bitrise.yml` содержит
+workflow `ios` и `macos` на стеке `osx-xcode-27.0.x`. Скрипты
+`scripts/bitrise-ios.sh` и `scripts/bitrise-macos.sh` повторяют шаги GitHub-сборки
+(те же закреплённые версии ядер, Flutter и Xcode), а готовые IPA/DMG/ZIP
+выкладываются через `deploy-to-bitrise-io`. Push в `main` запускает оба workflow
+через GitHub webhook Bitrise. GitHub Actions Apple-задачи при этом остаются
+резервным путём.
+
 ### OpenWRT
 
 Три jobs: aarch64, ramips/mipsel_24kc и matrix `x86_64/i386/armv7/armv5/mips`.

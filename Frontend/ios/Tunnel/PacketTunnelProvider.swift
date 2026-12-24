@@ -56,8 +56,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let owner = PacketTunnelProvider.callbackOwner
         PacketTunnelProvider.callbackLock.unlock()
         guard let owner else { return }
-        // Log text may contain secrets. Only retain a validated TUNCONF record.
+        // Logs are local to the device, but core output can contain
+        // credentials; redact them before writing to the shared tunnel log.
         let line = String(cString: pointer)
+        TunnelLog.write("[CORE] \(TunnelLog.redact(line))")
+        // Only a validated TUNCONF record is allowed to drive tunnel setup.
         guard line.contains("TUNCONF:") || line.localizedCaseInsensitiveContains("Tunnel IP:") else { return }
         owner.queue.async { owner.receiveConfig(line) }
     }
@@ -74,6 +77,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             let kind = (config["protocol"] as? String) ?? (settings["protocol"] as? String) ?? ""
+            TunnelLog.write("[VPN] start protocol=\(kind) configId=\(object["configId"] ?? "?")")
             if kind.caseInsensitiveCompare("ToTS") == .orderedSame {
                 self.startTots(config, settings, object, completionHandler)
                 return
@@ -114,6 +118,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     self.queue.async { self.coreExited(result, id) }
                 }
             } catch {
+                TunnelLog.write("[VPN] start error: \(error.localizedDescription)")
                 completionHandler(error)
             }
         }
@@ -131,6 +136,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             .filter { Ipv4Routing.parseIPv4Literal($0) != nil }
         let resolvers = core.dnsAddress.map { [$0] } ?? (dns.isEmpty ? ["1.1.1.1", "8.8.8.8"] : Array(dns.prefix(4)))
         tunnelIP = ip
+        TunnelLog.write("[VPN] core TUNCONF ip=\(ip) dns=\(dns.joined(separator: ","))")
 
         let bridge = PacketPump(host: "127.0.0.1", port: Self.port)
         self.bridge = bridge
@@ -186,8 +192,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let id = UUID()
         do {
+            // Apply the TUN settings before starting the worker pool. On
+            // Android the VpnService interface already exists when ToTS
+            // reports its descriptor; waiting for worker route readiness on
+            // iOS left the extension without a TUN and the system cancelled
+            // the tunnel. Worker routes are refreshed below once known.
+            guard let initial = TotsPacketBridge.inspect(link: link, settings: settings) else {
+                TunnelLog.write("[ToTS] link inspection failed")
+                completion(Failure.configuration)
+                return
+            }
+            TunnelLog.write("[ToTS] applying initial TUN ip=\(initial.tunnelIP) mtu=\(initial.mtu)")
             let bridge = try TotsPacketBridge(link: link, settings: settings, queue: queue, onReady: { [weak self] network in
                 guard let self, self.runID == id else { return }
+                // The empty-route record is the immediate startup network
+                // already applied above. Only update NetworkExtension when
+                // the worker pool discovers actual transport endpoints.
+                guard !network.routes.isEmpty else { return }
+                TunnelLog.write("[ToTS] route update count=\(network.routes.count)")
                 let routing = Ipv4Routing.profile(settings: settings, requiredIPs: network.routes.map { "\($0)/32" },
                                                   includeServices: false)
                 guard Set(resolvers).isDisjoint(with: network.routes), NativeCore.supports(routing) else {
@@ -207,13 +229,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.runID = id
             self.configID = (request["configId"] as? NSNumber)?.int64Value ?? 0
             self.protocolName = "ToTS"
+            self.tunnelIP = initial.tunnelIP
             self.rxBytes = 0
             self.txBytes = 0
             self.pendingStart = completion
             let deadline = DispatchWorkItem { [weak self] in self?.fail(Failure.timeout, id) }
             self.startDeadline = deadline
             queue.asyncAfter(deadline: .now() + .seconds(45), execute: deadline)
-        } catch { completion(error) }
+            applyNetwork(id: id, ip: initial.tunnelIP, resolvers: resolvers,
+                         routing: initialRouting, additionalRoutes: [], mtu: initial.mtu)
+        } catch {
+            TunnelLog.write("[ToTS] start error: \(error.localizedDescription)")
+            completion(error)
+        }
     }
 
     private func startJorey(_ profile: [String: Any], _ settings: [String: Any], _ request: [String: Any],
@@ -358,14 +386,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         dnsSettings.matchDomainsNoSearch = true
         settings.dnsSettings = dnsSettings
         settings.mtu = NSNumber(value: mtu)
+        TunnelLog.write("[VPN] apply network ip=\(ip) mtu=\(mtu) routes=\(routing.proxyCidrs.count)")
 
         setTunnelNetworkSettings(settings) { [weak self] error in
             self?.queue.async { [weak self] in
                 guard let self, self.runID == id, self.pendingStart != nil else { return }
-                if let error { self.fail(error, id); return }
+                if let error {
+                    TunnelLog.write("[VPN] setTunnelNetworkSettings failed: \(error.localizedDescription)")
+                    self.fail(error, id)
+                    return
+                }
                 self.startDeadline?.cancel()
                 self.startDeadline = nil
                 self.isConnected = true
+                TunnelLog.write("[VPN] tunnel connected")
                 self.finishStart(nil)
                 self.readPackets(id)
             }
@@ -462,6 +496,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func fail(_ error: Error, _ id: UUID) {
         guard runID == id, pendingStart != nil || isConnected else { return }
+        TunnelLog.write("[VPN] fail: \(error.localizedDescription)")
         let wasConnected = isConnected
         disconnect()
         finishStart(error)
@@ -471,6 +506,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func coreExited(_ result: Int32, _ id: UUID) {
         guard runID == id else { return }
+        TunnelLog.write("[CORE] exited code=\(result)")
         hasCoreExited = true
         fail(Failure.core(result), id)
         if !stopInFlight { finishCoreExit() }
@@ -485,6 +521,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         queue.async {
+            TunnelLog.write("[VPN] stop reason=\(reason.rawValue)")
             self.disconnect()
             self.finishStart(Failure.bridge)
             if self.core == nil { self.runID = nil }

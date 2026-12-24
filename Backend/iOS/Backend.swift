@@ -136,8 +136,23 @@ public final class Backend {
     }
 
     /// Recover the control-plane listener without tearing down the data plane.
-    func recoverHttpListener() {
-        httpServer?.recoverIfNeeded()
+    func recoverHttpListener(force: Bool = false) {
+        if !running {
+            run()
+            return
+        }
+        httpServer?.recoverIfNeeded(force: force)
+    }
+
+    /// Called from the foreground transition and the API watchdog. A dead
+    /// listener must never require killing the whole app: restarting the
+    /// listener keeps the existing tunnel/session untouched.
+    func ensureRunning() {
+        if !running {
+            run()
+        } else {
+            recoverHttpListener(force: true)
+        }
     }
 
     func setForeground(_ value: Bool) {

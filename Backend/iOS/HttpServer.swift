@@ -41,6 +41,7 @@ final class HttpServer {
     func start() {
         listenerGeneration &+= 1
         let generation = listenerGeneration
+        listenerFailed = true
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
@@ -69,11 +70,15 @@ final class HttpServer {
             listener.start(queue: queue)
         } catch {
             print("[HTTP] start error: \(error)")
+            listenerFailed = true
         }
     }
 
-    func recoverIfNeeded() {
-        guard listenerFailed else { return }
+    /// Restart the control-plane listener. `force` is used by the app
+    /// watchdog: a listener can be reported ready and still stop accepting
+    /// connections after the app returns from background.
+    func recoverIfNeeded(force: Bool = false) {
+        guard force || listenerFailed else { return }
         stop()
         start()
     }

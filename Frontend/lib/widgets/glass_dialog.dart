@@ -10,6 +10,9 @@ import 'android_frost.dart';
 
 double _dialogBlurSigma() {
   if (kIsWeb) return 14.0;
+  // iOS ProMotion still struggles with a large backdrop blur over live
+  // content (especially the camera preview). Keep dialogs light there.
+  if (defaultTargetPlatform == TargetPlatform.iOS) return 10.0;
   return defaultTargetPlatform == TargetPlatform.android ? 16.0 : 18.0;
 }
 
@@ -205,6 +208,7 @@ class GlassDialog extends StatelessWidget {
   final EdgeInsets? insetPadding;
   final Color? backgroundColor;
   final ShapeBorder? shape;
+  final bool blurBackdrop;
 
   const GlassDialog({
     super.key,
@@ -212,6 +216,7 @@ class GlassDialog extends StatelessWidget {
     this.insetPadding,
     this.backgroundColor,
     this.shape,
+    this.blurBackdrop = true,
   });
 
   @override
@@ -228,6 +233,7 @@ class GlassDialog extends StatelessWidget {
         context,
         borderRadius: radius,
         backgroundColor: backgroundColor,
+        blurBackdrop: blurBackdrop,
         child: child,
       ),
     );

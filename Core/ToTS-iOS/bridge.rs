@@ -314,28 +314,48 @@ async fn run(
         }
     };
     let outcome = async {
-        tokio::select! {
-            _ = &mut stop => return Ok(()),
-            ready = manager.wait_for_first_route_ready(Duration::from_secs(35)) => ready?,
-        }
-        let mut network = LaluneTotsNetwork {
+        // The packet tunnel must be usable immediately. Android creates the
+        // VpnService interface as soon as the core receives its descriptor,
+        // long before a slow provider reports a healthy route. Do the same
+        // here: publish the tunnel address/MTU with no bypass routes, then
+        // add the transport routes to the same network record when they
+        // become known. The worker pool is started independently and may
+        // recover from a failed provider without tearing down the TUN.
+        let network = LaluneTotsNetwork {
             tunnel_ipv4,
             route_count: 0,
             routes: [[0; 4]; MAX_ROUTES],
             mtu: mtu as u16,
         };
-        for (index, ip) in manager.route_ips().await.into_iter().enumerate() {
-            if index >= MAX_ROUTES {
-                bail!("too many ToTS transport routes");
-            }
-            network.routes[index] = ip.octets();
-            network.route_count += 1;
-        }
         *state
             .network
             .lock()
             .map_err(|_| anyhow::anyhow!("ToTS state unavailable"))? = Some(network);
         state.state.store(READY, Ordering::Release);
+        let route_update = async {
+            if manager
+                .wait_for_first_route_ready(Duration::from_secs(35))
+                .await
+                .is_ok()
+            {
+                let routes = manager.route_ips().await;
+                if let Ok(mut slot) = state.network.lock() {
+                    if let Some(current) = slot.as_mut() {
+                        current.route_count = 0;
+                        for (index, ip) in routes.into_iter().enumerate() {
+                            if index >= MAX_ROUTES {
+                                break;
+                            }
+                            current.routes[index] = ip.octets();
+                            current.route_count = (index + 1) as u16;
+                        }
+                    }
+                }
+            }
+            // The route update is best-effort. A provider may become ready
+            // later; the core keeps retrying workers and the TUN stays up.
+            std::future::pending::<()>().await
+        };
         let incoming = async {
             while let Some(packet) = inbound.recv().await {
                 if ipv4(&packet, mtu) {
@@ -357,6 +377,7 @@ async fn run(
             _ = &mut stop => Ok(()),
             result = incoming => result,
             result = outgoing => result,
+            _ = route_update => Ok(()),
         }
     }
     .await;
@@ -420,6 +441,40 @@ pub unsafe extern "C" fn lalune_tots_start(
         return ptr::null_mut();
     }
     Box::into_raw(Box::new(LaluneTotsHandle { state, stop }))
+}
+
+/// Inspect the tunnel network record without starting workers or opening a
+/// packet descriptor. The extension applies these settings immediately so
+/// iOS has a TUN from the first moment instead of waiting for a provider.
+/// # Safety
+/// `uri` must be a readable NUL-terminated UTF-8 string and `out` writable.
+#[no_mangle]
+pub unsafe extern "C" fn lalune_tots_inspect(
+    uri: *const c_char,
+    settings: *const c_char,
+    out: *mut LaluneTotsNetwork,
+) -> i32 {
+    if uri.is_null() || settings.is_null() || out.is_null() {
+        return FAILED;
+    }
+    let Ok(link) = (unsafe { CStr::from_ptr(uri) }).to_str() else {
+        return FAILED;
+    };
+    let Ok(settings) = serde_json::from_slice(unsafe { CStr::from_ptr(settings) }.to_bytes())
+    else {
+        return FAILED;
+    };
+    let Ok(cfg) = configuration(link, &settings) else {
+        return FAILED;
+    };
+    let network = LaluneTotsNetwork {
+        tunnel_ipv4: cfg.profile.virtual_ipv4().octets(),
+        route_count: 0,
+        routes: [[0; 4]; MAX_ROUTES],
+        mtu: cfg.profile.mtu as u16,
+    };
+    unsafe { out.write(network) };
+    0
 }
 
 /// Query readiness. On success writes the network record to a non-null out pointer.

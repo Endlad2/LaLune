@@ -16,6 +16,8 @@ final class TotsPacketBridge {
     private var source: DispatchSourceRead?
     private var timer: DispatchSourceTimer?
     private var mtu: Int = 0
+    private var lastRoutes: [String] = []
+    private var hasNetwork = false
     private let onReady: (Network) -> Void
     private let onPacket: (Data) -> Void
     private let onFailure: () -> Void
@@ -63,21 +65,47 @@ final class TotsPacketBridge {
         case 0:
             return
         case 1:
-            guard mtu == 0 else { return }
-            mtu = Int(network.mtu)
-            guard (576...1400).contains(mtu) else { fail(); return }
             func address(_ ip: (UInt8, UInt8, UInt8, UInt8)) -> String {
                 "\(ip.0).\(ip.1).\(ip.2).\(ip.3)"
             }
-            timer?.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
             let count = min(network.route_count, 256)
             let routes = (0..<count).map {
                 PacketCodec.ipv4String(lalune_tots_route(&network, $0))
             }
-            onReady(Network(tunnelIP: address(network.tunnel_ipv4), routes: routes, mtu: mtu))
+            if !hasNetwork {
+                let value = Int(network.mtu)
+                guard (576...1400).contains(value) else { fail(); return }
+                mtu = value
+                hasNetwork = true
+                lastRoutes = routes
+                // Keep polling so route updates from the worker pool reach
+                // the NetworkExtension while the TUN stays up.
+                timer?.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
+                onReady(Network(tunnelIP: address(network.tunnel_ipv4), routes: routes, mtu: mtu))
+            } else if routes != lastRoutes {
+                lastRoutes = routes
+                onReady(Network(tunnelIP: address(network.tunnel_ipv4), routes: routes, mtu: mtu))
+            }
         default:
             fail()
         }
+    }
+
+    /// Synchronous initial network record used before the worker pool has
+    /// reported any healthy transport. Mirrors the Android order where the
+    /// VpnService TUN exists before ToTS workers finish bootstrapping.
+    static func inspect(link: String, settings: [String: Any]) -> Network? {
+        guard let data = try? JSONSerialization.data(withJSONObject: settings),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        var network = LaluneTotsNetwork()
+        let status = link.withCString { uri in
+            json.withCString { lalune_tots_inspect(uri, $0, &network) }
+        }
+        guard status == 0, network.mtu >= 576, network.mtu <= 1400 else { return nil }
+        func address(_ ip: (UInt8, UInt8, UInt8, UInt8)) -> String {
+            "\(ip.0).\(ip.1).\(ip.2).\(ip.3)"
+        }
+        return Network(tunnelIP: address(network.tunnel_ipv4), routes: [], mtu: Int(network.mtu))
     }
 
     func send(_ packet: Data) {

@@ -117,6 +117,14 @@ def normalized_settings(protocol, data, old):
         except ValueError:
             bad("Укажите базовый адрес HTTP(S) API")
     if protocol in ("RoVS", "CSQTTR"):
+        # The RoVS/CSQTTR API rejects hashes containing whitespace and
+        # expects a comma-separated list. Operators often paste hashes with
+        # spaces, which used to make every client creation fail with an
+        # opaque upstream HTTP 400.
+        if clean.get("hashes"):
+            clean["hashes"] = ",".join(
+                part for part in re.split(r"[\s,]+", clean["hashes"].strip()) if part
+            )
         if not re.fullmatch(r"[a-zA-Z0-9.:-]+", clean["host"]):
             bad("Некорректный адрес сервера")
         if not clean["port"].isdigit() or not 1 <= int(clean["port"]) <= 65535:
@@ -194,6 +202,23 @@ def upstream(settings, path, body=None, method="POST", *, expect_list=False, tim
         if not isinstance(result, dict) or result.get("ok") is False:
             raise ValueError()
         return result
+    except urllib.error.HTTPError as error:
+        detail = ""
+        try:
+            raw = error.read(1024).decode("utf-8", "replace").strip()
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    raw = str(parsed.get("error") or parsed.get("message") or raw)
+            except ValueError:
+                pass
+            detail = " ".join(raw.split())[:300]
+        except OSError:
+            pass
+        message = f"Сервер выпуска отклонил запрос (HTTP {error.code})"
+        if detail:
+            message += f": {detail}"
+        raise PanelError(HTTP.BAD_GATEWAY, message) from error
     except (OSError, ValueError) as error:
         status = getattr(error, "code", None)
         message = f"Сервер выпуска отклонил запрос (HTTP {status})" if status else "Ошибка ответа сервера выпуска"
@@ -241,9 +266,12 @@ def provision(protocol, settings, name, expires):
         config.update(version=1, seed=secrets.token_urlsafe(24), clientId=identity, psk=psk)
         return "jorey://" + encoded(json.dumps(config, separators=(",", ":"))), identity, ""
     password = secrets.token_hex(24)
+    hashes = settings.get("hashes", "")
+    if isinstance(hashes, str):
+        hashes = ",".join(part for part in re.split(r"[\s,]+", hashes.strip()) if part)
     result = upstream(settings, "/api/clients", {
         "name": name, "days": validity_days(expires), "password": password,
-        "peer_port": int(settings["port"]), "hash": settings["hashes"],
+        "peer_port": int(settings["port"]), "hash": hashes,
     })
     if result.get("password") != password or result.get("reload_error"):
         with contextlib.suppress(PanelError):

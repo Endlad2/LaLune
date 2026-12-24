@@ -80,15 +80,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillEnterForeground(_ scene: UIScene) {
         NSLog("[LaLune] SceneDelegate: sceneWillEnterForeground")
         // Backend мог быть убит системой в фоне — перезапускаем.
-        do {
-            try Backend.shared.run()
-        } catch {
-            NSLog("[LaLune] Backend.run() on foreground failed: \(error.localizedDescription)")
-        }
+        Backend.shared.ensureRunning()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         NSLog("[LaLune] SceneDelegate: sceneDidEnterBackground")
     }
 }
-

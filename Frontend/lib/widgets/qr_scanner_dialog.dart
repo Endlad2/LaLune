@@ -15,7 +15,8 @@ bool get supportsQrScanner =>
 
 Future<String?> showQrScannerDialog(
   BuildContext context, {
-  String description = 'Поддерживаются CSQTT, CSQTTR, ToTS, WDTToR, MRTT и ссылки подписок HTTP/HTTPS.',
+  String description =
+      'Поддерживаются CSQTT, CSQTTR, ToTS, WDTToR, MRTT и ссылки подписок HTTP/HTTPS.',
   String? hint,
 }) {
   return showPointDialog<String>(
@@ -46,6 +47,9 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
     super.initState();
     _controller = MobileScannerController(
       formats: const [BarcodeFormat.qrCode],
+      // The camera is the expensive part on iOS. Avoid decoding the same
+      // frame repeatedly while the user aligns the QR code.
+      detectionSpeed: DetectionSpeed.noDuplicates,
     );
   }
 
@@ -72,6 +76,8 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
     final previewHeight = (size.height * 0.58).clamp(280.0, 520.0).toDouble();
 
     return GlassDialog(
+      // Backdrop blur over a live camera feed drops frames badly on iOS.
+      blurBackdrop: false,
       insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 28),
       child: SizedBox(
         width: 520,
@@ -99,8 +105,8 @@ class _QrScannerDialogState extends State<_QrScannerDialog> {
                   ),
                   IconButton(
                     tooltip: 'Закрыть',
-                    onPressed: () =>
-                        Navigator.of(context, rootNavigator: true).pop(),
+                    onPressed:
+                        () => Navigator.of(context, rootNavigator: true).pop(),
                     icon: const Icon(Icons.close),
                   ),
                 ],

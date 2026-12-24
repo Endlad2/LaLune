@@ -12,6 +12,8 @@ typedef struct LaluneTotsNetwork {
 
 // The bridge duplicates fd; the caller retains ownership of fd.
 LaluneTotsHandle *lalune_tots_start(const char *uri, const char *settings, int32_t fd);
+// Reads the tunnel IPv4/MTU without starting workers. Returns 0 on success.
+int32_t lalune_tots_inspect(const char *uri, const char *settings, LaluneTotsNetwork *out);
 // 0=starting, 1=ready, -1=failed. 'out' may be null.
 int32_t lalune_tots_poll(LaluneTotsHandle *handle, LaluneTotsNetwork *out);
 // Consumes handle. All calls on a given handle must be serialized.

@@ -100,7 +100,7 @@ class _VkLoginDialogState extends ConsumerState<_VkLoginDialog> {
                     failed
                         ? 'Вход в аккаунт не выполнен'
                         : defaultTargetPlatform == TargetPlatform.iOS
-                            ? 'Вход в Мессенджер Паши'
+                            ? 'Вход в Мессенджер Пашки'
                             : 'Вход в ВК',
                     style: const TextStyle(
                       color: Colors.white,
@@ -180,7 +180,7 @@ class _VkLoginDialogState extends ConsumerState<_VkLoginDialog> {
     if (vk.message.trim().isNotEmpty) return vk.message;
     if (vk.fetching)
       return defaultTargetPlatform == TargetPlatform.iOS
-          ? 'Готовлю вход в Мессенджер Паши…'
+          ? 'Готовлю вход в Мессенджер Пашки…'
           : 'Готовлю вход в ВК…';
     return 'Ожидаю запуска подготовки входа…';
   }

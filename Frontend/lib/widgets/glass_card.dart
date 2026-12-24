@@ -30,9 +30,12 @@ class GlassCard extends StatelessWidget {
     final palette = SeasonPalette.fromContext(context);
     final borderRadius = BorderRadius.circular(radius);
     // Mobile GPUs otherwise re-filter the wallpaper and animated particles
-    // under every moving card. Tint the surface instead on Android.
+    // under every moving card. Tint the surface instead on both mobile
+    // platforms; iOS in particular was visibly sluggish while scrolling.
+    final platform = Theme.of(context).platform;
     final lightweight =
-        !kIsWeb && Theme.of(context).platform == TargetPlatform.android;
+        !kIsWeb &&
+        (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
     final decoration = glassSurfaceDecoration(
       palette: palette,
       radius: borderRadius,
@@ -67,9 +70,10 @@ class GlassCard extends StatelessWidget {
         sigmaY: blur,
         tileMode: TileMode.clamp,
       );
-      body = BackdropGroup.of(context) == null
-          ? BackdropFilter(filter: filter, child: surface)
-          : BackdropFilter.grouped(filter: filter, child: surface);
+      body =
+          BackdropGroup.of(context) == null
+              ? BackdropFilter(filter: filter, child: surface)
+              : BackdropFilter.grouped(filter: filter, child: surface);
     }
 
     return RepaintBoundary(
