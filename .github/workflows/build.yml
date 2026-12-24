@@ -533,6 +533,17 @@ jobs:
               --windows-runtime Installer/launcher/lalune-jorey-windows-x86_64.zip
           done
 
+      - name: Restore pinned ToTS Windows client for release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          # build.py cleans Output/ before packaging the desktop app, which
+          # removes the ToTS archive downloaded for the installer. Restore it
+          # so Output-Windows can be used by assemble-release.
+          test -s Output/tots-client-x86_64-pc-windows-msvc.zip || \
+            python scripts/fetch-core-asset.py ToTS tots-client-x86_64-pc-windows-msvc.zip \
+              Output/tots-client-x86_64-pc-windows-msvc.zip
+
       - uses: actions/upload-artifact@v4
         with:
           name: Output-Windows
