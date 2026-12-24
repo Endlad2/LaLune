@@ -54,6 +54,10 @@ jobs:
             -p 'Jorey-*' -D release/jorey
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" \
             -p 'Soar-*' -D release/soar
+          for directory in release/openwrt-multi release/jorey release/soar; do
+            find "$directory" -mindepth 2 -type f -exec mv {} "$directory"/ \;
+            find "$directory" -mindepth 1 -type d -empty -delete
+          done
 
       - name: Restore the Windows ToTS client archive
         run: |
