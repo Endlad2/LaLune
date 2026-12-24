@@ -145,5 +145,10 @@ cp -R Assets Frontend/assets
 
 deploy=${BITRISE_DEPLOY_DIR:-"$root/bitrise-deploy"}
 mkdir -p "$deploy"
-cp Frontend/ios/build/LaLune.ipa "$deploy/LaLune-iOS-unsigned.ipa"
-echo "iOS IPA: $deploy/LaLune-iOS-unsigned.ipa"
+# The Bitrise deploy step tries to parse a bare .ipa as a signed app and
+# rejects an unsigned one (no embedded.mobileprovision). A zip containing the
+# IPA is uploaded as a generic artifact instead.
+rm -f "$deploy/LaLune-iOS-unsigned.ipa"
+(cd Frontend/ios/build && zip -qry LaLune-iOS-unsigned.zip LaLune.ipa)
+cp Frontend/ios/build/LaLune-iOS-unsigned.zip "$deploy/LaLune-iOS-unsigned.zip"
+echo "iOS IPA zip: $deploy/LaLune-iOS-unsigned.zip"

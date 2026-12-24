@@ -7,6 +7,7 @@ import Foundation
 enum TunnelLog {
     private static let queue = DispatchQueue(label: "lalune.tunnel.log")
     private static let lock = NSLock()
+    private static let formatter = ISO8601DateFormatter()
     private static let url: URL? = {
         guard let container = FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: "group.dev.lalune") else {
@@ -26,7 +27,7 @@ enum TunnelLog {
         queue.async {
             lock.lock()
             defer { lock.unlock() }
-            let timestamp = ISO8601DateFormatter().string(from: Date())
+            let timestamp = formatter.string(from: Date())
             guard let data = "[\(timestamp)] \(clean)\n".data(using: .utf8) else { return }
             if let handle = try? FileHandle(forWritingTo: url) {
                 defer { try? handle.close() }
