@@ -1,0 +1,76 @@
+name: Attach release assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published or draft release tag, e.g. v1.1.11
+        required: true
+        type: string
+      source_run:
+        description: Successful build.yml run that produced the platform artifacts
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Download already-built release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          for spec in \
+            "Output-Windows:release/windows" \
+            "Output-Linux:release/linux" \
+            "Output-Linux-arm64:release/linux-arm64" \
+            "Output-Android:release/android" \
+            "Output-OpenWRT:release/openwrt" \
+            "Output-OpenWRT-Ramips:release/openwrt-ramips" \
+            "LaLuneTokenFetcher-Zips:release/token-fetcher" \
+            "LaLune-iOS-unsigned:release/ios" \
+            "Output-macOS:release/macos"; do
+            name=${spec%%:*}
+            path=${spec#*:}
+            mkdir -p "$path"
+            gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n "$name" -D "$path"
+          done
+          mkdir -p release/openwrt-multi release/jorey release/soar
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" \
+            -p 'Output-OpenWRT-Multi-*' -D release/openwrt-multi
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" \
+            -p 'Jorey-*' -D release/jorey
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" \
+            -p 'Soar-*' -D release/soar
+
+      - name: Restore the Windows ToTS client archive
+        run: |
+          set -euo pipefail
+          test -s release/windows/tots-client-x86_64-pc-windows-msvc.zip || \
+            python3 scripts/fetch-core-asset.py ToTS tots-client-x86_64-pc-windows-msvc.zip \
+              release/windows/tots-client-x86_64-pc-windows-msvc.zip
+
+      - name: Assemble release assets
+        run: bash scripts/assemble-release-assets.sh
+
+      - name: Upload assets to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" release/assets/* -R "$GITHUB_REPOSITORY" --clobber
