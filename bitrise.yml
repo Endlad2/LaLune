@@ -50,5 +50,10 @@ stages:
       - macos: {}
 
 trigger_map:
-  - push_branch: main
+  # Every push and every tag starts both Apple builds. They run in separate
+  # pipeline stages so one macOS runner is used at a time (the workspace has
+  # no parallel macOS concurrency).
+  - push_branch: '*'
+    pipeline: apple
+  - tag: '*'
     pipeline: apple

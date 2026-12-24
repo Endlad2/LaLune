@@ -96,9 +96,9 @@ CSQTT/CSQTT 2.1.9/CSQTTR/RoVS/ToTS скачивает из их релизов �
 workflow `ios` и `macos` на стеке `osx-xcode-27.0.x`. Скрипты
 `scripts/bitrise-ios.sh` и `scripts/bitrise-macos.sh` повторяют шаги GitHub-сборки
 (те же закреплённые версии ядер, Flutter и Xcode), а готовые IPA/DMG/ZIP
-выкладываются через `deploy-to-bitrise-io`. Push в `main` запускает оба workflow
-через GitHub webhook Bitrise. GitHub Actions Apple-задачи при этом остаются
-резервным путём.
+выкладываются через `deploy-to-bitrise-io`. Любой push и любой тег запускают
+оба workflow через GitHub webhook Bitrise; стадии идут последовательно.
+GitHub Actions Apple-задачи при этом остаются резервным путём.
 
 ### OpenWRT
 
