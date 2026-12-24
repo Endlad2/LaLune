@@ -35,9 +35,21 @@ workflows:
                 bash scripts/bitrise-macos.sh
       - deploy-to-bitrise-io@3: {}
 
+pipelines:
+  apple:
+    stages:
+      - ios: {}
+      - macos: {}
+
+stages:
+  ios:
+    workflows:
+      - ios: {}
+  macos:
+    workflows:
+      - macos: {}
+
 triggers:
   push:
     - branch: main
-      workflow: ios
-    - branch: main
-      workflow: macos
+      pipeline: apple
