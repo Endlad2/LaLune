@@ -2098,7 +2098,7 @@ jobs:
           deadline = time.time() + 70 * 60
           while time.time() < deadline:
               data = api(
-                  f"/apps/{app}/builds?tag={urllib.parse.quote(tag)}&limit=100"
+                  f"/apps/{app}/builds?tag={urllib.parse.quote(tag)}&limit=50"
               ).get("data", [])
               candidates = [
                   item for item in data
