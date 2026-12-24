@@ -192,7 +192,7 @@ jobs:
     name: Jorey (macOS)
     # Apple Silicon jobs run one after another: iOS, Jorey, the cores, the desktop app.
     needs: [prepare-version, build-ios]
-    if: ${{ !cancelled() && !inputs.apple_only && needs.prepare-version.result == 'success' }}
+    if: ${{ !cancelled() && github.ref_type != 'tag' && !inputs.apple_only && needs.prepare-version.result == 'success' }}
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
@@ -1350,6 +1350,9 @@ jobs:
   build-ios:
     name: Build unsigned IPA
     needs: prepare-version
+    # Release tags take the IPA from the Bitrise macOS runner. Branch builds
+    # keep using the GitHub-hosted Apple pool as a fallback.
+    if: ${{ github.ref_type != 'tag' }}
     permissions:
       contents: read
     runs-on: xcode-27
@@ -1801,7 +1804,7 @@ jobs:
     needs:
       - prepare-version
       - build-jorey-macos
-    if: ${{ !cancelled() && needs.prepare-version.result == 'success' && needs.build-jorey-macos.result == 'success' }}
+    if: ${{ !cancelled() && github.ref_type != 'tag' && needs.prepare-version.result == 'success' && needs.build-jorey-macos.result == 'success' }}
     permissions:
       contents: read
     runs-on: xcode-27
@@ -2058,10 +2061,100 @@ jobs:
           path: Output/*
           if-no-files-found: error
 
+  build-ios-bitrise:
+    name: Build unsigned IPA (Bitrise)
+    if: ${{ github.ref_type == 'tag' }}
+    needs: prepare-version
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Download iOS IPA from the Bitrise tag build
+        env:
+          BITRISE_TOKEN: ${{ secrets.BITRISE_TOKEN }}
+          BITRISE_APP_SLUG: 150dbc86-0f4a-4b00-b549-befd9b3d25c8
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, time, urllib.parse, urllib.request, zipfile
+
+          token = os.environ["BITRISE_TOKEN"]
+          app = os.environ["BITRISE_APP_SLUG"]
+          tag = os.environ["TAG"]
+          commit = os.environ["COMMIT"]
+          base = "https://api.bitrise.io/v0.1"
+
+          def api(path):
+              req = urllib.request.Request(
+                  base + path,
+                  headers={"Authorization": "token " + token, "Accept": "application/json"},
+              )
+              with urllib.request.urlopen(req, timeout=60) as response:
+                  return json.load(response)
+
+          build = None
+          deadline = time.time() + 70 * 60
+          while time.time() < deadline:
+              data = api(
+                  f"/apps/{app}/builds?tag={urllib.parse.quote(tag)}&limit=100"
+              ).get("data", [])
+              candidates = [
+                  item for item in data
+                  if item.get("tag") == tag
+                  and item.get("commit_hash") == commit
+                  and item.get("triggered_workflow") == "ios"
+              ]
+              for item in candidates:
+                  if item.get("status") == 1:
+                      build = item
+                      break
+              if build:
+                  break
+              if candidates and all(item.get("status") in (2, 3) for item in candidates):
+                  raise SystemExit(
+                      "Bitrise tag build failed: "
+                      + ", ".join(str(item.get("slug")) for item in candidates)
+                  )
+              print("Waiting for the Bitrise iOS tag build to finish...", flush=True)
+              time.sleep(20)
+          if not build:
+              raise SystemExit("Timed out waiting for the Bitrise iOS tag build")
+
+          slug = build["slug"]
+          artifacts = api(f"/apps/{app}/builds/{slug}/artifacts").get("data", [])
+          artifact = next(
+              (item for item in artifacts if item.get("title") == "LaLune-iOS-unsigned.zip"),
+              None,
+          )
+          if artifact is None:
+              raise SystemExit(f"No LaLune-iOS-unsigned.zip artifact in Bitrise build {slug}")
+          info = api(
+              f"/apps/{app}/builds/{slug}/artifacts/{artifact['slug']}"
+          )["data"]
+          destination = pathlib.Path("ios-artifact")
+          destination.mkdir(exist_ok=True)
+          archive = destination / "LaLune-iOS-unsigned.zip"
+          urllib.request.urlretrieve(info["expiring_download_url"], archive)
+          with zipfile.ZipFile(archive) as zipped:
+              zipped.extractall(destination)
+          ipa = destination / "LaLune.ipa"
+          if not ipa.is_file():
+              raise SystemExit("Bitrise iOS artifact does not contain LaLune.ipa")
+          print(f"Downloaded {ipa} ({ipa.stat().st_size} bytes) from Bitrise {slug}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LaLune-iOS-unsigned
+          path: ios-artifact/LaLune.ipa
+          if-no-files-found: error
+          retention-days: 30
+
   request-release:
     name: Request signed release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build-ios
+    needs: build-ios-bitrise
     permissions:
       contents: read
     runs-on: ubuntu-latest

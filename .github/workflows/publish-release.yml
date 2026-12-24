@@ -79,7 +79,11 @@ jobs:
 
   request-promotion:
     name: Request public TestFlight promotion
-    needs: attach-builds
+    needs: [release-tag, attach-builds]
+    # Tag builds fetch the Apple apps from Bitrise, so their release assets
+    # are assembled outside this workflow. Still promote the verified build:
+    # the release page and TestFlight promotion are separate concerns.
+    if: ${{ always() && needs.release-tag.outputs.version_tag == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
