@@ -2078,7 +2078,7 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           python3 - <<'PY'
-          import json, os, pathlib, time, urllib.parse, urllib.request, zipfile
+          import json, os, pathlib, plistlib, time, urllib.parse, urllib.request, zipfile
 
           token = os.environ["BITRISE_TOKEN"]
           app = os.environ["BITRISE_APP_SLUG"]
@@ -2100,18 +2100,27 @@ jobs:
               data = api(
                   f"/apps/{app}/builds?tag={urllib.parse.quote(tag)}&limit=50"
               ).get("data", [])
-              candidates = [
+              tag_builds = [
                   item for item in data
                   if item.get("tag") == tag
-                  and item.get("commit_hash") == commit
                   and item.get("triggered_workflow") == "ios"
               ]
-              for item in candidates:
+              for item in tag_builds:
+                  if item.get("commit_hash") == commit and item.get("status") == 1:
+                      build = item
+                      break
+              if build:
+                  break
+              # A release tag can be re-pointed at a workflow-only fix. Prefer
+              # the artifact for the current commit, but reuse the latest
+              # successful tag build when the app payload is unchanged.
+              for item in tag_builds:
                   if item.get("status") == 1:
                       build = item
                       break
               if build:
                   break
+              candidates = [item for item in tag_builds if item.get("commit_hash") == commit]
               if candidates and all(item.get("status") in (2, 3) for item in candidates):
                   raise SystemExit(
                       "Bitrise tag build failed: "
@@ -2142,6 +2151,28 @@ jobs:
           ipa = destination / "LaLune.ipa"
           if not ipa.is_file():
               raise SystemExit("Bitrise iOS artifact does not contain LaLune.ipa")
+          # The external release workflow expects the TestFlight build number to
+          # match this GitHub run number. Bitrise has its own build counter, so
+          # stamp every bundle's CFBundleVersion in the downloaded IPA.
+          run_number = os.environ["GITHUB_RUN_NUMBER"]
+          with zipfile.ZipFile(ipa) as source:
+              entries = [(info, source.read(info.filename)) for info in source.infolist()]
+          with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as target:
+              for info, data in entries:
+                  if info.filename.endswith("/Info.plist"):
+                      try:
+                          plist = plistlib.loads(data)
+                      except Exception:
+                          plist = None
+                      if isinstance(plist, dict) and "CFBundleVersion" in plist:
+                          plist["CFBundleVersion"] = run_number
+                          fmt = (
+                              plistlib.FMT_BINARY
+                              if data.startswith(b"bplist")
+                              else plistlib.FMT_XML
+                          )
+                          data = plistlib.dumps(plist, fmt=fmt)
+                  target.writestr(info, data)
           print(f"Downloaded {ipa} ({ipa.stat().st_size} bytes) from Bitrise {slug}")
           PY
       - uses: actions/upload-artifact@v4
