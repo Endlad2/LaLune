@@ -340,6 +340,11 @@ class LaLuneVpnService : VpnService() {
                             false
                         } else {
                             startPacketCoreLocked(runtime, prepared).also { started ->
+                                // reconcileTunnel() gates status publishing on
+                                // coreReady. The ToTS branch establishes the
+                                // TUN first, so without this the tunnel carries
+                                // traffic while the UI stays "disconnected".
+                                coreReady = started
                                 if (!started) teardownTunnelOnlyLocked("ToTS core startup failed")
                             }
                         }
