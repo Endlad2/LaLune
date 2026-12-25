@@ -11,6 +11,10 @@ on:
         description: Successful build.yml run that produced the platform artifacts
         required: true
         type: string
+      apple_source_run:
+        description: Older run with macOS Jorey/Soar artifacts (optional fallback)
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -30,6 +34,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.source_run }}
+          APPLE_RUN_ID: ${{ inputs.apple_source_run }}
         run: |
           set -euo pipefail
           for spec in \
@@ -40,8 +45,7 @@ jobs:
             "Output-OpenWRT:release/openwrt" \
             "Output-OpenWRT-Ramips:release/openwrt-ramips" \
             "LaLuneTokenFetcher-Zips:release/token-fetcher" \
-            "LaLune-iOS-unsigned:release/ios" \
-            "Output-macOS:release/macos"; do
+            "LaLune-iOS-unsigned:release/ios"; do
             name=${spec%%:*}
             path=${spec#*:}
             mkdir -p "$path"
@@ -58,6 +62,91 @@ jobs:
             find "$directory" -mindepth 2 -type f -exec mv {} "$directory"/ \;
             find "$directory" -mindepth 1 -type d -empty -delete
           done
+          if [[ -n "$APPLE_RUN_ID" ]]; then
+            for spec in \
+              "Jorey-aarch64-apple-darwin:release/jorey" \
+              "Jorey-x86_64-apple-darwin:release/jorey" \
+              "Soar-aarch64-apple-darwin:release/soar" \
+              "Soar-x86_64-apple-darwin:release/soar"; do
+              name=${spec%%:*}
+              path=${spec#*:}
+              gh run download "$APPLE_RUN_ID" -R "$GITHUB_REPOSITORY" -n "$name" -D "$path"
+            done
+            for directory in release/jorey release/soar; do
+              find "$directory" -mindepth 2 -type f -exec mv {} "$directory"/ \;
+              find "$directory" -mindepth 1 -type d -empty -delete
+            done
+          fi
+
+      - name: Download macOS artifacts from Bitrise
+        env:
+          BITRISE_TOKEN: ${{ secrets.BITRISE_TOKEN }}
+          BITRISE_APP_SLUG: 150dbc86-0f4a-4b00-b549-befd9b3d25c8
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, time, urllib.parse, urllib.request
+
+          token = os.environ["BITRISE_TOKEN"]
+          app = os.environ["BITRISE_APP_SLUG"]
+          tag = os.environ["TAG"]
+          base = "https://api.bitrise.io/v0.1"
+
+          def api(path):
+              request = urllib.request.Request(
+                  base + path,
+                  headers={"Authorization": "token " + token, "Accept": "application/json"},
+              )
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  return json.load(response)
+
+          build = None
+          deadline = time.time() + 20 * 60
+          while time.time() < deadline:
+              builds = api(
+                  f"/apps/{app}/builds?tag={urllib.parse.quote(tag)}&limit=50"
+              ).get("data", [])
+              macos = [
+                  item for item in builds
+                  if item.get("tag") == tag
+                  and item.get("triggered_workflow") == "macos"
+              ]
+              build = next((item for item in macos if item.get("status") == 1), None)
+              if build:
+                  break
+              active = [item for item in macos if item.get("status") == 0]
+              if macos and not active:
+                  raise SystemExit("Bitrise macOS tag build failed")
+              print("Waiting for the Bitrise macOS tag build to finish...", flush=True)
+              time.sleep(20)
+          if not build:
+              raise SystemExit("Timed out waiting for the Bitrise macOS tag build")
+
+          slug = build["slug"]
+          artifacts = api(f"/apps/{app}/builds/{slug}/artifacts").get("data", [])
+          destination = pathlib.Path("release/macos")
+          destination.mkdir(parents=True, exist_ok=True)
+          wanted = {
+              "LaLune-macOS.zip",
+              "LaLune-macOS.dmg",
+              "MacOS-core.zip",
+              "tots-client-aarch64-apple-darwin.tar.gz",
+          }
+          for artifact in artifacts:
+              if artifact.get("title") not in wanted:
+                  continue
+              info = api(
+                  f"/apps/{app}/builds/{slug}/artifacts/{artifact['slug']}"
+              )["data"]
+              urllib.request.urlretrieve(
+                  info["expiring_download_url"],
+                  destination / artifact["title"],
+              )
+              print(f"Downloaded {artifact['title']} from Bitrise {slug}")
+          missing = wanted - {path.name for path in destination.iterdir()}
+          if missing:
+              raise SystemExit(f"Bitrise macOS artifact missing: {sorted(missing)}")
+          PY
 
       - name: Restore the Windows ToTS client archive
         run: |
