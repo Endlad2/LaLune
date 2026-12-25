@@ -70,7 +70,7 @@ fetch_repo ios-core-source/csqtt219 https://github.com/Endlad2/csqtt-core.git \
 fetch_repo ios-core-source/jorey https://github.com/Endlad2/Jorey.git \
     669a2a06e6ab46ba4edd5e01ca63ca5fb659be75
 fetch_repo ios-core-source/tots https://github.com/Endlad2/ToTS.git \
-    4a168f938958ff47f33c9eb34b567adc500f64d1
+    a65f0bc3b436f64513b8768d4cf67f1a3d4604b1
 
 python3 scripts/fetch-core-asset.py csqtt-core libcsqtt_ios_core.a \
     ios-prebuilt/libcsqtt_ios_core.a

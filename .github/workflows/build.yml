@@ -1426,7 +1426,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Endlad2/ToTS
-          ref: ${{ env.TOTS_REVISION }}
+          ref: a65f0bc3b436f64513b8768d4cf67f1a3d4604b1
           path: ios-core-source/tots
           persist-credentials: false
 

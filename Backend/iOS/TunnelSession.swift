@@ -109,7 +109,10 @@ final class TunnelSession {
                 completion(.failure(Failure("VPN уже запущен или меняет состояние")))
                 return
             }
-            let profileKeys: Set<String> = ["protocol", "peer", "password", "hashes", "soarConfig", "totsLink", "joreyConfig"]
+            let profileKeys: Set<String> = [
+                "protocol", "peer", "password", "hashes", "soarConfig",
+                "totsLink", "totsPacketKey", "joreyConfig",
+            ]
             let settingsKeys: Set<String> = [
                 "protocol", "peer", "password", "vkHashes", "authMode", "workers", "deviceId",
                 "fingerprint", "clientIds", "obfs", "turnTransport", "turnHost", "turnPort",

@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 use tokio::{net::UnixDatagram, sync::oneshot};
-use tots_core::{ConnectionConfig, ProviderName};
+use tots_core::{ConnectionConfig, ProviderName, crypto::PacketCrypto};
 use tracing::{Event, Subscriber, field::{Field, Visit}};
 use tracing_subscriber::{
     EnvFilter,
@@ -355,6 +355,7 @@ async fn run(
     fd: StdDatagram,
     state: Arc<RuntimeState>,
     mut stop: oneshot::Receiver<()>,
+    packet_key: Option<[u8; 32]>,
 ) -> Result<()> {
     let flow = UnixDatagram::from_std(fd)?;
     let tunnel_ipv4 = cfg.profile.virtual_ipv4().octets();
@@ -378,13 +379,24 @@ async fn run(
     let refresh = max_account.take().map(|(account, conversation)| {
         tokio::spawn(turn::refresh_loop(account, conversation))
     });
-    let started = WorkerManager::start(
-        cfg.profile,
-        cfg.workers,
-        cfg.relay_only,
-        cfg.percentages.as_deref(),
-    )
-    .await;
+    let started = if let Some(key) = packet_key {
+        WorkerManager::start_with_crypto(
+            cfg.profile,
+            cfg.workers,
+            cfg.relay_only,
+            cfg.percentages.as_deref(),
+            PacketCrypto::from_key(key),
+        )
+        .await
+    } else {
+        WorkerManager::start(
+            cfg.profile,
+            cfg.workers,
+            cfg.relay_only,
+            cfg.percentages.as_deref(),
+        )
+        .await
+    };
     let (manager, mut inbound) = match started {
         Ok(manager) => manager,
         Err(error) => {
@@ -473,11 +485,11 @@ async fn run(
 /// The caller serializes access to the returned handle and owns stop.
 /// # Safety
 /// uri must be a readable NUL-terminated UTF-8 C string.
-#[no_mangle]
-pub unsafe extern "C" fn lalune_tots_start(
+unsafe fn start_impl(
     uri: *const c_char,
     settings: *const c_char,
     fd: i32,
+    packet_key: Option<[u8; 32]>,
 ) -> *mut LaluneTotsHandle {
     if uri.is_null() || settings.is_null() || fd < 0 {
         return ptr::null_mut();
@@ -520,7 +532,13 @@ pub unsafe extern "C" fn lalune_tots_start(
                 .enable_all()
                 .build()
             {
-                match runtime.block_on(run(cfg, flow, worker_state.clone(), cancelled)) {
+                match runtime.block_on(run(
+                    cfg,
+                    flow,
+                    worker_state.clone(),
+                    cancelled,
+                    packet_key,
+                )) {
                     Ok(()) => push_log("ToTS worker stopped".into()),
                     Err(error) => push_log(format!("ToTS worker error: {error:#}")),
                 }
@@ -534,6 +552,67 @@ pub unsafe extern "C" fn lalune_tots_start(
         return ptr::null_mut();
     }
     Box::into_raw(Box::new(LaluneTotsHandle { state, stop }))
+}
+
+/// # Safety
+/// uri/settings must be readable NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn lalune_tots_start(
+    uri: *const c_char,
+    settings: *const c_char,
+    fd: i32,
+) -> *mut LaluneTotsHandle {
+    unsafe { start_impl(uri, settings, fd, None) }
+}
+
+/// Start with the packet key already derived by the host app. This keeps the
+/// 64 MiB Argon2id derivation out of the 50 MiB iOS Network Extension budget.
+/// # Safety
+/// uri/settings must be readable NUL-terminated UTF-8 C strings, and key must
+/// point to at least 32 readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lalune_tots_start_with_key(
+    uri: *const c_char,
+    settings: *const c_char,
+    fd: i32,
+    key: *const u8,
+) -> *mut LaluneTotsHandle {
+    if key.is_null() {
+        push_log("ToTS start failed: missing packet key".into());
+        return ptr::null_mut();
+    }
+    let mut packet_key = [0u8; 32];
+    unsafe { ptr::copy_nonoverlapping(key, packet_key.as_mut_ptr(), packet_key.len()) };
+    unsafe { start_impl(uri, settings, fd, Some(packet_key)) }
+}
+
+/// Derive the packet key in the host app process with the same Argon2id
+/// parameters used by the ToTS protocol. Returns 0 on success, -1 on error.
+/// # Safety
+/// `uri` must be a readable NUL-terminated string and `out` writable for 32 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lalune_tots_derive_key(uri: *const c_char, out: *mut u8) -> i32 {
+    if uri.is_null() || out.is_null() {
+        return FAILED;
+    }
+    let Ok(link) = (unsafe { CStr::from_ptr(uri) }).to_str() else {
+        return FAILED;
+    };
+    let Some(encoded) = link.strip_prefix("tots://") else {
+        return FAILED;
+    };
+    let Ok(bytes) = URL_SAFE_NO_PAD.decode(encoded) else {
+        return FAILED;
+    };
+    let Ok(profile) = serde_json::from_slice::<ConnectionConfig>(&bytes) else {
+        return FAILED;
+    };
+    let Ok(key) = PacketCrypto::derive_key(&profile.password, profile.device_id) else {
+        push_log("ToTS packet key derivation failed".into());
+        return FAILED;
+    };
+    unsafe { ptr::copy_nonoverlapping(key.as_ptr(), out, key.len()) };
+    0
 }
 
 /// Inspect the tunnel network record without starting workers or opening a

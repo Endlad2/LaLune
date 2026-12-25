@@ -1264,6 +1264,19 @@ public final class Backend {
             // uses it in AutoAPI mode or when no explicit call links are set.
             settings["totsRuntimeVkToken"] = readVkToken()
             runtimeConfig["totsLink"] = link
+            // Network Extension has a 50 MiB Jetsam budget; the 64 MiB
+            // Argon2id KDF must run in the host app. Keep the derived key in
+            // the startTunnel options only, never in providerConfiguration.
+            var packetKey = [UInt8](repeating: 0, count: 32)
+            let keyResult = link.withCString { uri in
+                packetKey.withUnsafeMutableBufferPointer { buffer in
+                    lalune_tots_derive_key(uri, buffer.baseAddress)
+                }
+            }
+            guard keyResult == 0 else {
+                return (500, err("Не удалось подготовить ключ ToTS"))
+            }
+            runtimeConfig["totsPacketKey"] = Data(packetKey).base64EncodedString()
         }
         let isRovs = proto == "ROVS"
         if isRovs {

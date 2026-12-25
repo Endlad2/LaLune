@@ -165,6 +165,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             completion(Failure.configuration)
             return
         }
+        guard let encodedKey = profile["totsPacketKey"] as? String,
+              let packetKey = Data(base64Encoded: encodedKey),
+              packetKey.count == 32 else {
+            TunnelLog.write("[ToTS] packet key is missing from the app handoff")
+            completion(Failure.configuration)
+            return
+        }
         // Binding files live in the shared App Group so the app writes them and
         // this extension reads them: Rawline profile parts (MAX token/device/group,
         // VK token, WB Chat session) and the MAX TURN file written by the bridge.
@@ -204,7 +211,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             TunnelLog.write("[ToTS] applying initial TUN ip=\(initial.tunnelIP) mtu=\(initial.mtu)")
-            let bridge = try TotsPacketBridge(link: link, settings: settings, queue: queue, onReady: { [weak self] network in
+            let bridge = try TotsPacketBridge(link: link, settings: settings, packetKey: packetKey,
+                                              queue: queue, onReady: { [weak self] network in
                 guard let self, self.runID == id else { return }
                 // The empty-route record is the immediate startup network
                 // already applied above. Only update NetworkExtension when

@@ -23,7 +23,7 @@ final class TotsPacketBridge {
     private let onPacket: (Data) -> Void
     private let onFailure: () -> Void
 
-    init(link: String, settings: [String: Any], queue: DispatchQueue,
+    init(link: String, settings: [String: Any], packetKey: Data, queue: DispatchQueue,
          onReady: @escaping (Network) -> Void, onPacket: @escaping (Data) -> Void,
          onFailure: @escaping () -> Void) throws {
         self.onReady = onReady
@@ -36,12 +36,20 @@ final class TotsPacketBridge {
         let app = descriptors[0]
         let peer = descriptors[1]
         defer { close(peer) }
+        let keyBytes = [UInt8](packetKey)
+        guard keyBytes.count == 32 else { throw Self.failure }
+        let native = keyBytes.withUnsafeBufferPointer { key -> OpaquePointer? in
+            guard let base = key.baseAddress else { return nil }
+            return link.withCString { url in
+                json.withCString {
+                    lalune_tots_start_with_key(url, $0, peer, base)
+                }
+            }
+        }
         guard fcntl(app, F_SETFL, O_NONBLOCK) != -1,
               fcntl(app, F_SETFD, FD_CLOEXEC) != -1,
               fcntl(peer, F_SETFD, FD_CLOEXEC) != -1,
-              let native = link.withCString({ url in
-                  json.withCString { lalune_tots_start(url, $0, peer) }
-              }) else {
+              let native else {
             close(app)
             throw Self.failure
         }

@@ -6,7 +6,13 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source_tree=${1:?pass the clean, pinned ToTS checkout}
 output=${2:-"$root/Frontend/ios/ToTS/LaLuneToTS.xcframework"}
-expected=${LALUNE_TOTS_COMMIT:-$(python3 -c 'import json; print(json.load(open("'"$root"'/Core/ToTS/release.json"))["commit"])')}
+revision_file="$root/Core/ToTS-iOS/REVISION"
+if [[ -s "$revision_file" ]]; then
+    default_commit=$(<"$revision_file")
+else
+    default_commit=$(python3 -c 'import json; print(json.load(open("'"$root"'/Core/ToTS/release.json"))["commit"])')
+fi
+expected=${LALUNE_TOTS_COMMIT:-$default_commit}
 test "$(git -C "$source_tree" rev-parse HEAD)" = "$expected"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

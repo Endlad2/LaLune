@@ -12,6 +12,10 @@ typedef struct LaluneTotsNetwork {
 
 // The bridge duplicates fd; the caller retains ownership of fd.
 LaluneTotsHandle *lalune_tots_start(const char *uri, const char *settings, int32_t fd);
+// Start with a pre-derived 32-byte packet key (host-side Argon2id).
+LaluneTotsHandle *lalune_tots_start_with_key(const char *uri, const char *settings, int32_t fd, const uint8_t *key);
+// Derives the 32-byte packet key in the host process. Returns 0 on success.
+int32_t lalune_tots_derive_key(const char *uri, uint8_t *out);
 // Reads the tunnel IPv4/MTU without starting workers. Returns 0 on success.
 int32_t lalune_tots_inspect(const char *uri, const char *settings, LaluneTotsNetwork *out);
 // 0=starting, 1=ready, -1=failed. 'out' may be null.
