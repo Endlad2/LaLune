@@ -2129,15 +2129,6 @@ jobs:
                       break
               if build:
                   break
-              # A release tag can be re-pointed at a workflow-only fix. Prefer
-              # the artifact for the current commit, but reuse the latest
-              # successful tag build when the app payload is unchanged.
-              for item in tag_builds:
-                  if item.get("status") == 1:
-                      build = item
-                      break
-              if build:
-                  break
               candidates = [item for item in tag_builds if item.get("commit_hash") == commit]
               if candidates and all(item.get("status") in (2, 3) for item in candidates):
                   raise SystemExit(
@@ -2191,6 +2182,22 @@ jobs:
                           )
                           data = plistlib.dumps(plist, fmt=fmt)
                   target.writestr(info, data)
+          # Never let a cached/older Bitrise artifact silently become a
+          # TestFlight build. The host app must export the KDF entry point and
+          # the extension must call the new prederived-key entry point.
+          required = {
+              "Payload/LaLune.app/LaLune": b"lalune_tots_derive_key",
+              "Payload/LaLune.app/PlugIns/LaLuneTunnel.appex/LaLuneTunnel":
+                  b"lalune_tots_start_with_key",
+          }
+          with zipfile.ZipFile(ipa) as source:
+              present = {name: (name in source.namelist()) for name in required}
+              missing = [name for name, exists in present.items() if not exists]
+              if missing:
+                  raise SystemExit(f"IPA is missing expected ToTS binaries: {missing}")
+              for name, marker in required.items():
+                  if marker not in source.read(name):
+                      raise SystemExit(f"{name} does not contain {marker.decode()}")
           print(f"Downloaded {ipa} ({ipa.stat().st_size} bytes) from Bitrise {slug}")
           PY
       - uses: actions/upload-artifact@v4
