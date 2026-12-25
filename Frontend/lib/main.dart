@@ -24,7 +24,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,6 +63,7 @@ final _startupConfigLinks = <String>[];
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  await _configureAndroidSystemBars();
   _startupConfigLinks.addAll(
     arguments.where(
       (argument) => argument.toLowerCase().startsWith('lalune://'),
@@ -71,6 +72,27 @@ Future<void> main(List<String> arguments) async {
   startFrameMetrics();
   await ApiClient.initializeLocalPort();
   runApp(const ProviderScope(child: LaLuneApp()));
+}
+
+/// Android 15+ forces edge-to-edge windows. Without an explicit dark system
+/// navigation bar the three-button navigation icons can end up white on the
+/// light window background and become almost invisible (reported on Android 17).
+Future<void> _configureAndroidSystemBars() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  try {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        systemNavigationBarColor: Color(0xFF050812),
+        systemNavigationBarIconBrightness: Brightness.light,
+        systemNavigationBarDividerColor: Color(0xFF050812),
+      ),
+    );
+  } catch (error) {
+    debugPrint('Android system bars: $error');
+  }
 }
 
 class _NoStretchScrollBehavior extends MaterialScrollBehavior {

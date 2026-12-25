@@ -39,6 +39,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -271,11 +272,31 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureSystemBars()
         Log.i(TAG, "onCreate pkg=$packageName apiPort=$apiPort")
 
         sharedBackend?.attachActivity(this)
         requestNotificationPermissionIfNeeded()
         startApiWatchdog()
+    }
+
+    private fun configureSystemBars() {
+        val window = window
+        // Android 15+ draws edge-to-edge and ignores the navigation-bar color
+        // in some launchers. Keep the Flutter background behind the system bar
+        // and force light navigation icons so three-button navigation stays
+        // readable (Android 17 report: white icons on a light strip).
+        window.navigationBarColor = Color.BLACK
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= 35) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+        }
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightNavigationBars = false
+        controller.isAppearanceLightStatusBars = false
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
