@@ -16,13 +16,11 @@ const releaseRepository = String.fromEnvironment(
   'LALUNE_RELEASE_REPOSITORY',
   defaultValue: 'Endlad2/LaLune',
 );
-const previewUpdates = bool.fromEnvironment('LALUNE_PREVIEW_UPDATES');
-
 class ReleaseUpdates {
   ReleaseUpdates(
     this.client, {
     this.installedTag = installedRelease,
-    this.includePreviews = previewUpdates,
+    this.includePreviews = false,
     this.acceptAssets,
     String? platform,
   }) : _platformOverride = platform;

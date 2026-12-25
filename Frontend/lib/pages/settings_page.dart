@@ -292,6 +292,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _showCoreLogs = false;
   bool _shareVpn = false;
   bool _desktopSocks5Mode = false;
+  bool _previewUpdates = false;
 
   bool get _isTots => _selectedConfig?.isTots == true;
   bool get _isWdtt => _selectedConfig?.isWdtt == true;
@@ -404,6 +405,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _showCoreLogs = s.showCoreLogs;
     _shareVpn = s.shareVpn;
     _desktopSocks5Mode = s.desktopSocks5Mode;
+    _previewUpdates = s.previewUpdates;
     _ipRoutingMode = _isDesktop ? 'blacklist' : s.ipRoutingMode;
     _ipRoutingIpsCtl.text = s.ipRoutingIps;
     _iosRoutingDomainsCtl.text = s.iosRoutingDomains;
@@ -529,6 +531,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       showCoreLogs: _showCoreLogs,
       shareVpn: _shareVpn,
       desktopSocks5Mode: _desktopSocks5Mode,
+      previewUpdates: _previewUpdates,
       ipRoutingMode: _ipRoutingMode,
       ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
       iosRoutingDomains: _iosRoutingDomainsCtl.text.trim(),
@@ -2587,6 +2590,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           setState(() => _enableSmartTunnel = v);
           _markDirty();
         }),
+        _toggleRow('Предварительные обновления', _previewUpdates, (v) {
+          setState(() => _previewUpdates = v);
+          _markDirty();
+        }),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, right: 4, bottom: 6),
+          child: Text(
+            'Включает канал pre-release: приложение будет предлагать сборки из main раньше стабильного релиза.',
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.5,
+              color: Colors.white.withOpacity(0.55),
+            ),
+          ),
+        ),
         const SizedBox(height: 14),
         const Divider(height: 1),
         const SizedBox(height: 14),

@@ -23,16 +23,19 @@ void main() {
     final defaults = Settings.fromJson({});
     expect(defaults.androidAutoSleepTunnel, isTrue);
     expect(defaults.autoWorkers, isFalse);
+    expect(defaults.previewUpdates, isFalse);
 
     final updated = defaults.copyWith(
       workers: 30,
       autoWorkers: true,
       androidAutoSleepTunnel: false,
+      previewUpdates: true,
     );
     final decoded = Settings.fromJson(updated.toJson());
     expect(decoded.autoWorkers, isTrue);
     expect(decoded.workers, 30);
     expect(decoded.androidAutoSleepTunnel, isFalse);
+    expect(decoded.previewUpdates, isTrue);
   });
 
   test('Dion preferences survive reload and validate values', () {

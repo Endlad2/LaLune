@@ -40,6 +40,7 @@ import 'pages/logs_page.dart';
 import 'pages/settings_page.dart';
 import 'state/configs_notifier.dart';
 import 'state/providers.dart';
+import 'state/settings_notifier.dart';
 import 'state/update_provider.dart';
 import 'state/vk_notifier.dart';
 import 'state/vpn_notifier.dart';
@@ -377,6 +378,7 @@ class _RootShellState extends ConsumerState<RootShell> {
 
   Future<void> _checkForUpdateOnStartup() async {
     try {
+      await ref.read(settingsProvider.notifier).reload();
       final result = await ref.read(updateCheckProvider.future);
       final update = result.update;
       if (mounted && update != null) await showReleaseUpdate(context, update);

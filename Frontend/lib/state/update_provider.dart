@@ -5,11 +5,15 @@ import 'package:http/http.dart' as http;
 
 import '../api/release_updates.dart';
 import '../models/update_info.dart';
+import 'settings_notifier.dart';
 
 final releaseUpdatesProvider = FutureProvider<ReleaseUpdates>((ref) async {
   final client = http.Client();
   ref.onDispose(client.close);
-  return ReleaseUpdates(client);
+  final preview = ref.watch(
+    settingsProvider.select((state) => state.data.previewUpdates),
+  );
+  return ReleaseUpdates(client, includePreviews: preview);
 });
 
 final updateCheckProvider =

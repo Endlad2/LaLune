@@ -195,7 +195,7 @@ fi
       final result = await ReleaseUpdates(
         client,
         installedTag: '0.0.0',
-        includePreviews: previewUpdates,
+        includePreviews: false,
         acceptAssets: (assets) =>
             assets.containsKey('lalune-openwrt-backend') &&
             assets.containsKey('lalune-openwrt-backend-ramips') &&

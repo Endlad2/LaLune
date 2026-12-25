@@ -128,6 +128,7 @@ class Settings {
   final bool showCoreLogs;
   final bool shareVpn;
   final bool desktopSocks5Mode;
+  final bool previewUpdates;
 
   // Global split tunneling (shared by all protocols).
   final String ipRoutingMode; // blacklist: listed IPs bypass VPN; whitelist: only listed IPs use VPN.
@@ -210,6 +211,7 @@ class Settings {
     this.showCoreLogs = false,
     this.shareVpn = false,
     this.desktopSocks5Mode = false,
+    this.previewUpdates = false,
     this.ipRoutingMode = 'blacklist',
     this.ipRoutingIps = '',
     this.iosRoutingDomains = '',
@@ -312,6 +314,7 @@ class Settings {
       showCoreLogs: (j['showCoreLogs'] ?? false) as bool,
       shareVpn: (j['shareVpn'] ?? false) as bool,
       desktopSocks5Mode: (j['desktopSocks5Mode'] ?? false) as bool,
+      previewUpdates: (j['previewUpdates'] ?? false) as bool,
       ipRoutingMode: (j['ipRoutingMode'] ?? 'blacklist') as String,
       ipRoutingIps: (j['ipRoutingIps'] ?? '') as String,
       iosRoutingDomains: (j['iosRoutingDomains'] ?? '') as String,
@@ -403,6 +406,7 @@ class Settings {
         'showCoreLogs': showCoreLogs,
         'shareVpn': shareVpn,
         'desktopSocks5Mode': desktopSocks5Mode,
+        'previewUpdates': previewUpdates,
         'ipRoutingMode': ipRoutingMode,
         'ipRoutingIps': ipRoutingIps,
         'iosRoutingDomains': iosRoutingDomains,
@@ -489,6 +493,7 @@ class Settings {
     bool? showCoreLogs,
     bool? shareVpn,
     bool? desktopSocks5Mode,
+    bool? previewUpdates,
     String? ipRoutingMode,
     String? ipRoutingIps,
     String? iosRoutingDomains,
@@ -573,6 +578,7 @@ class Settings {
         showCoreLogs: showCoreLogs ?? this.showCoreLogs,
         shareVpn: shareVpn ?? this.shareVpn,
         desktopSocks5Mode: desktopSocks5Mode ?? this.desktopSocks5Mode,
+        previewUpdates: previewUpdates ?? this.previewUpdates,
         ipRoutingMode: ipRoutingMode ?? this.ipRoutingMode,
         ipRoutingIps: ipRoutingIps ?? this.ipRoutingIps,
         iosRoutingDomains: iosRoutingDomains ?? this.iosRoutingDomains,
