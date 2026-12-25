@@ -369,6 +369,7 @@ import WebKit
         requestNotificationPermission()
         if let url = launchOptions?[.url] as? URL { _ = offerConfigLink(url) }
         let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+        VpnNotification.shared.configure()
         return launched
     }
 

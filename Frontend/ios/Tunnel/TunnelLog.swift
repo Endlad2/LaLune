@@ -8,6 +8,10 @@ enum TunnelLog {
     private static let queue = DispatchQueue(label: "lalune.tunnel.log")
     private static let lock = NSLock()
     private static let formatter = ISO8601DateFormatter()
+    // The signed extension may not have the App Group capability, so the file
+    // below can be unavailable. Keep the same diagnostics in memory and let
+    // the app pull them through NETunnelProviderSession messages.
+    private static var buffer: [String] = []
     private static let url: URL? = {
         guard let container = FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: "group.dev.lalune") else {
@@ -23,12 +27,17 @@ enum TunnelLog {
             .replacingOccurrences(of: "\r", with: "")
             .replacingOccurrences(of: "\n", with: " ")
         NSLog("[LaLuneTunnel] %@", String(clean.prefix(600)))
+        let timestamp = formatter.string(from: Date())
+        let entry = "[\(timestamp)] \(clean)"
+        lock.lock()
+        buffer.append(entry)
+        if buffer.count > 1024 { buffer.removeFirst(buffer.count - 1024) }
+        lock.unlock()
         guard let url else { return }
         queue.async {
             lock.lock()
             defer { lock.unlock() }
-            let timestamp = formatter.string(from: Date())
-            guard let data = "[\(timestamp)] \(clean)\n".data(using: .utf8) else { return }
+            guard let data = "\(entry)\n".data(using: .utf8) else { return }
             if let handle = try? FileHandle(forWritingTo: url) {
                 defer { try? handle.close() }
                 _ = try? handle.seekToEnd()
@@ -37,6 +46,14 @@ enum TunnelLog {
                 try? data.write(to: url, options: .atomic)
             }
         }
+    }
+
+    static func take() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        let lines = buffer
+        buffer.removeAll(keepingCapacity: true)
+        return lines
     }
 
     /// Core lines may contain credentials. Keep a useful diagnostic line while

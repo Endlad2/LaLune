@@ -36,6 +36,50 @@ http.Response _payload({
 );
 
 void main() {
+  test('hides an update when the release does not list this platform', () async {
+    Map<String, Object> release(String tag, String body) => {
+      'tag_name': tag,
+      'draft': false,
+      'prerelease': false,
+      'published_at': _date,
+      'body': body,
+      'assets': [],
+    };
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/latest')) {
+        return _payload(tag: '1.2.0', body: 'Платформы: iOS');
+      }
+      return http.Response.bytes(
+        utf8.encode(
+          jsonEncode([
+            release('1.2.0', 'Платформы: iOS'),
+            release('1.1.9', 'Платформы: Android'),
+          ]),
+        ),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final result = await ReleaseUpdates(
+      client,
+      installedTag: '1.0.0',
+      platform: 'android',
+    ).check();
+    expect(result.update?.tag, '1.1.9');
+  });
+
+  test('shows an update when the platform is listed', () async {
+    final client = MockClient(
+      (_) async => _payload(body: 'Платформы: Android, iOS'),
+    );
+    final result = await ReleaseUpdates(
+      client,
+      installedTag: '1.0.0',
+      platform: 'ios',
+    ).check();
+    expect(result.update?.tag, _tag);
+  });
+
   test(
     'selects the highest installable preview despite later CI releases',
     () async {

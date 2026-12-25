@@ -553,6 +553,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 response = ["configId": self.configID, "tunnelIp": self.tunnelIP,
                             "protocol": self.protocolName, "rxBytes": self.rxBytes,
                             "txBytes": self.txBytes, "connected": self.isConnected]
+            case "logs":
+                // The app pulls extension diagnostics over the provider
+                // message channel. This works even when the signed extension
+                // cannot access the App Group container.
+                response = ["lines": TunnelLog.take()]
             case "measure": response = ["error": "Native tunnel latency probe is not available."]
             default: completionHandler?(nil); return
             }

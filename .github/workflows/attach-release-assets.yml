@@ -15,6 +15,10 @@ on:
         description: Older run with macOS Jorey/Soar artifacts (optional fallback)
         required: false
         type: string
+      platforms:
+        description: "Changed platforms for the update banner, e.g. android, ios, windows, linux, macos"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -165,3 +169,19 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload "$TAG" release/assets/* -R "$GITHUB_REPOSITORY" --clobber
+
+      - name: Record changed platforms in the release notes
+        if: ${{ inputs.platforms != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          set -euo pipefail
+          body=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body -q .body)
+          if grep -qiE '^[[:space:]]*(Платформы|Platforms):' <<<"$body"; then
+            echo "Release already has a platform list; leaving its notes unchanged."
+            exit 0
+          fi
+          notes=$(printf 'Платформы: %s\n\n%s' "$PLATFORMS" "$body")
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes "$notes"

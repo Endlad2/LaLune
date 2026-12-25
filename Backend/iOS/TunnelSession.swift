@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
 import NetworkExtension
+import UserNotifications
 
 /// The app only manages the system VPN; the packet tunnel extension owns the data plane.
 final class TunnelSession {
@@ -11,6 +12,7 @@ final class TunnelSession {
         var phase = "idle"
         var message = ""
         var configId: Int64 = 0
+        var protocolName = ""
         var tunnelIP = ""
         var rxBytes: UInt64 = 0
         var txBytes: UInt64 = 0
@@ -36,6 +38,7 @@ final class TunnelSession {
     private var observer: NSObjectProtocol?
     private var timer: DispatchSourceTimer?
     private var statsRequest: UUID?
+    private var logsRequest: UUID?
     private var statsSample: TimeInterval?
     private var foreground = true
 
@@ -155,6 +158,7 @@ final class TunnelSession {
             self.view = Snapshot()
             self.statsSample = nil
             self.view.configId = configId
+            self.view.protocolName = (config["protocol"] as? String) ?? ""
             self.setState("connecting", phase: "preparing")
             NETunnelProviderManager.loadAllFromPreferences { managers, error in
                 self.queue.async {
@@ -308,11 +312,20 @@ final class TunnelSession {
         emit(["type": "status", "state": view.state, "phase": view.phase,
               "connected": view.connected, "configId": view.configId, "message": view.message,
               "ts": Int(Date().timeIntervalSince1970)])
+        VpnNotification.shared.update(
+            connected: view.connected,
+            rxBytes: view.rxBytes,
+            txBytes: view.txBytes,
+            activeConnections: view.activeConnections,
+            protocolName: view.protocolName
+        )
     }
 
     private func refreshStats() {
         syncStatus()
-        guard foreground, view.connected, statsRequest == nil else { return }
+        guard foreground else { return }
+        requestLogs()
+        guard view.connected, statsRequest == nil else { return }
         let id = UUID()
         let currentOperation = operation
         statsRequest = id
@@ -338,6 +351,13 @@ final class TunnelSession {
             self.view.txBytes = tx
             self.view.activeConnections = (payload["activeSessions"] as? NSNumber)?.intValue ?? 0
             self.view.tunnelIP = payload["tunnelIp"] as? String ?? ""
+            VpnNotification.shared.update(
+                connected: true,
+                rxBytes: self.view.rxBytes,
+                txBytes: self.view.txBytes,
+                activeConnections: self.view.activeConnections,
+                protocolName: self.view.protocolName
+            )
         }
         queue.asyncAfter(deadline: .now() + 3) {
             if self.statsRequest == id {
@@ -346,6 +366,26 @@ final class TunnelSession {
                 self.view.rxRate = 0
                 self.view.txRate = 0
             }
+        }
+    }
+
+    /// Pull extension diagnostics over the provider message channel. The
+    /// signed extension profile may not grant the App Group, so relying only on
+    /// a shared file made the iOS Logs page look empty even while the tunnel
+    /// was carrying traffic.
+    private func requestLogs() {
+        guard logsRequest == nil else { return }
+        let id = UUID()
+        logsRequest = id
+        send(command: "logs") { result in
+            guard self.logsRequest == id else { return }
+            self.logsRequest = nil
+            guard case .success(let payload) = result,
+                  let lines = payload["lines"] as? [String], !lines.isEmpty else { return }
+            for line in lines { self.log("[TUNNEL] \(line)") }
+        }
+        queue.asyncAfter(deadline: .now() + 3) {
+            if self.logsRequest == id { self.logsRequest = nil }
         }
     }
 
@@ -391,5 +431,94 @@ final class TunnelSession {
         } catch {
             completion(.failure(Failure("Туннель не принял запрос")))
         }
+    }
+}
+
+/// iOS equivalent of the Android VPN notification: traffic totals, active
+/// sessions and a disconnect action. iOS does not allow a persistent ongoing
+/// notification, so this is a local notification in Notification Center that
+/// is replaced as stats change. The action is handled even when the app was
+/// not running.
+final class VpnNotification: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = VpnNotification()
+    private static let categoryIdentifier = "lalune.vpn"
+    private static let disconnectAction = "lalune.vpn.disconnect"
+    private static let requestIdentifier = "lalune.vpn.status"
+    private var configured = false
+
+    func configure() {
+        guard !configured else { return }
+        configured = true
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let disconnect = UNNotificationAction(
+            identifier: Self.disconnectAction,
+            title: "Отключить",
+            options: []
+        )
+        let category = UNNotificationCategory(
+            identifier: Self.categoryIdentifier,
+            actions: [disconnect],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([category])
+    }
+
+    func update(
+        connected: Bool,
+        rxBytes: UInt64,
+        txBytes: UInt64,
+        activeConnections: Int,
+        protocolName: String = ""
+    ) {
+        let center = UNUserNotificationCenter.current()
+        guard connected else {
+            center.removeDeliveredNotifications(withIdentifiers: [Self.requestIdentifier])
+            center.removePendingNotificationRequests(withIdentifiers: [Self.requestIdentifier])
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = protocolName.isEmpty ? "LaLune VPN" : "LaLune · \(protocolName)"
+        var body = "Подключено · ↓ \(Self.megabytes(rxBytes)) · ↑ \(Self.megabytes(txBytes)) МБ"
+        if activeConnections > 0 { body += " · Активных: \(activeConnections)" }
+        content.body = body
+        content.categoryIdentifier = Self.categoryIdentifier
+        content.userInfo = ["vpn": true]
+        let request = UNNotificationRequest(
+            identifier: Self.requestIdentifier,
+            content: content,
+            trigger: nil
+        )
+        center.add(request)
+    }
+
+    private static func megabytes(_ bytes: UInt64) -> String {
+        String(format: "%.2f", Double(bytes) / (1024.0 * 1024.0))
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        // Do not show a banner every time the traffic totals update. Keep the
+        // live entry in Notification Center instead.
+        if (notification.request.content.userInfo["vpn"] as? Bool) == true {
+            completionHandler([.list])
+        } else {
+            completionHandler([.banner, .sound, .list])
+        }
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        if response.actionIdentifier == Self.disconnectAction {
+            Backend.shared.disconnectFromNotification()
+        }
+        completionHandler()
     }
 }

@@ -159,6 +159,14 @@ public final class Backend {
         tunnel?.setForeground(value)
     }
 
+    /// Called from the VPN notification's "Отключить" action.
+    func disconnectFromNotification() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            _ = self.withVpnOperation { self.vpnDisconnect() }
+        }
+    }
+
     public func stop() {
         running = false
         tunnel?.stop()
@@ -920,13 +928,6 @@ public final class Backend {
     private func currentLogs() -> [String] {
         var out: [String] = []
         stateQueue.sync { out = self.logs }
-
-        if let raw = try? String(contentsOf: tunnelLogsURL, encoding: .utf8) {
-            let tunnelLines = raw
-                .split(whereSeparator: \.isNewline)
-                .map { "[TUNNEL] " + String($0) }
-            out.append(contentsOf: tunnelLines)
-        }
 
         if out.count > 1000 {
             out = Array(out.suffix(1000))
