@@ -114,8 +114,12 @@ jobs:
           before=$(GH_TOKEN="$APP_GH_TOKEN" gh api \
             "repos/strangerxxx/lalune-ios-release/actions/workflows/review-status.yml/runs?event=workflow_dispatch&per_page=5" \
             --jq '[.workflow_runs[].id] | max // 0')
-          GH_TOKEN="$APP_GH_TOKEN" gh workflow run review-status.yml \
-            -R strangerxxx/lalune-ios-release -f tag="$previous"
+          if ! GH_TOKEN="$APP_GH_TOKEN" gh workflow run review-status.yml \
+            -R strangerxxx/lalune-ios-release -f tag="$previous"; then
+            echo "::error::Could not verify Apple review of $previous; demoting $TAG to pre-release"
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease
+            exit 1
+          fi
           run=""
           for _ in $(seq 1 60); do
             sleep 5
