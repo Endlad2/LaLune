@@ -406,6 +406,27 @@ async fn run(
             return Err(error.into());
         }
     };
+    // ToTS workers only emit their `workers=...` status when log_status() is
+    // called. The Android/iOS bridges do not use tots-client's status loop,
+    // so publish it here for the in-app statistics and notification.
+    manager.log_status();
+    let status_manager = manager.clone();
+    let status_task = tokio::spawn(async move {
+        let mut tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_secs(1),
+            Duration::from_secs(1),
+        );
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut log_tick = 0u8;
+        loop {
+            tick.tick().await;
+            log_tick = log_tick.wrapping_add(1);
+            if log_tick >= 5 {
+                status_manager.log_status();
+                log_tick = 0;
+            }
+        }
+    });
     let outcome = async {
         // The packet tunnel must be usable immediately. Android creates the
         // VpnService interface as soon as the core receives its descriptor,
@@ -474,6 +495,7 @@ async fn run(
         }
     }
     .await;
+    status_task.abort();
     manager.shutdown().await;
     if let Some(handle) = refresh {
         handle.abort();
