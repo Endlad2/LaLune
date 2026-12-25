@@ -12,6 +12,10 @@ enum TunnelLog {
     // below can be unavailable. Keep the same diagnostics in memory and let
     // the app pull them through NETunnelProviderSession messages.
     private static var buffer: [String] = []
+    private static var totsWorkers: [String: Int] = [:]
+    private static let totsWorkerPattern = try! NSRegularExpression(
+        pattern: #"\b(workers(?:_[a-z_]+)?)=(\d+)\b"#
+    )
     private static let url: URL? = {
         guard let container = FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: "group.dev.lalune") else {
@@ -54,6 +58,40 @@ enum TunnelLog {
         let lines = buffer
         buffer.removeAll(keepingCapacity: true)
         return lines
+    }
+
+    /// Parse ToTS worker counters from the raw worker status line. Parsing
+    /// happens before TunnelLog.redact() truncates the diagnostic line.
+    static func observeTots(_ line: String) {
+        guard line.contains("ToTS status") || line.contains("workers_target=") else { return }
+        let text = line as NSString
+        let matches = totsWorkerPattern.matches(
+            in: line,
+            range: NSRange(location: 0, length: text.length)
+        )
+        var parsed: [String: Int] = [:]
+        for match in matches where match.numberOfRanges == 3 {
+            let key = text.substring(with: match.range(at: 1))
+            if let value = Int(text.substring(with: match.range(at: 2))) {
+                parsed[key] = value
+            }
+        }
+        guard !parsed.isEmpty else { return }
+        lock.lock()
+        for (key, value) in parsed { totsWorkers[key] = value }
+        lock.unlock()
+    }
+
+    static func totsWorkerSnapshot() -> [String: Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return totsWorkers
+    }
+
+    static func resetTotsWorkers() {
+        lock.lock()
+        totsWorkers.removeAll(keepingCapacity: true)
+        lock.unlock()
     }
 
     /// Core lines may contain credentials. Keep a useful diagnostic line while

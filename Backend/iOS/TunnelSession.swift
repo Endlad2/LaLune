@@ -19,6 +19,15 @@ final class TunnelSession {
         var rxRate = 0.0
         var txRate = 0.0
         var activeConnections = 0
+        var workers = 0
+        var workersTarget = 0
+        var workersVk = 0
+        var workersVkWorkspace = 0
+        var workersMax = 0
+        var workersJazz = 0
+        var workersYaDocs = 0
+        var workersMailDocs = 0
+        var workersCups = 0
         var connectedAt: Date?
         var connected: Bool { state == "connected" }
     }
@@ -317,7 +326,9 @@ final class TunnelSession {
             rxBytes: view.rxBytes,
             txBytes: view.txBytes,
             activeConnections: view.activeConnections,
-            protocolName: view.protocolName
+            protocolName: view.protocolName,
+            workers: view.workers,
+            workersTarget: view.workersTarget
         )
     }
 
@@ -350,13 +361,24 @@ final class TunnelSession {
             self.view.rxBytes = rx
             self.view.txBytes = tx
             self.view.activeConnections = (payload["activeSessions"] as? NSNumber)?.intValue ?? 0
+            self.view.workers = (payload["workers"] as? NSNumber)?.intValue ?? 0
+            self.view.workersTarget = (payload["workersTarget"] as? NSNumber)?.intValue ?? 0
+            self.view.workersVk = (payload["workersVk"] as? NSNumber)?.intValue ?? 0
+            self.view.workersVkWorkspace = (payload["workersVkWorkspace"] as? NSNumber)?.intValue ?? 0
+            self.view.workersMax = (payload["workersMax"] as? NSNumber)?.intValue ?? 0
+            self.view.workersJazz = (payload["workersJazz"] as? NSNumber)?.intValue ?? 0
+            self.view.workersYaDocs = (payload["workersYaDocs"] as? NSNumber)?.intValue ?? 0
+            self.view.workersMailDocs = (payload["workersMailDocs"] as? NSNumber)?.intValue ?? 0
+            self.view.workersCups = (payload["workersCups"] as? NSNumber)?.intValue ?? 0
             self.view.tunnelIP = payload["tunnelIp"] as? String ?? ""
             VpnNotification.shared.update(
                 connected: true,
                 rxBytes: self.view.rxBytes,
                 txBytes: self.view.txBytes,
                 activeConnections: self.view.activeConnections,
-                protocolName: self.view.protocolName
+                protocolName: self.view.protocolName,
+                workers: self.view.workers,
+                workersTarget: self.view.workersTarget
             )
         }
         queue.asyncAfter(deadline: .now() + 3) {
@@ -470,7 +492,9 @@ final class VpnNotification: NSObject, UNUserNotificationCenterDelegate {
         rxBytes: UInt64,
         txBytes: UInt64,
         activeConnections: Int,
-        protocolName: String = ""
+        protocolName: String = "",
+        workers: Int = 0,
+        workersTarget: Int = 0
     ) {
         let center = UNUserNotificationCenter.current()
         guard connected else {
@@ -481,7 +505,11 @@ final class VpnNotification: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = protocolName.isEmpty ? "LaLune VPN" : "LaLune · \(protocolName)"
         var body = "Подключено · ↓ \(Self.megabytes(rxBytes)) · ↑ \(Self.megabytes(txBytes)) МБ"
-        if activeConnections > 0 { body += " · Активных: \(activeConnections)" }
+        if protocolName.caseInsensitiveCompare("ToTS") == .orderedSame, workersTarget > 0 {
+            body += " · Воркеры: \(workers)/\(workersTarget)"
+        } else if activeConnections > 0 {
+            body += " · Активных: \(activeConnections)"
+        }
         content.body = body
         content.categoryIdentifier = Self.categoryIdentifier
         content.userInfo = ["vpn": true]

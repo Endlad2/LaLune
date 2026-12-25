@@ -173,6 +173,7 @@ final class TotsPacketBridge {
         defer { lalune_tots_logs_free(raw) }
         let text = String(cString: raw)
         for line in text.split(whereSeparator: \.isNewline) {
+            TunnelLog.observeTots(String(line))
             TunnelLog.write("[ToTS] \(TunnelLog.redact(String(line)))")
         }
     }
@@ -182,6 +183,7 @@ final class TotsPacketBridge {
         defer { lalune_tots_logs_free(raw) }
         let text = String(cString: raw)
         for line in text.split(whereSeparator: \.isNewline) {
+            TunnelLog.observeTots(String(line))
             TunnelLog.write("[ToTS] \(TunnelLog.redact(String(line)))")
         }
     }

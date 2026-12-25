@@ -161,6 +161,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func startTots(_ profile: [String: Any], _ settings: [String: Any], _ request: [String: Any],
                            _ completion: @escaping (Error?) -> Void) {
+        TunnelLog.resetTotsWorkers()
         guard let link = profile["totsLink"] as? String else {
             completion(Failure.configuration)
             return
@@ -550,9 +551,27 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let response: [String: Any]
             switch command {
             case "stats", "status":
-                response = ["configId": self.configID, "tunnelIp": self.tunnelIP,
-                            "protocol": self.protocolName, "rxBytes": self.rxBytes,
-                            "txBytes": self.txBytes, "connected": self.isConnected]
+                let workers = TunnelLog.totsWorkerSnapshot()
+                let activeWorkers = workers["workers"] ?? 0
+                response = [
+                    "configId": self.configID,
+                    "tunnelIp": self.tunnelIP,
+                    "protocol": self.protocolName,
+                    "rxBytes": self.rxBytes,
+                    "txBytes": self.txBytes,
+                    "connected": self.isConnected,
+                    "activeSessions": self.protocolName.caseInsensitiveCompare("ToTS") == .orderedSame
+                        ? activeWorkers : 0,
+                    "workers": activeWorkers,
+                    "workersTarget": workers["workers_target"] ?? 0,
+                    "workersVk": workers["workers_vk"] ?? 0,
+                    "workersVkWorkspace": workers["workers_vk_workspace"] ?? 0,
+                    "workersMax": workers["workers_max"] ?? 0,
+                    "workersJazz": workers["workers_jazz"] ?? 0,
+                    "workersYaDocs": workers["workers_ya_docs"] ?? 0,
+                    "workersMailDocs": workers["workers_mail_docs"] ?? 0,
+                    "workersCups": workers["workers_cups"] ?? 0,
+                ]
             case "logs":
                 // The app pulls extension diagnostics over the provider
                 // message channel. This works even when the signed extension
