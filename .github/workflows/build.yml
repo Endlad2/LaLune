@@ -1001,6 +1001,24 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/fetch-core-asset.py ToTS tots-android-multiabi.zip tots-android-multiabi.zip
+      - name: Bundle Android ToTS core in jniLibs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, zipfile
+
+          with zipfile.ZipFile("tots-android-multiabi.zip") as archive:
+              for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+                  entry = f"jniLibs/{abi}/libtots.so"
+                  destination = pathlib.Path(
+                      "Frontend/android/app/src/main/jniLibs"
+                  ) / abi / "libtots.so"
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  destination.write_bytes(archive.read(entry))
+                  destination.chmod(0o755)
+                  print(f"Bundled {destination}")
+          PY
       - name: Download core binaries (jniLibs)
         if: steps.published_cores.outputs.cache-hit != 'true'
         shell: bash

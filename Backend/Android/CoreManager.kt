@@ -262,14 +262,10 @@ class CoreManager(private val context: Context) {
             return if (cachedReady && readLatest(PROTO_ROVS) == ROVS_RELEASE) cached.absolutePath else null
         }
         if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
-            // Ядро ToTS обновляется отдельно от APK. Скачанное ядро новее
-            // встроенного, если его ревизия отличается от той, что лежит в
-            // assets APK: иначе исправления провайдеров (например MAX без
-            // токена) не доезжали бы до пользователя.
-            val bundled = bundledTotsRevision()
-            if (cachedReady && bundled.isNotEmpty() && readLatest(PROTO_TOTS) != bundled) {
-                return cached.absolutePath
-            }
+            // Android 10+ cannot reliably execute binaries stored in the
+            // writable app files directory. The APK now ships libtots.so in
+            // jniLibs, so always prefer the read-only native copy. The cached
+            // copy remains only as a compatibility fallback for old APKs.
             if (native.exists()) return native.absolutePath
             return if (cachedReady) cached.absolutePath else null
         }
@@ -323,6 +319,10 @@ class CoreManager(private val context: Context) {
     fun readLatest(protocol: String = PROTO_CSQTT): String = try {
         if (protocol.equals(PROTO_JOREY, ignoreCase = true)) {
             if (getCorePath(protocol) != null) JOREY_VERSION else ""
+        } else if (protocol.equals(PROTO_TOTS, ignoreCase = true) &&
+            getCoreName(protocol)?.let { File(context.applicationInfo.nativeLibraryDir, it).isFile } == true
+        ) {
+            TOTS_RELEASE_COMMIT
         } else if (protocol.equals(PROTO_ROVS, ignoreCase = true) &&
             getCoreName(protocol)?.let { File(context.applicationInfo.nativeLibraryDir, it).isFile } == true
         ) {

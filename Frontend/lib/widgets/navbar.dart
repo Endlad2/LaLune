@@ -12,13 +12,11 @@ import 'android_frost.dart';
 class NavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onSelect;
-  final VoidCallback? onQrTap;
 
   const NavBar({
     super.key,
     required this.currentIndex,
     required this.onSelect,
-    this.onQrTap,
   });
 
   static const _items = [
@@ -51,10 +49,6 @@ class NavBar extends StatelessWidget {
                   onTap: () => onSelect(i),
                 ),
               ),
-            if (onQrTap case final onTap?) ...[
-              const SizedBox(width: 6),
-              Expanded(child: _QrNavButton(onTap: onTap)),
-            ],
           ],
         ),
       ),
@@ -104,109 +98,6 @@ class _NavItem {
   final String icon;
   final String label;
   const _NavItem({required this.icon, required this.label});
-}
-
-class _QrNavButton extends StatefulWidget {
-  final VoidCallback onTap;
-  const _QrNavButton({required this.onTap});
-
-  @override
-  State<_QrNavButton> createState() => _QrNavButtonState();
-}
-
-class _QrNavButtonState extends State<_QrNavButton> {
-  bool _hover = false;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scale = _pressed ? 0.90 : (_hover ? 0.96 : 1.0);
-    final chipColor =
-        _hover ? Colors.white.withOpacity(0.09) : Colors.transparent;
-    final chipBorder =
-        _hover ? Colors.white.withOpacity(0.20) : Colors.transparent;
-    final labelColor = Colors.white.withOpacity(_hover ? 0.94 : 0.60);
-    final iconOpacity = _hover ? 0.98 : 0.80;
-
-    return Semantics(
-      button: true,
-      label: 'QR импорт',
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit:
-            (_) => setState(() {
-              _hover = false;
-              _pressed = false;
-            }),
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTap: widget.onTap,
-          behavior: HitTestBehavior.opaque,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedScale(
-                  scale: scale,
-                  duration: const Duration(milliseconds: 140),
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOut,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: chipColor,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: chipBorder, width: 1),
-                    ),
-                    child: SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: Center(
-                        child: AnimatedOpacity(
-                          opacity: iconOpacity,
-                          duration: const Duration(milliseconds: 180),
-                          child: const Icon(
-                            Icons.qr_code_scanner_rounded,
-                            size: 22,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 3),
-                AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 200),
-                  style: TextStyle(
-                    fontFamily: 'Nunito',
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: labelColor,
-                  ),
-                  child: const Text(
-                    'QR',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-                const SizedBox(height: 2),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _NavButton extends StatefulWidget {

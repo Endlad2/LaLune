@@ -11,12 +11,10 @@ class TabPager extends StatefulWidget {
     super.key,
     required this.pages,
     this.onPageChanged,
-    this.onQrTap,
   });
 
   final List<Widget> pages;
   final ValueChanged<int>? onPageChanged;
-  final VoidCallback? onQrTap;
 
   @override
   State<TabPager> createState() => _TabPagerState();
@@ -90,7 +88,6 @@ class _TabPagerState extends State<TabPager> {
           builder: (_, index, _) => NavBar(
             currentIndex: index,
             onSelect: _select,
-            onQrTap: widget.onQrTap,
           ),
         ),
       ],

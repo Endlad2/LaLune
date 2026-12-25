@@ -954,10 +954,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   /// Прежняя панель импорта/экспорта привязок для Android и десктопа.
   Widget _buildBindingActionsBar() {
-    final vk = ref.watch(vkProvider);
-    final canExport =
-        (vk.hasToken && ref.read(apiClientProvider).isLocalhost) ||
-            maxBinding.bound;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -991,9 +987,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             const SizedBox(width: 10),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: canExport
-                    ? () => showBindingExportDialog(context, ref)
-                    : null,
+                onPressed: () => showBindingExportDialog(context, ref),
                 icon: const Icon(Icons.save_alt, size: 16),
                 label: const Text('Экспорт привязок'),
                 style: OutlinedButton.styleFrom(
@@ -1008,17 +1002,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ],
         ),
-        if (!canExport)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'Экспорт доступен после входа хотя бы в один аккаунт.',
-              style: TextStyle(
-                fontSize: 11,
-                color: Colors.white.withOpacity(0.5),
-              ),
-            ),
-          ),
       ],
     );
   }
