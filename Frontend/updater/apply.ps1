@@ -30,6 +30,16 @@ try {
         !(Test-Path -LiteralPath $backend -PathType Leaf) -or [string]::IsNullOrWhiteSpace($manager)) {
         throw 'Invalid LaLune update manifest.'
     }
+    # Confirm the hand-off before the (potentially slow) Authenticode checks.
+    # LaLune waits only a short time for this marker; keeping it after the
+    # signature probes made updater launches time out on machines with a large
+    # certificate store or a slow antivirus.
+    $backup = "$payload.previous"
+    $merged = "$payload.ready"
+    $managerBackup = "$manager.$appPid.previous"
+    $managerStaged = "$manager.$appPid.pending"
+    [System.IO.File]::WriteAllText((Join-Path $work 'update-ready'), 'ready')
+    $ready = $true
     # Pin updates to the existing installation's signer and require a valid
     # Authenticode chain. Never install stock unsigned portable executables.
     $oldSignature = Get-AuthenticodeSignature -LiteralPath $executable
@@ -42,12 +52,6 @@ try {
         $backendSignature.SignerCertificate.Thumbprint -ne $oldSignature.SignerCertificate.Thumbprint) {
         throw 'LaLune update does not match the installed Authenticode signer.'
     }
-    $backup = "$payload.previous"
-    $merged = "$payload.ready"
-    $managerBackup = "$manager.$appPid.previous"
-    $managerStaged = "$manager.$appPid.pending"
-    [System.IO.File]::WriteAllText((Join-Path $work 'update-ready'), 'ready')
-    $ready = $true
     $process = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
     if ($process -and !$process.WaitForExit(30000)) { throw 'LaLune did not exit.' }
     robocopy.exe $Target $merged /E /SL /SJ /R:1 /W:1 | Out-Null

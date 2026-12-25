@@ -18,6 +18,9 @@ int32_t lalune_tots_inspect(const char *uri, const char *settings, LaluneTotsNet
 int32_t lalune_tots_poll(LaluneTotsHandle *handle, LaluneTotsNetwork *out);
 // Consumes handle. All calls on a given handle must be serialized.
 void lalune_tots_stop(LaluneTotsHandle *handle);
+// Returns and clears buffered ToTS diagnostics. Free with lalune_tots_logs_free.
+char *lalune_tots_take_logs(void);
+void lalune_tots_logs_free(char *logs);
 
 static inline uint32_t lalune_tots_route(const LaluneTotsNetwork *network, uint16_t index) {
     const uint8_t *ip = network->routes[index];

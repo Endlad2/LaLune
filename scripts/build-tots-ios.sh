@@ -29,6 +29,7 @@ reqwest.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 uuid.workspace = true
 rmpv = "1"
 zstd = "0.13"

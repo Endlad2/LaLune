@@ -8,12 +8,13 @@ use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Map, Value, json};
 use std::{
-    ffi::{CStr, c_char},
+    collections::VecDeque,
+    ffi::{CStr, CString, c_char},
     os::{fd::FromRawFd, unix::net::UnixDatagram as StdDatagram},
     path::PathBuf,
     ptr,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicI32, Ordering},
     },
     thread,
@@ -21,11 +22,91 @@ use std::{
 };
 use tokio::{net::UnixDatagram, sync::oneshot};
 use tots_core::{ConnectionConfig, ProviderName};
+use tracing::{Event, Subscriber, field::{Field, Visit}};
+use tracing_subscriber::{
+    EnvFilter,
+    layer::{Context as LayerContext, Layer, SubscriberExt},
+    util::SubscriberInitExt,
+};
 const STARTING: i32 = 0;
 const READY: i32 = 1;
 const FAILED: i32 = -1;
 const MAX_URI: usize = 196 * 1024;
 const MAX_ROUTES: usize = 256;
+const MAX_LOG_LINES: usize = 1024;
+
+static TOTS_LOGS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+static LOG_INIT: OnceLock<()> = OnceLock::new();
+
+fn push_log(line: String) {
+    if let Ok(mut logs) = TOTS_LOGS.lock() {
+        if logs.len() >= MAX_LOG_LINES {
+            logs.pop_front();
+        }
+        logs.push_back(line);
+    }
+}
+
+/// Captures `tracing` events emitted by the ToTS workers. The iOS build has no
+/// stderr that the app can read, so without this layer the only visible log
+/// lines are the NetworkExtension state transitions.
+#[derive(Default)]
+struct FieldVisitor {
+    message: String,
+    fields: Vec<String>,
+}
+
+impl Visit for FieldVisitor {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.message = format!("{value:?}");
+        } else {
+            self.fields.push(format!("{}={value:?}", field.name()));
+        }
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.message = value.to_owned();
+        } else {
+            self.fields.push(format!("{}={value}", field.name()));
+        }
+    }
+}
+
+struct CaptureLayer;
+
+impl<S: Subscriber> Layer<S> for CaptureLayer {
+    fn on_event(&self, event: &Event<'_>, _context: LayerContext<'_, S>) {
+        let mut visitor = FieldVisitor::default();
+        event.record(&mut visitor);
+        let metadata = event.metadata();
+        let fields = visitor.fields.join(" ");
+        let message = if fields.is_empty() {
+            visitor.message
+        } else if visitor.message.is_empty() {
+            fields
+        } else {
+            format!("{} {fields}", visitor.message)
+        };
+        push_log(format!(
+            "{} {}: {}",
+            metadata.level(),
+            metadata.target(),
+            message.trim()
+        ));
+    }
+}
+
+fn init_logging() {
+    LOG_INIT.get_or_init(|| {
+        let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(CaptureLayer)
+            .try_init();
+    });
+}
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -401,15 +482,22 @@ pub unsafe extern "C" fn lalune_tots_start(
     if uri.is_null() || settings.is_null() || fd < 0 {
         return ptr::null_mut();
     }
+    init_logging();
     let Ok(link) = (unsafe { CStr::from_ptr(uri) }).to_str() else {
+        push_log("ToTS start failed: invalid URI".into());
         return ptr::null_mut();
     };
     let Ok(settings) = serde_json::from_slice(unsafe { CStr::from_ptr(settings) }.to_bytes())
     else {
+        push_log("ToTS start failed: invalid settings JSON".into());
         return ptr::null_mut();
     };
-    let Ok(cfg) = configuration(link, &settings) else {
-        return ptr::null_mut();
+    let cfg = match configuration(link, &settings) {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            push_log(format!("ToTS configuration failed: {error:#}"));
+            return ptr::null_mut();
+        }
     };
     let duplicated = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
     if duplicated < 0 {
@@ -432,7 +520,12 @@ pub unsafe extern "C" fn lalune_tots_start(
                 .enable_all()
                 .build()
             {
-                let _ = runtime.block_on(run(cfg, flow, worker_state.clone(), cancelled));
+                match runtime.block_on(run(cfg, flow, worker_state.clone(), cancelled)) {
+                    Ok(()) => push_log("ToTS worker stopped".into()),
+                    Err(error) => push_log(format!("ToTS worker error: {error:#}")),
+                }
+            } else {
+                push_log("ToTS runtime failed to start".into());
             }
             worker_state.state.store(FAILED, Ordering::Release);
         })
@@ -509,6 +602,28 @@ pub unsafe extern "C" fn lalune_tots_stop(handle: *mut LaluneTotsHandle) {
     if !handle.is_null() {
         let LaluneTotsHandle { stop, .. } = *unsafe { Box::from_raw(handle) };
         let _ = stop.send(());
+    }
+}
+
+/// Return and clear all buffered ToTS diagnostics. The caller owns the returned
+/// NUL-terminated string until it passes it to `lalune_tots_logs_free`.
+#[no_mangle]
+pub extern "C" fn lalune_tots_take_logs() -> *mut c_char {
+    let text = match TOTS_LOGS.lock() {
+        Ok(mut logs) => logs.drain(..).collect::<Vec<_>>().join("\n"),
+        Err(_) => String::new(),
+    };
+    CString::new(text)
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `logs` must be null or a pointer returned by `lalune_tots_take_logs`.
+#[no_mangle]
+pub unsafe extern "C" fn lalune_tots_logs_free(logs: *mut c_char) {
+    if !logs.is_null() {
+        unsafe { drop(CString::from_raw(logs)) };
     }
 }
 

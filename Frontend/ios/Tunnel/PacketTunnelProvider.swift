@@ -199,6 +199,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // the tunnel. Worker routes are refreshed below once known.
             guard let initial = TotsPacketBridge.inspect(link: link, settings: settings) else {
                 TunnelLog.write("[ToTS] link inspection failed")
+                TotsPacketBridge.dumpLogs()
                 completion(Failure.configuration)
                 return
             }
@@ -240,6 +241,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                          routing: initialRouting, additionalRoutes: [], mtu: initial.mtu)
         } catch {
             TunnelLog.write("[ToTS] start error: \(error.localizedDescription)")
+            TotsPacketBridge.dumpLogs()
             completion(error)
         }
     }

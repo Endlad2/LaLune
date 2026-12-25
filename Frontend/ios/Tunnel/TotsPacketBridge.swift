@@ -15,6 +15,7 @@ final class TotsPacketBridge {
     private var handle: OpaquePointer?
     private var source: DispatchSourceRead?
     private var timer: DispatchSourceTimer?
+    private var logTimer: DispatchSourceTimer?
     private var mtu: Int = 0
     private var lastRoutes: [String] = []
     private var hasNetwork = false
@@ -54,8 +55,13 @@ final class TotsPacketBridge {
         source.setCancelHandler { _ = close(app) }
         timer.schedule(deadline: .now(), repeating: .milliseconds(50))
         timer.setEventHandler { [weak self] in self?.poll() }
+        let logTimer = DispatchSource.makeTimerSource(queue: queue)
+        logTimer.schedule(deadline: .now(), repeating: .milliseconds(500))
+        logTimer.setEventHandler { [weak self] in self?.flushLogs() }
+        self.logTimer = logTimer
         source.resume()
         timer.resume()
+        logTimer.resume()
     }
 
     private func poll() {
@@ -142,9 +148,33 @@ final class TotsPacketBridge {
         source = nil
         timer?.cancel()
         timer = nil
+        logTimer?.cancel()
+        logTimer = nil
+        flushLogs()
         if let handle {
             self.handle = nil
             lalune_tots_stop(handle)
+        }
+    }
+
+    /// The ToTS Rust workers emit `tracing` events. Pull them into the shared
+    /// NetworkExtension log so the in-app Logs page can show why a provider
+    /// or the worker pool could not establish a route.
+    private func flushLogs() {
+        guard let raw = lalune_tots_take_logs() else { return }
+        defer { lalune_tots_logs_free(raw) }
+        let text = String(cString: raw)
+        for line in text.split(whereSeparator: \.isNewline) {
+            TunnelLog.write("[ToTS] \(TunnelLog.redact(String(line)))")
+        }
+    }
+
+    static func dumpLogs() {
+        guard let raw = lalune_tots_take_logs() else { return }
+        defer { lalune_tots_logs_free(raw) }
+        let text = String(cString: raw)
+        for line in text.split(whereSeparator: \.isNewline) {
+            TunnelLog.write("[ToTS] \(TunnelLog.redact(String(line)))")
         }
     }
 

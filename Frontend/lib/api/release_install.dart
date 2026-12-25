@@ -398,6 +398,8 @@ class ReleaseInstall {
       [
         '-NoProfile',
         '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
         '-File',
         script.path,
         '-Manifest',
@@ -410,7 +412,7 @@ class ReleaseInstall {
     final failure = File('${work.path}/update-error.log');
     final timeout = Stopwatch()..start();
     try {
-      while (timeout.elapsed < const Duration(seconds: 12)) {
+      while (timeout.elapsed < const Duration(seconds: 30)) {
         if (await failure.exists()) {
           throw StateError((await failure.readAsString()).trim());
         }
