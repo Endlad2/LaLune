@@ -128,7 +128,7 @@ workflow `ios` и `macos` на стеке `osx-xcode-27.0.x`. Скрипты
 (те же закреплённые версии ядер, Flutter и Xcode), а готовые IPA/DMG/ZIP
 выкладываются через `deploy-to-bitrise-io`. Любой push и любой тег запускают
 оба workflow через GitHub webhook Bitrise; стадии идут последовательно.
-GitHub Actions Apple-задачи при этом остаются резервным путём.
+GitHub Actions Apple-задачи при этом собирают полный набор файлов для tag-релизов.
 
 ### OpenWRT
 
