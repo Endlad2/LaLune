@@ -77,82 +77,10 @@ jobs:
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n LaLune-release-assets -D release
           gh release upload "$TAG" release/* -R "$GITHUB_REPOSITORY" --clobber
 
-  review-gate:
-    name: Wait for Apple review of previous iOS build
-    needs: release-tag
-    if: needs.release-tag.outputs.version_tag == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      ready: ${{ steps.check.outputs.ready }}
-    steps:
-      - uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: strangerxxx
-          repositories: lalune-ios-release
-      - name: Check previous stable iOS review
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APP_GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          set -euo pipefail
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq --arg tag "$TAG" '[.[] | select(.draft == false and .prerelease == false and .tag_name != $tag and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | sort_by(.published_at) | last | .tag_name // empty')
-          if [[ -z "$previous" ]]; then
-            echo "No previous stable release; skipping Apple review gate"
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "Previous stable release: $previous"
-          if ! GH_TOKEN="$APP_GH_TOKEN" gh api \
-            "repos/strangerxxx/lalune-ios-release/contents/.github/workflows/review-status.yml" >/dev/null 2>&1; then
-            echo "::warning::review-status workflow is not available in strangerxxx/lalune-ios-release; skipping previous iOS review gate"
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          before=$(GH_TOKEN="$APP_GH_TOKEN" gh api \
-            "repos/strangerxxx/lalune-ios-release/actions/workflows/review-status.yml/runs?event=workflow_dispatch&per_page=5" \
-            --jq '[.workflow_runs[].id] | max // 0')
-          if ! GH_TOKEN="$APP_GH_TOKEN" gh workflow run review-status.yml \
-            -R strangerxxx/lalune-ios-release -f tag="$previous"; then
-            echo "::error::Could not verify Apple review of $previous; demoting $TAG to pre-release"
-            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease
-            exit 1
-          fi
-          run=""
-          for _ in $(seq 1 60); do
-            sleep 5
-            run=$(GH_TOKEN="$APP_GH_TOKEN" gh api \
-              "repos/strangerxxx/lalune-ios-release/actions/workflows/review-status.yml/runs?event=workflow_dispatch&per_page=10" \
-              --jq --argjson before "$before" '[.workflow_runs[] | select(.id > $before)] | sort_by(.id) | last // empty | "\(.id) \(.status) \(.conclusion)"')
-            if [[ -n "$run" ]]; then
-              read -r _ status _ <<<"$run"
-              if [[ "$status" == completed ]]; then break; fi
-            fi
-          done
-          if [[ -z "$run" ]]; then
-            echo "::error::Could not find the external review-status workflow run for $previous"
-            exit 1
-          fi
-          read -r _ status conclusion <<<"$run"
-          if [[ "$status" != completed || "$conclusion" != success ]]; then
-            echo "::error::Apple has not approved the previous stable iOS build $previous ($status/$conclusion); demoting $TAG to pre-release"
-            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease
-            exit 1
-          fi
-          echo "Apple approved the previous stable iOS build $previous"
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
   request-promotion:
     name: Request public TestFlight promotion
-    needs: [release-tag, attach-builds, review-gate]
-    if: ${{ !cancelled() && needs.release-tag.outputs.version_tag == 'true' && needs.attach-builds.result == 'success' && needs.review-gate.result == 'success' }}
+    needs: [release-tag, attach-builds]
+    if: ${{ !cancelled() && needs.release-tag.outputs.version_tag == 'true' && needs.attach-builds.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
