@@ -5,7 +5,7 @@
 | Файл | Что делает |
 |---|---|
 | `build.yml` | Linux/Windows/macOS desktop, OpenWRT (7 ABI), Android APK, iOS IPA, Jorey, Token Fetcher, MAX helper, сборка релизных файлов |
-| `publish-release.yml` | По событию `release: published`: проверяет, что сборка для тега уже прошла, прикрепляет к релизу артефакты и запускает публикацию iOS-сборки в TestFlight |
+| `publish-release.yml` | По событию `release: published`: проверяет, что сборка для тега уже прошла, прикрепляет к релизу артефакты и запускает публикацию iOS-сборки в TestFlight. Промоушен запускается только после успешного прикрепления файлов |
 | `build-panel.yml` | Тесты и образ LaLune Panel |
 | `deploy-site.yml` | Сайт на GitHub Pages |
 
@@ -13,12 +13,14 @@
 
 - `push` в `main` и `release` — обычная сборка с версией `<последний стабильный тег>-<sha>`;
 - `push` в `main` создаёт **pre-release** (`<стабильная версия>-<sha>`), это канал предварительных версий;
-- `push` тега `vX.Y.Z` на коммит из `main` — сборка всех платформ с версией из тега; сборка iOS отправляется во внутренний TestFlight;
+- `push` тега `vX.Y.Z` на коммит из `main` — полная сборка всех платформ с версией из тега; tag-сборка собирает `LaLune-release-assets` (включая iOS, macOS, Jorey/Soar macOS) и отправляет iOS во внутренний TestFlight;
 - `pull_request` в `main` — проверка сборки (без публикации);
 - ручной запуск `workflow_dispatch`; `apple_only` собирает только Apple-приложения, остальные платформы пропускаются.
 
 Ручной `release: published` для тега `vX.Y.Z` запускает `publish-release.yml`:
-он прикрепляет к релизу файлы уже выполненной сборки и переводит iOS-сборку в публичный TestFlight.
+он прикрепляет к релизу файлы уже выполненной tag-сборки и только после успешного прикрепления
+переводит iOS-сборку в публичный TestFlight. При отсутствии `LaLune-release-assets`
+workflow завершается ошибкой и не отправляет билд на ревью.
 
 ### Каналы обновлений
 
@@ -120,7 +122,7 @@ CSQTT/CSQTT 2.1.9/CSQTTR/RoVS/ToTS скачивает из их релизов �
 
 ### Bitrise (iOS и macOS)
 
-Те же Apple-сборки можно запускать на раннерах Bitrise: `bitrise.yml` содержит
+Bitrise остаётся дополнительным каналом Apple-сборок; для tag-релизов GitHub-сборка сама собирает полный набор файлов. Те же Apple-сборки можно запускать на раннерах Bitrise: `bitrise.yml` содержит
 workflow `ios` и `macos` на стеке `osx-xcode-27.0.x`. Скрипты
 `scripts/bitrise-ios.sh` и `scripts/bitrise-macos.sh` повторяют шаги GitHub-сборки
 (те же закреплённые версии ядер, Flutter и Xcode), а готовые IPA/DMG/ZIP

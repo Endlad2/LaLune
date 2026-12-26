@@ -62,13 +62,12 @@ jobs:
           expired=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?name=LaLune-release-assets" \
             --jq 'if (.artifacts | length) == 0 then "missing" else (.artifacts[0].expired | tostring) end')
           if [ "$expired" != false ]; then
-            echo "::warning::The release files of $TAG (run $id) are not in the tag run ($expired); tag builds attach Apple assets separately"
-            exit 0
+            echo "::error::The release files of $TAG (run $id) are not available ($expired); build the tag again"
+            exit 1
           fi
           echo "run_id=$id" >> "$GITHUB_OUTPUT"
 
       - name: Attach the release files
-        if: steps.build.outputs.run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
@@ -111,6 +110,12 @@ jobs:
             exit 0
           fi
           echo "Previous stable release: $previous"
+          if ! GH_TOKEN="$APP_GH_TOKEN" gh api \
+            "repos/strangerxxx/lalune-ios-release/contents/.github/workflows/review-status.yml" >/dev/null 2>&1; then
+            echo "::warning::review-status workflow is not available in strangerxxx/lalune-ios-release; skipping previous iOS review gate"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           before=$(GH_TOKEN="$APP_GH_TOKEN" gh api \
             "repos/strangerxxx/lalune-ios-release/actions/workflows/review-status.yml/runs?event=workflow_dispatch&per_page=5" \
             --jq '[.workflow_runs[].id] | max // 0')
@@ -147,10 +152,7 @@ jobs:
   request-promotion:
     name: Request public TestFlight promotion
     needs: [release-tag, attach-builds, review-gate]
-    # Tag builds fetch the Apple apps from Bitrise, so their release assets
-    # are assembled outside this workflow. Still promote the verified build:
-    # the release page and TestFlight promotion are separate concerns.
-    if: ${{ always() && needs.release-tag.outputs.version_tag == 'true' && needs.review-gate.outputs.ready == 'true' }}
+    if: ${{ !cancelled() && needs.release-tag.outputs.version_tag == 'true' && needs.attach-builds.result == 'success' && needs.review-gate.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
