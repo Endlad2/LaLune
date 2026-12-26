@@ -1766,6 +1766,16 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
 
                 state2.vpn.set_phase("connected", "Подключено");
                 state2.events.emit(Event::status_detail(true, "connected", "Подключено"));
+                {
+                    let settings = state2.settings.read().clone();
+                    if let Some(previous) = state2.app_routing.lock().take() {
+                        previous.stop();
+                    }
+                    match crate::app_routing::start(&settings.app_routing_mode, &settings.app_routing_apps) {
+                        Ok(handle) => *state2.app_routing.lock() = Some(handle),
+                        Err(error) => state2.log(format!("[ROUTING] app routing database failed: {error:#}")),
+                    }
+                }
                 state2.log(if desktop_socks5_mode {
                     "[VPN] connected (SOCKS5 mode)"
                 } else {
@@ -1871,6 +1881,9 @@ fn core_stopped(state: &AppState) -> bool {
 }
 
 async fn finish_vpn(state: &Arc<AppState>) {
+    if let Some(handle) = state.app_routing.lock().take() {
+        handle.stop();
+    }
     state.vpn.stop_tun().await;
     #[cfg(target_os = "windows")]
     if !state.core.lock().as_ref().is_some_and(|core| core.graceful_stdin_close) {

@@ -13,6 +13,9 @@ import '../widgets/deploy_panel_dialog.dart';
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -33,6 +36,7 @@ import '../state/providers.dart';
 import '../state/router_notifier.dart';
 import '../state/settings_notifier.dart';
 import '../state/vk_notifier.dart';
+import '../utils/routing_rules.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/input_row.dart';
@@ -275,6 +279,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   final _ipRoutingIpsCtl = TextEditingController();
   final _iosRoutingDomainsCtl = TextEditingController();
+  final _desktopAppsCtl = TextEditingController();
+  bool _rulesBusy = false;
   String _ipRoutingMode = 'blacklist';
   String _androidAppRoutingMode = 'blacklist';
   Set<String> _androidVpnApps = <String>{};
@@ -357,6 +363,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _mrttTurnHostsCtl.dispose();
     _ipRoutingIpsCtl.dispose();
     _iosRoutingDomainsCtl.dispose();
+    _desktopAppsCtl.dispose();
     _dnsAddressCtl.dispose();
     for (final controller in _autoDnsAddress.values) {
       controller.dispose();
@@ -409,6 +416,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _ipRoutingMode = _isDesktop ? 'blacklist' : s.ipRoutingMode;
     _ipRoutingIpsCtl.text = s.ipRoutingIps;
     _iosRoutingDomainsCtl.text = s.iosRoutingDomains;
+    _desktopAppsCtl.text = s.androidVpnApps.join('\n');
     _androidAppRoutingMode = s.androidAppRoutingMode;
     _androidVpnApps = s.androidVpnApps.toSet();
 
@@ -536,7 +544,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
       iosRoutingDomains: _iosRoutingDomainsCtl.text.trim(),
       androidAppRoutingMode: _androidAppRoutingMode,
-      androidVpnApps: _androidVpnApps.toList()..sort(),
+      androidVpnApps: _isDesktop
+          ? _parseDesktopApps(_desktopAppsCtl.text)
+          : (_androidVpnApps.toList()..sort()),
       totsWorkers: (int.tryParse(_totsWorkersCtl.text.trim()) ?? 1)
           .clamp(1, 256)
           .toInt(),
@@ -566,7 +576,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ipRoutingMode: _ipRoutingMode,
             ipRoutingIps: _ipRoutingIpsCtl.text.trim(),
             androidAppRoutingMode: _androidAppRoutingMode,
-            androidVpnApps: _androidVpnApps.toList()..sort(),
+            androidVpnApps: _isDesktop
+                ? _parseDesktopApps(_desktopAppsCtl.text)
+                : (_androidVpnApps.toList()..sort()),
           )
         : _isRovs
         ? edited.storeRovsView(stored)
@@ -1200,6 +1212,222 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
+  List<String> _parseDesktopApps(String text) {
+    final result = <String>[];
+    final seen = <String>{};
+    for (final part in text.split(RegExp(r'[\n,;]+'))) {
+      final value = part.trim();
+      if (value.isEmpty) continue;
+      final key = value.toLowerCase();
+      if (seen.add(key)) result.add(value);
+    }
+    return result..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  }
+
+  List<String> _parseRuleLines(String text) {
+    final result = <String>[];
+    final seen = <String>{};
+    for (final part in text.split(RegExp(r'[\n,]+'))) {
+      final value = part.trim();
+      if (value.isEmpty) continue;
+      if (seen.add(value)) result.add(value);
+    }
+    return result;
+  }
+
+  Future<Map<String, String>> _androidLabels() async {
+    if (_installedApps.isEmpty) await _loadInstalledApps();
+    final labels = <String, String>{};
+    for (final item in _installedApps) {
+      final package = (item['packageName'] ?? '').toString().trim();
+      if (package.isEmpty) continue;
+      labels[package] = (item['label'] ?? package).toString();
+    }
+    return labels;
+  }
+
+  Future<List<String>> _appsForExport() async {
+    if (_isAndroid) {
+      final labels = await _androidLabels();
+      final names = _androidVpnApps.map((p) => labels[p] ?? p).toSet().toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      return names;
+    }
+    if (_isDesktop) return _parseDesktopApps(_desktopAppsCtl.text);
+    return const [];
+  }
+
+  Future<void> _importRoutingRules() async {
+    if (_rulesBusy) return;
+    setState(() => _rulesBusy = true);
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        withData: true,
+        type: FileType.any,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final pickedFile = picked.files.single;
+      if (pickedFile.size > 1024 * 1024) {
+        if (mounted) Toast.show(context, 'Файл слишком большой', isError: true);
+        return;
+      }
+      Uint8List? bytes = pickedFile.bytes;
+      final path = pickedFile.path;
+      if (bytes == null && path != null && path.isNotEmpty) {
+        bytes = await File(path).readAsBytes();
+      }
+      if (bytes == null) {
+        if (mounted) Toast.show(context, 'Не удалось прочитать файл', isError: true);
+        return;
+      }
+      final data = RoutingRulesCodec.decode(utf8.decode(bytes));
+
+      var skippedApps = 0;
+      var apps = data.apps;
+      if (apps != null) {
+        if (_isAndroid) {
+          final labels = await _androidLabels();
+          final byLabel = <String, String>{};
+          labels.forEach((package, label) {
+            byLabel.putIfAbsent(label.trim().toLowerCase(), () => package);
+          });
+          final resolved = <String>[];
+          for (final raw in apps!) {
+            final name = raw.trim();
+            if (name.isEmpty) continue;
+            if (labels.containsKey(name)) {
+              resolved.add(name);
+              continue;
+            }
+            final package = byLabel[name.toLowerCase()];
+            if (package != null) {
+              resolved.add(package);
+            } else {
+              skippedApps++;
+            }
+          }
+          apps = resolved.toSet().toList()
+            ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+        } else if (!_isDesktop) {
+          apps = null; // iOS and routers do not route per application.
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        if (data.ipMode != null) _ipRoutingMode = data.ipMode!;
+        if (data.ips != null) _ipRoutingIpsCtl.text = data.ips!.join('\n');
+        if (data.domains != null) {
+          _iosRoutingDomainsCtl.text = data.domains!.join('\n');
+        }
+        if (apps != null && (_isAndroid || _isDesktop)) {
+          if (data.appMode != null) _androidAppRoutingMode = data.appMode!;
+          _androidVpnApps = apps!.toSet();
+          if (_isDesktop) _desktopAppsCtl.text = apps!.join('\n');
+        }
+      });
+      await _save();
+      if (skippedApps > 0 && mounted) {
+        Toast.show(
+          context,
+          'Не найдено приложений: $skippedApps',
+          isError: true,
+          duration: const Duration(seconds: 4),
+        );
+      }
+    } on FormatException catch (error) {
+      if (mounted) Toast.show(context, error.message, isError: true);
+    } catch (_) {
+      if (mounted) {
+        Toast.show(context, 'Не удалось импортировать правила', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _rulesBusy = false);
+    }
+  }
+
+  Future<void> _exportRoutingRules() async {
+    if (_rulesBusy) return;
+    setState(() => _rulesBusy = true);
+    try {
+      final content = RoutingRulesCodec.encode(
+        ipMode: _ipRoutingMode,
+        ips: _parseRuleLines(_ipRoutingIpsCtl.text),
+        domains: _parseRuleLines(_iosRoutingDomainsCtl.text),
+        appMode: _androidAppRoutingMode,
+        appNames: await _appsForExport(),
+        includeApps: _isAndroid || _isDesktop,
+      );
+      final now = DateTime.now();
+      String two(int value) => value.toString().padLeft(2, '0');
+      final fileName =
+          'lalune-rules-${now.year}${two(now.month)}${two(now.day)}_'
+          '${two(now.hour)}${two(now.minute)}${two(now.second)}.lalune-rules';
+      final writeLocally = Platform.isLinux || Platform.isMacOS;
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Сохранить правила LaLune',
+        fileName: fileName,
+        bytes: writeLocally ? null : Uint8List.fromList(utf8.encode(content)),
+        lockParentWindow: true,
+      );
+      if (path == null) return;
+      if (writeLocally) await File(path).writeAsString(content, flush: true);
+      if (mounted) Toast.show(context, 'Правила сохранены');
+    } catch (_) {
+      if (mounted) {
+        Toast.show(context, 'Не удалось сохранить правила', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _rulesBusy = false);
+    }
+  }
+
+  Widget _buildRoutingRulesActions() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 16),
+        const Divider(height: 1),
+        const SizedBox(height: 12),
+        Text(
+          'Правила маршрутизации (.lalune-rules)',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: Colors.white.withOpacity(0.9),
+          ),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          'Импорт заменяет текущие IP-, доменные и прикладные правила. На iOS правила для приложений игнорируются.',
+          style: TextStyle(
+            fontSize: 11.5,
+            height: 1.45,
+            color: Colors.white.withOpacity(0.55),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _rulesBusy ? null : _importRoutingRules,
+              icon: const Icon(Icons.file_open, size: 17),
+              label: const Text('Импорт'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _rulesBusy ? null : _exportRoutingRules,
+              icon: const Icon(Icons.save_alt, size: 17),
+              label: const Text('Экспорт'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+
   Widget _buildRoutingBlock({required bool isOpenWrt}) {
     final isIos = !isOpenWrt && defaultTargetPlatform == TargetPlatform.iOS;
     return Column(
@@ -1291,6 +1519,58 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               onChanged: (_) => _markDirty(),
             ),
           ),
+        _buildRoutingRulesActions(),
+        if (_isDesktop) ...[
+          const SizedBox(height: 16),
+          const Divider(height: 1),
+          const SizedBox(height: 12),
+          Text(
+            'Приложения ПК',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: Colors.white.withOpacity(0.9),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            'Имена процессов или окон (или PID), по одному на строку. Применяется при следующем подключении VPN.',
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.45,
+              color: Colors.white.withOpacity(0.55),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _rowDropdown(
+            'Режим приложений',
+            _androidAppRoutingMode == 'whitelist'
+                ? 'Белый список'
+                : 'Чёрный список',
+            const ['Чёрный список', 'Белый список'],
+            (v) {
+              setState(
+                () => _androidAppRoutingMode = v == 'Белый список'
+                    ? 'whitelist'
+                    : 'blacklist',
+              );
+              _markDirty();
+            },
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _desktopAppsCtl,
+            minLines: 2,
+            maxLines: 5,
+            autocorrect: false,
+            style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
+            decoration: const InputDecoration(
+              labelText: 'Процессы / окна',
+              hintText: 'Steam\nsteamwebhelper.exe\n1234',
+            ),
+            onChanged: (_) => _markDirty(),
+          ),
+        ],
         if (_isAndroid) ...[
           const SizedBox(height: 16),
           const Divider(height: 1),

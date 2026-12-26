@@ -161,6 +161,7 @@ pub struct AppState {
     pub configs: ConfigStore,
 
     pub vpn: Arc<VpnRuntime>,
+    pub app_routing: Mutex<Option<crate::app_routing::Handle>>,
     pub core: Mutex<Option<CoreProcess>>,
 
     pub logs: Mutex<Vec<String>>,
@@ -471,6 +472,7 @@ impl AppState {
             selected_config: RwLock::new(selected_config),
             configs,
             vpn: Arc::new(VpnRuntime::new()),
+            app_routing: Mutex::new(None),
             core: Mutex::new(None),
             logs: Mutex::new(Vec::new()),
             active_vk_call_ids: Mutex::new(Vec::new()),

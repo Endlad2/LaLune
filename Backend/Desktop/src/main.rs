@@ -4,6 +4,7 @@
 // HTTP API на 127.0.0.1:1062.
 
 mod api;
+mod app_routing;
 mod config;
 mod core_manager;
 mod dns_profile;

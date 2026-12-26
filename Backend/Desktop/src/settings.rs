@@ -118,6 +118,13 @@ pub struct Settings {
     /// whitelist is preserved for API compatibility; desktop currently only applies blacklist.
     pub ip_routing_mode: String,
     pub ip_routing_ips: String,
+    /// Per-application routing uses the shared settings names so an imported
+    /// `.lalune-rules` file works on Android and desktop alike. Entries are
+    /// process/window names (or numeric PIDs) on desktop.
+    #[serde(rename = "androidAppRoutingMode")]
+    pub app_routing_mode: String,
+    #[serde(rename = "androidVpnApps")]
+    pub app_routing_apps: Vec<String>,
     #[serde(rename = "dns_profiles")]
     pub dns_profiles: std::collections::BTreeMap<String, crate::dns_profile::DnsProfile>,
 }
@@ -199,6 +206,8 @@ impl Default for Settings {
             desktop_socks5_mode: false,
             ip_routing_mode: "blacklist".into(),
             ip_routing_ips: String::new(),
+            app_routing_mode: "blacklist".into(),
+            app_routing_apps: Vec::new(),
             dns_profiles: Default::default(),
         }
     }
@@ -294,6 +303,14 @@ impl Settings {
         if self.ip_routing_mode != "whitelist" {
             self.ip_routing_mode = "blacklist".into();
         }
+        if self.app_routing_mode != "whitelist" {
+            self.app_routing_mode = "blacklist".into();
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.app_routing_apps = self.app_routing_apps.drain(..)
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
+            .collect();
     }
 
     pub fn merge_from_json(&mut self, value: serde_json::Value) -> anyhow::Result<()> {
