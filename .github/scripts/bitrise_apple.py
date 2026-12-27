@@ -52,7 +52,7 @@ def api(path, method="GET", body=None):
 
 
 def target_builds():
-    query = {"limit": 100}
+    query = {"limit": 50}
     if TARGET_KIND == "tag":
         query["tag"] = TARGET_NAME
     data = api(f"/apps/{APP}/builds?{urllib.parse.urlencode(query)}").get("data", [])
