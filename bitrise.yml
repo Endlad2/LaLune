@@ -5,23 +5,9 @@ meta:
   bitrise.io:
     stack: osx-xcode-27.0.x
 
-# Apple builds run on Bitrise macOS runners instead of the frequently queued
-# GitHub-hosted macOS pool. The scripts keep the same pinned cores and commit
-# revisions as .github/workflows/build.yml.
+# macOS builds (Jorey and desktop) run on Bitrise. The iOS IPA is built in
+# the GitHub Actions run that triggered the build and is never downloaded from Bitrise.
 workflows:
-  ios:
-    description: Build the unsigned iOS IPA.
-    steps:
-      - git-clone@8: {}
-      - script@1:
-          title: Build unsigned iOS IPA
-          inputs:
-            - content: |
-                #!/usr/bin/env bash
-                set -euo pipefail
-                bash scripts/bitrise-ios.sh
-      - deploy-to-bitrise-io@3: {}
-
   macos:
     description: Build the universal macOS app and DMG.
     steps:
@@ -34,17 +20,3 @@ workflows:
                 set -euo pipefail
                 bash scripts/bitrise-macos.sh
       - deploy-to-bitrise-io@3: {}
-
-pipelines:
-  apple:
-    stages:
-      - ios: {}
-      - macos: {}
-
-stages:
-  ios:
-    workflows:
-      - ios: {}
-  macos:
-    workflows:
-      - macos: {}

@@ -1364,24 +1364,447 @@ jobs:
     needs: prepare-version
     permissions:
       contents: read
-    runs-on: ubuntu-latest
+    runs-on: xcode-27
     timeout-minutes: 90
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Build iOS IPA on Bitrise and download it
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare-version.outputs.build_ref }}
+
+      - name: Stamp the version into the project files
         env:
-          BITRISE_TOKEN: ${{ secrets.BITRISE_TOKEN }}
-          BITRISE_APP_SLUG: 150dbc86-0f4a-4b00-b549-befd9b3d25c8
-          TARGET_KIND: ${{ github.ref_type }}
-          TARGET_NAME: ${{ github.head_ref || github.ref_name }}
-          TARGET_BRANCH: ${{ github.head_ref || github.ref_name }}
-          TARGET_COMMIT: ${{ needs.prepare-version.outputs.build_ref }}
-        run: python3 .github/scripts/bitrise_apple.py ios
+          FILE_VERSION: ${{ needs.prepare-version.outputs.file_version }}
+        run: python3 .github/scripts/stamp_version.py "$FILE_VERSION"
+
+      - name: Test iOS routing and framework assembly
+        run: |
+          bash Backend/iOS/Tests/run-tests.sh
+          bash Backend/iOS/Tests/run-transport-tests.sh
+          python3 -m unittest discover -s scripts -p 'test_*ios*.py'
+
+      - name: Identify iOS SDK and CocoaPods
+        id: ios_tools
+        run: |
+          set -euo pipefail
+          { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; pod --version; } > "$RUNNER_TEMP/ios-tools.txt"
+          echo "id=$(shasum -a 256 "$RUNNER_TEMP/ios-tools.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-apple-ios
+
+      - name: Checkout CSQTT 2.1.9 for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/csqtt-core
+          ref: eda00fce6343430b40413da01791946dccb9c6ff
+          path: ios-core-source/csqtt219
+          persist-credentials: false
+
+      - name: Download pinned iOS static libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ios-prebuilt
+          python3 scripts/fetch-core-asset.py csqtt-core libcsqtt_ios_core.a ios-prebuilt/libcsqtt_ios_core.a
+          python3 scripts/fetch-core-asset.py csqttr-core libcsqttr_ios_core.a ios-prebuilt/libcsqttr_ios_core.a
+          python3 scripts/fetch-core-asset.py RoVS librovs_ios_core.a ios-prebuilt/librovs_ios_core.a
+      - name: Checkout ToTS for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: a65f0bc3b436f64513b8768d4cf67f1a3d4604b1
+          path: ios-core-source/tots
+          persist-credentials: false
+
+      - name: Checkout Jorey for iOS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/Jorey
+          ref: 669a2a06e6ab46ba4edd5e01ca63ca5fb659be75
+          path: ios-core-source/jorey
+          persist-credentials: false
+
+      - name: Build all native iOS cores and the ToTS XCFramework
+        run: |
+          bash scripts/build-ios-cores.sh ios-core-source ios-prebuilt
+          bash scripts/build-soar-ios.sh
+          bash scripts/build-tots-ios.sh ios-core-source/tots
+
+      - name: Test ToTS runtime options and Soar packet adapter
+        run: |
+          LALUNE_TOTS_HOST_TESTS=1 bash scripts/build-tots-ios.sh ios-core-source/tots
+          cargo test --locked --manifest-path Core/Soar/Cargo.toml --lib
+
+      - uses: actions/cache@v4
+        id: ipa
+        with:
+          path: Frontend/ios/build/LaLune.ipa
+          key: ios-ipa-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.prepare-version.outputs.version }}-${{ github.run_number }}-${{ hashFiles('scripts/build-ios-cores.sh', 'Core/ToTS-iOS/**', 'scripts/build-tots-ios.sh', 'Core/Soar/Cargo.*', 'Core/Soar/src/**', 'scripts/build-soar-ios.sh', 'scripts/prepare-ios-frameworks.py', 'scripts/verify-ios-tunnel-bundle.py', 'Backend/iOS/**', 'Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/ios/**', 'Frontend/auth/**', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build.yml') }}
+
+      - uses: actions/cache@v4
+        id: frameworks
+        with:
+          path: |
+            Frontend/ios/Flutter/Release
+            Frontend/ios/Runner/GeneratedPluginRegistrant.*
+          key: ios-frameworks-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ steps.ios_tools.outputs.id }}-${{ needs.prepare-version.outputs.version }}-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/auth/**', 'Frontend/ios/Podfile*', 'Frontend/ios/Flutter/*.plist', 'Frontend/pubspec.*', 'Assets/**', '.github/workflows/build.yml') }}
+
+      - name: Set up Flutter
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install XcodeGen
+        if: steps.ipa.outputs.cache-hit != 'true'
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Copy iOS backend sources
+        if: steps.ipa.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          mkdir -p Frontend/ios/Runner
+
+          # Единственный список исходников живёт в Frontend/ios/sync-backend.sh:
+          # AppDelegate.swift и SceneDelegate.swift в Runner — авторитетные,
+          # остальное копируется из Backend/iOS.
+          sh Frontend/ios/sync-backend.sh
+
+          for required in TunnelSession.swift LaLuneCoreBridge.h; do
+            test -f "Frontend/ios/Runner/$required"
+          done
+          test -f Frontend/ios/Tunnel/PacketTunnelProvider.swift
+
+      - name: Copy assets
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
+        run: |
+          rm -rf Frontend/assets
+          cp -r Assets Frontend/assets
+
+      - name: Flutter pub get
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
+        working-directory: Frontend
+        run: flutter pub get
+
+      - name: Prepare CocoaPods for the frameworks build
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
+        working-directory: Frontend/ios
+        run: |
+          set -euo pipefail
+          # `flutter build ios-framework` always shells out to `pod install`
+          # (forceCocoaPodsOnly) to build the plugin frameworks. Without a
+          # Podfile it fails, and without an explicit platform it fails with
+          # "required a higher minimum deployment target".
+          test -f Podfile || { echo "::error::ios/Podfile is missing"; exit 1; }
+          grep -q "platform :ios" Podfile || { echo "::error::ios/Podfile has no platform line"; exit 1; }
+          cat Podfile | head -20
+
+      - name: Check flutter build subcommands
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
+        working-directory: Frontend
+        continue-on-error: true
+        run: |
+          flutter build --help || true
+          flutter build ios-framework --help || true
+
+      - name: Build Flutter iOS frameworks
+        if: steps.ipa.outputs.cache-hit != 'true' && steps.frameworks.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: Frontend
+        env:
+          LALUNE_RELEASE_TAG: ${{ needs.prepare-version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          # GitHub caps a job at ten annotations, so a failure is reported as a
+          # single ::error:: carrying the whole tail of the log (newlines are
+          # percent-escaped). This matters here because downloading job logs
+          # requires admin rights on this repository.
+          emit_failure() {
+            local title="$1" log="$2"
+            python3 - "$title" "$log" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          title, path = sys.argv[1], sys.argv[2]
+          try:
+              text = pathlib.Path(path).read_text(errors="replace")
+          except FileNotFoundError:
+              text = "<no log file>"
+          lines = text.replace("\r", "").splitlines()
+
+          # A failed xcodebuild log is tens of thousands of lines of build
+          # commands; only the diagnostics matter. Keep every line that looks
+          # like a compiler/linker error, plus the tail for context.
+          pattern = re.compile(
+              r"(?i)(\berror\b|\bfatal\b|undefined symbol|"
+              r"ld: |clang: |swiftc: |could not|not found|"
+              r"\*\* BUILD FAILED|The following build commands failed)"
+          )
+          hits = [line for line in lines if pattern.search(line)][:120]
+          tail = lines[-40:]
+          parts = []
+          if hits:
+              parts.append("\n".join(hits))
+          parts.append("--- tail ---\n" + "\n".join(tail))
+          report = "\n".join(parts) or "<empty output>"
+          escaped = report.replace("%", "%25").replace("\n", "%0A")
+          print(f"::error title={title}::{escaped[:60000]}")
+          PY
+          }
+
+          echo "--- environment ---"
+          flutter --version || true
+          pod --version || true
+          ls -la . | head -30
+          echo "--- flutter config ---"
+          flutter config --list || true
+
+          run_attempt() {
+            local name="$1"
+            shift
+            local log="$name.log"
+            if "$@" > "$log" 2>&1; then
+              echo "$name OK"
+              return 0
+            fi
+            emit_failure "$name failed" "$log"
+            return 1
+          }
+
+          # --debug/--profile default to true, so they must be switched off
+          # explicitly; project.yml only links Flutter/Release.
+          FRAMEWORK_FLAGS=(--output=ios/Flutter --no-debug --no-profile --release "--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
+
+          if run_attempt flutter-frameworks-nocodesign \
+               flutter build ios-framework "${FRAMEWORK_FLAGS[@]}" --no-codesign; then
+            :
+          elif run_attempt flutter-frameworks-codesign \
+                 flutter build ios-framework "${FRAMEWORK_FLAGS[@]}"; then
+            :
+          else
+            exit 1
+          fi
+
+          ls -la ios/Flutter/Release/ || true
+
+      - name: Generate Xcode project
+        if: steps.ipa.outputs.cache-hit != 'true'
+        working-directory: Frontend/ios
+        run: |
+          set -e
+          python3 ../../scripts/prepare-ios-frameworks.py .
+          xcodegen generate --spec project.generated.yml
+          PBX=Runner.xcodeproj/project.pbxproj
+          if grep -q 'objectVersion = 77;' "$PBX"; then
+            sed -i '' 's/objectVersion = 77;/objectVersion = 56;/g' "$PBX"
+          fi
+          grep -q 'TunnelSession.swift' "$PBX" || { echo "::error::TunnelSession.swift NOT in project"; exit 1; }
+          grep -q 'PacketTunnelProvider.swift' "$PBX" || { echo "::error::PacketTunnelProvider.swift NOT in project"; exit 1; }
+          grep -q 'LaLuneTunnel.appex' "$PBX" || { echo "::error::TUN extension dependency missing"; exit 1; }
+
+      - name: Show destinations (diagnostics)
+        if: steps.ipa.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: Frontend/ios
+        continue-on-error: true
+        run: |
+          set -x
+          xcodebuild -version
+          xcodebuild -project Runner.xcodeproj -list
+          xcodebuild -project Runner.xcodeproj -scheme Runner -showdestinations || true
+          xcodebuild -project Runner.xcodeproj -scheme Runner -showBuildSettings \
+            -sdk iphoneos 2>/dev/null \
+            | grep -E 'SUPPORTED_PLATFORMS|SDKROOT|PLATFORM_NAME|SUPPORTS_MAC_DESIGNED' || true
+
+      - name: Build app (unsigned, iphoneos SDK)
+        if: steps.ipa.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: Frontend/ios
+        run: |
+          set -euo pipefail
+
+          # An iOS app on an Apple-silicon runner is also a valid
+          # "Designed for iPad" macOS destination. Whenever xcodebuild resolves
+          # the host Mac it fails with
+          #   The configuration 'macos-14-arm64-us-default' is not supported
+          # so every attempt below pins the iOS platform and disables the Mac
+          # candidates.
+          COMMON=(
+            -project Runner.xcodeproj
+            -scheme Runner
+            -configuration Release
+            -derivedDataPath build/DerivedData
+            SUPPORTED_PLATFORMS=iphoneos
+            SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD=NO
+            SUPPORTS_MACCATALYST=NO
+            ARCHS=arm64
+            ONLY_ACTIVE_ARCH=NO
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGN_IDENTITY=""
+            DEVELOPMENT_TEAM=""
+          )
+
+          emit_failure() {
+            local title="$1" log="$2"
+            python3 - "$title" "$log" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          title, path = sys.argv[1], sys.argv[2]
+          try:
+              text = pathlib.Path(path).read_text(errors="replace")
+          except FileNotFoundError:
+              text = "<no log file>"
+          lines = text.replace("\r", "").splitlines()
+
+          # A failed xcodebuild log is tens of thousands of lines of build
+          # commands; only the diagnostics matter. Keep every line that looks
+          # like a compiler/linker error, plus the tail for context.
+          pattern = re.compile(
+              r"(?i)(\berror\b|\bfatal\b|undefined symbol|"
+              r"ld: |clang: |swiftc: |could not|not found|"
+              r"\*\* BUILD FAILED|The following build commands failed)"
+          )
+          hits = [line for line in lines if pattern.search(line)][:120]
+          tail = lines[-40:]
+          parts = []
+          if hits:
+              parts.append("\n".join(hits))
+          parts.append("--- tail ---\n" + "\n".join(tail))
+          report = "\n".join(parts) or "<empty output>"
+          escaped = report.replace("%", "%25").replace("\n", "%0A")
+          print(f"::error title={title}::{escaped[:60000]}")
+          PY
+          }
+
+          attempt() {
+            local label="$1"
+            shift
+            echo "::group::xcodebuild $label"
+            if xcodebuild "$@" > "xcodebuild-$label.log" 2>&1; then
+              echo "::endgroup::"
+              echo "LALUNE_IOS_ARTIFACT=$label" >> "$GITHUB_ENV"
+              return 0
+            fi
+            echo "::endgroup::"
+            emit_failure "xcodebuild $label failed" "xcodebuild-$label.log"
+            return 1
+          }
+
+          # Try the cheapest device build first, then the same build without a
+          # destination, then archive. Only the last failure is fatal.
+          attempt build-destination \
+            build "${COMMON[@]}" -sdk iphoneos -destination 'generic/platform=iOS' \
+            || attempt build-sdk \
+              build "${COMMON[@]}" -sdk iphoneos \
+            || attempt archive \
+              archive "${COMMON[@]}" -sdk iphoneos \
+                -destination 'generic/platform=iOS' \
+                -archivePath build/LaLune.xcarchive \
+            || { echo "::error::every xcodebuild attempt failed"; exit 1; }
+
+      - name: Verify the built bundle
+        shell: bash
+        if: steps.ipa.outputs.cache-hit != 'true'
+        working-directory: Frontend/ios
+        run: |
+          set -euo pipefail
+          APP=""
+          for candidate in \
+            build/DerivedData/Build/Products/Release-iphoneos/LaLune.app \
+            build/DerivedData/Build/Products/Release-iphoneos/Runner.app \
+            build/LaLune.xcarchive/Products/Applications/LaLune.app \
+            build/LaLune.xcarchive/Products/Applications/Runner.app; do
+            if [ -d "$candidate" ]; then APP="$candidate"; break; fi
+          done
+          if [ -z "$APP" ]; then
+            echo "::error::built .app not found; listing products:"
+            find build -maxdepth 6 -name '*.app' -print 2>/dev/null || true
+            exit 1
+          fi
+          echo "LALUNE_IOS_APP=$APP" >> "$GITHUB_ENV"
+          echo "Using $APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          EXEC="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          test -x "$EXEC"
+          lipo "$EXEC" -verify_arch arm64
+          test -f "$APP/flutter_assets/AssetManifest.bin"
+          test -f "$APP/Frameworks/App.framework/App"
+          test -f "$APP/Frameworks/Flutter.framework/Flutter"
+          verify_links() {
+            local dependencies dependency
+            dependencies="$(otool -L "$1")"
+            while IFS= read -r dependency; do
+              case "$dependency" in
+                @rpath/*.framework/*)
+                  test -f "$APP/Frameworks/${dependency#@rpath/}" || {
+                    echo "::error::Missing runtime dependency $dependency for $1"
+                    return 1
+                  } ;;
+              esac
+            done < <(awk 'NR > 1 {print $1}' <<<"$dependencies")
+          }
+          EXT="$APP/PlugIns/LaLuneTunnel.appex"
+          python3 ../../scripts/verify-ios-tunnel-bundle.py "$APP" "$EXT"
+          EXT_EXEC="$EXT/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$EXT/Info.plist")"
+          lipo "$EXT_EXEC" -verify_arch arm64
+          verify_links "$EXT_EXEC"
+          verify_links "$EXEC"
+          for framework in "$APP"/Frameworks/*.framework; do
+            binary="$framework/$(basename "$framework" .framework)"
+            lipo "$binary" -verify_arch arm64
+            verify_links "$binary"
+          done
+          if [ -d "$APP/Contents" ]; then
+            echo "::error::$APP is a macOS bundle, not an iOS one"
+            exit 1
+          fi
+
+      - name: Reject bundled files that App Store validation treats as unsigned scripts
+        if: steps.ipa.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: Frontend/ios
+        run: |
+          set -euo pipefail
+          if scripts=$(find "$LALUNE_IOS_APP" -type f -print0 | xargs -0 file | grep -i executable | grep -v Mach-O); then
+            echo "::error::App Store validation rejects these files as unsigned code (error 90035):"
+            echo "$scripts"
+            exit 1
+          fi
+
+      - name: Package unsigned IPA
+        if: steps.ipa.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: Frontend/ios
+        run: |
+          set -euo pipefail
+          APP="${LALUNE_IOS_APP:?LALUNE_IOS_APP is not set; did the build step run?}"
+          [ -d "$APP" ] || { echo "::error::$APP missing"; exit 1; }
+          rm -rf build/Payload build/LaLune.ipa
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/LaLune.app
+          ( cd build && zip -qry LaLune.ipa Payload )
+          ls -la build/LaLune.ipa
+
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: LaLune-iOS-unsigned
-          path: ios-artifact/LaLune.ipa
+          path: Frontend/ios/build/LaLune.ipa
           if-no-files-found: error
           retention-days: 30
 
