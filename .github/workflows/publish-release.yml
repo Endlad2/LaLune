@@ -26,6 +26,16 @@ jobs:
             echo "Release $TAG is not for a v<major>.<minor>.<patch> tag; nothing to publish"
           fi
 
+      - name: Require release notes
+        if: steps.check.outputs.version_tag == 'true'
+        env:
+          BODY: ${{ github.event.release.body }}
+        run: |
+          if [[ -z "${BODY//[[:space:]]/}" ]]; then
+            echo "::error::Release notes are required: TestFlight uses them as What to Test"
+            exit 1
+          fi
+
   attach-builds:
     name: Attach the tag build to the release
     needs: release-tag
