@@ -75,20 +75,27 @@ def build_status(slug):
 
 
 def start_build():
-    params = {"workflow": WORKFLOW}
+    params = {"workflow_id": WORKFLOW}
     if TARGET_KIND == "tag":
         params["tag"] = TARGET_NAME
     else:
         params["branch"] = TARGET_BRANCH
         params["commit_hash"] = COMMIT
-    data = api(
+    response = api(
         f"/apps/{APP}/builds",
         method="POST",
-        body={"build_params": params, "triggered_workflow": WORKFLOW},
-    ).get("data", {})
-    slug = data.get("slug") or data.get("build_slug")
+        body={
+            "build_params": params,
+            "hook_info": {"type": "bitrise"},
+        },
+    )
+    data = response.get("data") or response
+    results = data.get("results") or []
+    slug = data.get("build_slug") or (
+        results[0].get("build_slug") if results else None
+    )
     if not slug:
-        raise SystemExit(f"Bitrise started {WORKFLOW} but returned no build slug: {data}")
+        raise SystemExit(f"Bitrise started {WORKFLOW} but returned no build slug: {response}")
     print(f"Started Bitrise {WORKFLOW} build {slug} for {TARGET_NAME} ({COMMIT})", flush=True)
     return slug
 
