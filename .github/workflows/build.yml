@@ -12,10 +12,6 @@ on:
         description: Build only the Apple apps (iOS and macOS)
         type: boolean
         default: false
-      request_signed_release:
-        description: Dispatch the signed release to strangerxxx/lalune-ios-release
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -1837,7 +1833,7 @@ jobs:
 
   request-release:
     name: Request signed release
-    if: ${{ github.ref_type == 'tag' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.request_signed_release)) }}
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build-ios
     permissions:
       contents: read
