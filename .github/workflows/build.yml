@@ -2082,20 +2082,30 @@ jobs:
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "Publishing version: $VERSION (prerelease=$PRERELEASE)"
 
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          target_commitish: ${{ needs.prepare-version.outputs.build_ref }}
-          name: LaLune ${{ steps.version.outputs.tag }}
-          make_latest: false
-          # Publish every assembled asset, not a second hand-maintained list.
-          files: release/assets/*
-          fail_on_unmatched_files: true
-          draft: false
-          prerelease: ${{ steps.version.outputs.prerelease }}
-          generate_release_notes: true
+      - name: Publish pre-release
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          BUILD_REF: ${{ needs.prepare-version.outputs.build_ref }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              --target "$BUILD_REF" --title "LaLune $TAG" \
+              --prerelease --latest=false --generate-notes
+          fi
+          # Uploading dozens of large assets can hit a transient GitHub 502;
+          # retry the idempotent upload instead of failing the whole build.
+          for attempt in 1 2 3 4; do
+            if gh release upload "$TAG" release/assets/* -R "$GITHUB_REPOSITORY" --clobber; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 4 ]; then sleep 10; fi
+          done
+          echo "::error::Could not upload the assembled assets to $TAG"
+          exit 1
 
 
       - name: Verify all assembled assets were published
