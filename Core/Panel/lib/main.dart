@@ -43,12 +43,12 @@ const fields = <String, Map<String, String>>{
   },
 };
 
-const installableCores = ['RoVS', 'ToTS', 'MRTT'];
+const installableCores = ['RoVS', 'ToTS', 'MRTT', 'Jorey', 'CSQTTR'];
 
 const externalCores = {
-  'CSQTT 2.1.9 / 2.5': 'https://github.com/mikhail384/csqtt-prerelise',
-  'WDTToR / WDTT': 'https://github.com/Endlad2/qWDTT',
-  'MDTT': 'https://github.com/Endlad2/MRTT',
+  'CSQTT 2.1.9 / 2.5': 'https://github.com/Endlad2/swg-panel/releases/download/csqtt-2.1.9-4/server-linux-amd64',
+  'WDTToR / WDTT': 'https://github.com/Endlad2/swg-panel/releases/download/wdtt-amurcanov-1.2.4-3/server-linux-amd64',
+  'MDTT / MRTT': 'https://github.com/Endlad2/MRTT/releases/download/v1.5.5/server-linux-amd64',
 };
 
 enum PanelSeason {
@@ -1068,8 +1068,8 @@ class _PanelState extends State<Panel> {
                         Card(
                           child: ListTile(
                             title: Text(core.key),
-                            subtitle: const Text('Штатное развёртывание'),
-                            trailing: const Icon(Icons.open_in_new),
+                            subtitle: const Text('Скачать сервер (Linux x64)'),
+                            trailing: const Icon(Icons.download_outlined),
                             onTap:
                                 () => web.window.open(
                                   core.value,

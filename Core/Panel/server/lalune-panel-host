@@ -49,7 +49,7 @@ def swap(size):
 
 
 def install(protocol, host):
-    if protocol not in ("rovs", "tots", "mrtt"):
+    if protocol not in ("rovs", "tots", "mrtt", "jorey", "csqttr"):
         raise ValueError("Автоустановка этого ядра недоступна")
     host = str(ipaddress.IPv4Address(host))
     variables = {
@@ -122,6 +122,30 @@ def install(protocol, host):
         if bind in ("127.0.0.1", "localhost", "0.0.0.0", "[::]", "[::1]") and port.isdigit() and config.get("TOTS_ADMIN_TOKEN"):
             loopback = "[::1]" if bind in ("[::]", "[::1]") else "127.0.0.1"
             info["management"] = {"url": f"http://{loopback}:{port}", "token": config["TOTS_ADMIN_TOKEN"]}
+    elif protocol == "csqttr":
+        env = {}
+        for line in Path("/etc/csqtt25/csqtt.env").read_text().splitlines():
+            key, sep, value = line.strip().partition("=")
+            if sep:
+                env[key] = value.strip().strip("\"'")
+        cert = Path("/etc/csqtt25/web_cert.pem")
+        info["management"] = {
+            "url": "https://127.0.0.1:46102",
+            "host": host,
+            "port": "46100",
+            "token": env.get("CSQTT_WEB_PASS", ""),
+        }
+        if cert.is_file():
+            info["management"]["caPem"] = cert.read_text()
+    elif protocol == "jorey":
+        info["management"] = {
+            "url": "http://127.0.0.1:4140",
+            "token": Path("/etc/lalune-jorey/admin-token").read_text().strip(),
+            "wss": f"{host}:4141",
+            "https": f"{host}:4142",
+            "tlsName": host,
+            "caPem": Path("/etc/lalune-jorey/cert.pem").read_text(),
+        }
     elif protocol == "mrtt":
         state = Path("/var/lib/lalune-mrtt")
         _, admin = (state / "ports").read_text().split()

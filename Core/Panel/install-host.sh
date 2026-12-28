@@ -18,7 +18,7 @@ install -d -m 700 /var/lib/lalune-panel/system /etc/lalune-panel
 id lalune-panel >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin lalune-panel
 install -d -m 700 -o lalune-panel -g "$(id -gn lalune-panel)" /var/lib/lalune-panel/data
 install -m 755 "$dir/server/lalune-panel-host" /usr/local/libexec/lalune-panel-host
-for name in rovs tots mrtt; do
+for name in rovs tots mrtt jorey csqttr; do
   install -m 644 "$cores/$name-server.sh" "/usr/local/libexec/lalune-panel/$name-server.sh"
 done
 # Keep the port of deployments migrated before PANEL_PORT was supported.

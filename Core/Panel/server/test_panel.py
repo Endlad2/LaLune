@@ -44,12 +44,12 @@ class PanelTests(unittest.TestCase):
         host = self.handler.server.host
         items = [{"protocol": name, "state": "queued"} for name in panel.INSTALLABLE_CORES]
         host.core_job = {"state": "running", "items": items}
-        with patch.object(host, "action", side_effect=[{"ok": True}, ValueError("занят порт"), {"ok": True}]) as action:
+        with patch.object(host, "action", side_effect=[{"ok": True}, ValueError("занят порт"), {"ok": True}, {"ok": True}, {"ok": True}]) as action:
             host._install_cores(items, "192.0.2.1")
-        self.assertEqual([call.args[1] for call in action.call_args_list], ["rovs", "tots", "mrtt"])
+        self.assertEqual([call.args[1] for call in action.call_args_list], ["rovs", "tots", "mrtt", "jorey", "csqttr"])
         result = host.core_status()
         self.assertEqual(result["state"], "done")
-        self.assertEqual([item["state"] for item in result["items"]], ["done", "error", "done"])
+        self.assertEqual([item["state"] for item in result["items"]], ["done", "error", "done", "done", "done"])
 
     def test_rovs_settings_are_verified_before_saving_and_keep_hashes(self):
         self.api("/api/settings/RoVS", "PUT", {

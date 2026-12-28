@@ -27,7 +27,7 @@ from http import HTTPStatus as HTTP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from host_info import HostInfo
 
-INSTALLABLE_CORES = ("RoVS", "ToTS", "MRTT")
+INSTALLABLE_CORES = ("RoVS", "ToTS", "MRTT", "Jorey", "CSQTTR")
 PROTOCOLS = ("RoVS", "CSQTTR", "ToTS", "Jorey")
 FIELDS = {
     "RoVS": ("url", "token", "host", "port", "hashes", "caPem"),
@@ -373,10 +373,10 @@ def configure_installed_core(database, protocol, detected):
             saved.setdefault("providerData", {"vk-workspace": {}})
         if protocol in FIELDS:
             saved = normalized_settings(protocol, saved, saved)
-        if protocol == "RoVS":
+        if protocol in ("RoVS", "CSQTTR"):
             clients = upstream(saved, "/api/clients", method="GET", expect_list=True, timeout=8)
             if not isinstance(clients, list):
-                raise ValueError("RoVS не вернул список клиентов")
+                raise ValueError(f"{protocol} не вернул список клиентов")
         elif protocol == "MRTT":
             result = upstream(saved, "/admin/passwords", method="GET", timeout=8)
             if not isinstance(result.get("passwords"), list):
