@@ -1364,7 +1364,7 @@ jobs:
     needs: prepare-version
     permissions:
       contents: read
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
 
     steps:
