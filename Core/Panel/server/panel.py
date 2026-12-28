@@ -225,14 +225,43 @@ def upstream(settings, path, body=None, method="POST", *, expect_list=False, tim
         raise PanelError(HTTP.BAD_GATEWAY, message) from error
 
 
+def tots_provider(settings):
+    """Return a provider/data pair that the current ToTS API accepts.
+
+    ToTS 0.2.0 requires provider_data to contain the primary provider key.
+    Older panel settings may predate that rule, and the historical default
+    "telemost" has no usable room until the operator enters a join link. In
+    both cases fall back to a provider that can be issued without extra data.
+    """
+    provider = settings["provider"]
+    data = settings.get("providerData")
+    data = dict(data) if isinstance(data, dict) else {}
+    data.setdefault(provider, {})
+    if provider == "telemost":
+        telemost = data.get("telemost")
+        if not (isinstance(telemost, dict) and isinstance(telemost.get("join_link"), str) and telemost["join_link"].strip()):
+            fallback = next(
+                (name for name in ("vk-workspace", "max", "wb-chat", "jazz", "vk", "ya-docs", "mail-docs", "cups")
+                 if name in data and isinstance(data[name], dict)),
+                "vk-workspace",
+            )
+            if fallback != provider:
+                # An unusable Telemost entry would still make ToTS reject the
+                # request even when another provider is primary.
+                data.pop(provider, None)
+            provider = fallback
+            data.setdefault(provider, {})
+    return provider, data
+
+
 def provision(protocol, settings, name, expires):
     if protocol == "ToTS":
         identity = str(uuid.uuid4())
         days = validity_days(expires)
-        provider_data = settings["providerData"]
+        provider, provider_data = tots_provider(settings)
         request = {
             "device_id": identity, "password": secrets.token_hex(24),
-            "provider": settings["provider"], "provider_data": provider_data,
+            "provider": provider, "provider_data": provider_data,
             "valid_days": days,
         }
         wb = provider_data.get("wb-chat")
@@ -337,8 +366,11 @@ def configure_installed_core(database, protocol, detected):
         # Keep the operator's provider data and per-core defaults.
         saved = {**setting(db, protocol), **detected}
         if protocol == "ToTS":
-            saved.setdefault("provider", "telemost")
-            saved.setdefault("providerData", {})
+            # ToTS 0.2.0 needs provider_data["<primary>"] and a Telemost room
+            # link. Workspace works without extra credentials, so use it when
+            # this is a fresh installation; saved operator choices stay intact.
+            saved.setdefault("provider", "vk-workspace")
+            saved.setdefault("providerData", {"vk-workspace": {}})
         if protocol in FIELDS:
             saved = normalized_settings(protocol, saved, saved)
         if protocol == "RoVS":
@@ -423,6 +455,9 @@ def provider_settings(db, protocol, settings, body):
                     result["providerData"].setdefault(key, {})
             if flags.get("wb-chat", {}).get("enabled") and settings.get("wbSession"):
                 result["providerData"].setdefault("wb-chat", {})
+    if protocol == "ToTS":
+        result["providerData"] = dict(result.get("providerData") or {})
+        result["providerData"].setdefault(result["provider"], {})
     label = body.get("preset_label")
     if label:
         label = text(label, "Название набора", 80)

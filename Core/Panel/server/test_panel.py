@@ -209,6 +209,40 @@ class PanelTests(unittest.TestCase):
                 self.assertTrue(item["link"].startswith(protocol.lower() + "://connect?"))
                 self.assertEqual(decode(item["import"]), item["link"])
 
+    def test_tots_creation_supplies_missing_primary_provider_data(self):
+        self.api("/api/settings/ToTS", "PUT", {
+            "url": "http://tots:9080", "token": "test-key",
+            "provider": "vk-workspace", "providerData": "{}",
+        })
+        def provision(settings, route, body):
+            self.assertEqual(route, "/v1/configs")
+            self.assertEqual(body["provider"], "vk-workspace")
+            self.assertEqual(body["provider_data"], {"vk-workspace": {}})
+            return {"uri": "tots://YWJj", "expires_at": "9999-12-31T23:59:59+00:00"}
+        with patch("panel.upstream", side_effect=provision):
+            status, item = self.api("/api/configs", "POST", {
+                "protocol": "ToTS", "name": "Workspace", "expiry": "0",
+            })
+        self.assertEqual(status, 201)
+        self.assertEqual(item["link"], "tots://YWJj")
+
+    def test_tots_empty_telemost_uses_workspace_fallback(self):
+        self.api("/api/settings/ToTS", "PUT", {
+            "url": "http://tots:9080", "token": "test-key",
+            "provider": "telemost", "providerData": "{}",
+        })
+        def provision(settings, route, body):
+            self.assertEqual(route, "/v1/configs")
+            self.assertEqual(body["provider"], "vk-workspace")
+            self.assertEqual(body["provider_data"], {"vk-workspace": {}})
+            return {"uri": "tots://YWJj", "expires_at": "9999-12-31T23:59:59+00:00"}
+        with patch("panel.upstream", side_effect=provision):
+            status, item = self.api("/api/configs", "POST", {
+                "protocol": "ToTS", "name": "Workspace", "expiry": "0",
+            })
+        self.assertEqual(status, 201)
+        self.assertEqual(item["link"], "tots://YWJj")
+
     def test_tots_permanent_native_response(self):
         self.api("/api/settings/ToTS", "PUT", {
             "url": "http://tots:9080", "token": "test-key",
