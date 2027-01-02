@@ -812,6 +812,19 @@ class LaLuneVpnService : VpnService() {
         }
     }
 
+    private fun openPacketPair(local: FileDescriptor, core: FileDescriptor) {
+        // Android exposes fcntlInt from API 30. On older releases set nonblocking
+        // atomically on both ends. Linux socket flags share the corresponding O_* bits.
+        val closeOnExec = if (Build.VERSION.SDK_INT >= 27) OsConstants.O_CLOEXEC else 0x80000 // Linux O_CLOEXEC
+        val type = OsConstants.SOCK_DGRAM or closeOnExec
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Os.socketpair(OsConstants.AF_UNIX, type, 0, local, core)
+            Os.fcntlInt(local, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+        } else {
+            Os.socketpair(OsConstants.AF_UNIX, type or OsConstants.O_NONBLOCK, 0, local, core)
+        }
+    }
+
     /** Keep a packet-oriented endpoint alive across VpnService TUN generations.
      * The ToTS runner uses read/write and epoll on the supplied descriptor;
      * passing the real TUN would let its process keep the interface open. */
@@ -819,12 +832,7 @@ class LaLuneVpnService : VpnService() {
         val localFd = FileDescriptor()
         val coreFd = FileDescriptor()
         return try {
-            Os.socketpair(
-                OsConstants.AF_UNIX,
-                OsConstants.SOCK_DGRAM or OsConstants.SOCK_CLOEXEC,
-                0, localFd, coreFd,
-            )
-            Os.fcntlInt(localFd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+            openPacketPair(localFd, coreFd)
             packetTransport = ParcelFileDescriptor.dup(localFd)
             localFd to coreFd
         } catch (e: Exception) {
@@ -847,8 +855,7 @@ class LaLuneVpnService : VpnService() {
         var ok = false
         try {
             if (prepared == null) {
-                Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or OsConstants.SOCK_CLOEXEC, 0, localFd, coreFd)
-                Os.fcntlInt(localFd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+                openPacketPair(localFd, coreFd)
                 packetTransport = ParcelFileDescriptor.dup(localFd)
             }
             val transport = checkNotNull(packetTransport) { "packet transport is not prepared" }
